@@ -1,28 +1,27 @@
 // supabase/functions/qcm-session/index.ts
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+import { requireAuth } from "../_shared/auth-guard.ts";
+import { validateQcmSessionInputs } from "../_shared/medical-input-guard.ts";
 
 /**
- * Calculateur de score déterministe pour une épreuve QCM
+ * Calculateur de score déterministe côté serveur pour une épreuve QCM.
+ * Aucun score client (explicitScore) n'est jamais accepté.
  */
 function calculateScore(questions: any[], answers: Record<string, string[]>): number {
   if (!questions || !Array.isArray(questions)) return 0;
   let score = 0;
 
   for (const q of questions) {
-    const sel = answers[q.id] || [];
+    const sel = Array.isArray(answers?.[q.id]) ? answers[q.id] : [];
     const correctIds = (q.options || [])
-      .filter((o: any) => o.isCorrect)
-      .map((o: any) => o.id);
+      .filter((o: any) => Boolean(o?.isCorrect))
+      .map((o: any) => String(o.id));
 
+    const normalizedSel = sel.map((id: unknown) => String(id));
     const isExact =
-      correctIds.length === sel.length &&
-      correctIds.every((id: string) => sel.includes(id));
+      correctIds.length > 0 &&
+      correctIds.length === normalizedSel.length &&
+      correctIds.every((id: string) => normalizedSel.includes(id));
 
     if (isExact) score++;
   }
@@ -52,69 +51,67 @@ function computeUniqueHash(questions: any[]): string {
 }
 
 serve(async (req) => {
-  // Gestion requêtes pré-vol CORS
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  const auth = await requireAuth(req);
+  if (auth instanceof Response) return auth;
+  const { corsHeaders, user, supabaseUser } = auth;
+  // userId est toujours issu du JWT vérifié — jamais du body client.
+  // Toutes les opérations utilisent supabaseUser (JWT-scoped + RLS strict) ET .eq("user_id", userId).
+  const userId = user.id;
+
+  const json = (payload: unknown, status = 200) =>
+    new Response(JSON.stringify(payload), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseKey =
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ??
-      Deno.env.get("SUPABASE_ANON_KEY") ??
-      "";
-
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
     const body = await req.json().catch(() => ({}));
     const {
       action,
       sessionId,
-      userId,
       qcmBaseId,
       params,
       questions,
       answer,
       finalAnswers,
       timeElapsed,
-      explicitScore,
     } = body;
 
-    // ACTION : create
+    // ACTION : create (persistance de session sans appel IA -> aucun débit de crédit IA)
     if (action === "create") {
-      const uniqueHash = body.uniqueHash || computeUniqueHash(questions || []);
-
-      // Vérifier si un doublon identique existe pour cet utilisateur sur ce deck
-      let query = supabase
-        .from("sessions_qcm")
-        .select("id")
-        .eq("qcm_base_id", qcmBaseId)
-        .eq("unique_hash", uniqueHash);
-
-      if (userId) {
-        query = query.eq("user_id", userId);
+      const qcmValidation = validateQcmSessionInputs(body);
+      if ("error" in qcmValidation) {
+        return json({ error: qcmValidation.error }, qcmValidation.status);
       }
 
-      const { data: existing } = await query.maybeSingle();
+      const uniqueHash = body.uniqueHash || computeUniqueHash(questions || []);
+
+      const { data: existing } = await supabaseUser
+        .from("sessions_qcm")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("qcm_base_id", qcmBaseId)
+        .eq("unique_hash", uniqueHash)
+        .maybeSingle();
 
       if (existing) {
-        return new Response(
-          JSON.stringify({
+        return json(
+          {
             error: "Session déjà existante",
             id: existing.id,
             isDuplicate: true,
-          }),
-          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          },
+          409,
         );
       }
 
       const sessionRecordId = sessionId || crypto.randomUUID();
 
-      const { data, error } = await supabase
+      const { data, error } = await supabaseUser
         .from("sessions_qcm")
         .insert({
           id: sessionRecordId,
-          user_id: userId || null,
+          user_id: userId,
           qcm_base_id: qcmBaseId,
           parameters: params || {},
           questions: questions || [],
@@ -129,160 +126,142 @@ serve(async (req) => {
         .single();
 
       if (error) throw error;
-
-      return new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json(data, 200);
     }
 
-    // ACTION : saveAnswer (mise à jour progressive)
+    // ACTION : saveAnswer (mise à jour progressive — strictement scopée au propriétaire)
     if (action === "saveAnswer") {
-      if (!sessionId) {
-        return new Response(
-          JSON.stringify({ error: "sessionId obligatoire" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
+      if (!sessionId) return json({ error: "sessionId obligatoire" }, 400);
 
-      const { data, error } = await supabase
+      const { data, error } = await supabaseUser
         .from("sessions_qcm")
         .select("user_answers")
         .eq("id", sessionId)
+        .eq("user_id", userId)
         .single();
 
-      if (error) throw error;
+      if (error || !data) return json({ error: "Session introuvable." }, 404);
 
       const updatedAnswers = { ...(data.user_answers || {}), ...(answer || {}) };
 
-      const updatePayload: Record<string, any> = {
+      const updatePayload: Record<string, unknown> = {
         user_answers: updatedAnswers,
         updated_at: new Date().toISOString(),
       };
-      if (typeof timeElapsed === "number") {
-        updatePayload.time_elapsed = timeElapsed;
+      if (typeof timeElapsed === "number" && Number.isFinite(timeElapsed) && timeElapsed >= 0) {
+        updatePayload.time_elapsed = Math.floor(timeElapsed);
       }
 
-      const { error: upError } = await supabase
+      const { error: upError } = await supabaseUser
         .from("sessions_qcm")
         .update(updatePayload)
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", userId);
 
       if (upError) throw upError;
 
-      return new Response(
-        JSON.stringify({ success: true, user_answers: updatedAnswers }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json({ success: true, user_answers: updatedAnswers }, 200);
     }
 
-    // ACTION : finish (clôture épreuve & score)
+    // ACTION : finish (clôture épreuve & recalcul déterministe du score côté serveur uniquement)
     if (action === "finish") {
-      if (!sessionId) {
-        return new Response(
-          JSON.stringify({ error: "sessionId obligatoire" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
+      if (!sessionId) return json({ error: "sessionId obligatoire" }, 400);
 
-      let score = explicitScore;
-      if (typeof score !== "number") {
-        const { data: sessionData } = await supabase
-          .from("sessions_qcm")
-          .select("questions")
-          .eq("id", sessionId)
-          .single();
+      const { data: sessionData, error: readErr } = await supabaseUser
+        .from("sessions_qcm")
+        .select("questions")
+        .eq("id", sessionId)
+        .eq("user_id", userId)
+        .single();
 
-        score = calculateScore(sessionData?.questions || [], finalAnswers || {});
-      }
+      if (readErr || !sessionData) return json({ error: "Session introuvable." }, 404);
 
-      const updatePayload: Record<string, any> = {
-        user_answers: finalAnswers || {},
+      const safeAnswers =
+        finalAnswers && typeof finalAnswers === "object" && !Array.isArray(finalAnswers)
+          ? finalAnswers
+          : {};
+      const score = calculateScore(sessionData.questions || [], safeAnswers);
+
+      const updatePayload: Record<string, unknown> = {
+        user_answers: safeAnswers,
         session_ended: new Date().toISOString(),
         score,
         status: "completed",
         updated_at: new Date().toISOString(),
       };
-      if (typeof timeElapsed === "number") {
-        updatePayload.time_elapsed = timeElapsed;
+      if (typeof timeElapsed === "number" && Number.isFinite(timeElapsed) && timeElapsed >= 0) {
+        updatePayload.time_elapsed = Math.floor(timeElapsed);
       }
 
-      const { error } = await supabase
+      const { error } = await supabaseUser
         .from("sessions_qcm")
         .update(updatePayload)
-        .eq("id", sessionId);
+        .eq("id", sessionId)
+        .eq("user_id", userId);
 
       if (error) throw error;
 
-      return new Response(
-        JSON.stringify({ success: true, score, status: "completed" }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json({ success: true, score, status: "completed" }, 200);
     }
 
-    // ACTION : get (lecture d'une session pour reprise)
+    // ACTION : get (lecture d'une session pour reprise — strictement scopée au propriétaire)
     if (action === "get") {
-      const { data, error } = await supabase
+      if (!sessionId) return json({ error: "sessionId obligatoire" }, 400);
+
+      const { data, error } = await supabaseUser
         .from("sessions_qcm")
         .select("*")
         .eq("id", sessionId)
+        .eq("user_id", userId)
         .single();
 
-      if (error) throw error;
-
-      return new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      if (error || !data) return json({ error: "Session introuvable." }, 404);
+      return json(data, 200);
     }
 
     // =========================================================================
     // ACTIONS QUIZ UTILISATEUR : saveQuiz, getQuizzes, getQuizById, deleteQuiz
     // =========================================================================
 
-    // ACTION : saveQuiz
     if (action === "saveQuiz") {
       const { quizData, title, subject } = body;
-      if (!quizData) {
-        return new Response(
-          JSON.stringify({ error: "quizData est requis" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+      if (!quizData) return json({ error: "quizData est requis" }, 400);
+
+      const quizValidation = validateQcmSessionInputs({ questions: quizData.questions || [], title });
+      if ("error" in quizValidation) {
+        return json({ error: quizValidation.error }, quizValidation.status);
       }
 
       const questionsList = quizData.questions || [];
       const uniqueHash = computeUniqueHash(questionsList);
 
-      // Vérifier si un quiz identique existe déjà pour cet utilisateur
-      if (userId) {
-        const { data: existingQuiz } = await supabase
-          .from("user_quizzes")
-          .select("id, title, created_at")
-          .eq("user_id", userId)
-          .eq("unique_hash", uniqueHash)
-          .maybeSingle();
+      const { data: existingQuiz } = await supabaseUser
+        .from("user_quizzes")
+        .select("id, title, created_at")
+        .eq("user_id", userId)
+        .eq("unique_hash", uniqueHash)
+        .maybeSingle();
 
-        if (existingQuiz) {
-          return new Response(
-            JSON.stringify({
-              message: "Quiz déjà enregistré",
-              id: existingQuiz.id,
-              isDuplicate: true,
-            }),
-            { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-          );
-        }
+      if (existingQuiz) {
+        return json(
+          {
+            message: "Quiz déjà enregistré",
+            id: existingQuiz.id,
+            isDuplicate: true,
+          },
+          200,
+        );
       }
 
       const recordId = body.quizId || quizData.id || crypto.randomUUID();
       const finalTitle = title || quizData.title || "Quiz Sans Titre";
       const finalSubject = subject || quizData.subject || "Médecine";
 
-      const { data, error } = await supabase
+      const { data, error } = await supabaseUser
         .from("user_quizzes")
         .insert({
           id: recordId,
-          user_id: userId || null,
+          user_id: userId,
           title: finalTitle,
           subject: finalSubject,
           quiz: quizData,
@@ -294,88 +273,52 @@ serve(async (req) => {
         .single();
 
       if (error) throw error;
-
-      return new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json(data, 200);
     }
 
-    // ACTION : getQuizzes
-    if (action === "getQuizzes") {
-      let query = supabase
+    if (action === "getQuizzes" || action === "list") {
+      const { data, error } = await supabaseUser
         .from("user_quizzes")
         .select("*")
+        .eq("user_id", userId)
         .order("created_at", { ascending: false });
 
-      if (userId) {
-        query = query.eq("user_id", userId);
-      }
-
-      const { data, error } = await query;
       if (error) throw error;
-
-      return new Response(JSON.stringify(data || []), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json(data || [], 200);
     }
 
-    // ACTION : getQuizById
     if (action === "getQuizById") {
       const qId = body.quizId || sessionId;
-      if (!qId) {
-        return new Response(
-          JSON.stringify({ error: "quizId obligatoire" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
+      if (!qId) return json({ error: "quizId obligatoire" }, 400);
 
-      const { data, error } = await supabase
+      const { data, error } = await supabaseUser
         .from("user_quizzes")
         .select("*")
         .eq("id", qId)
+        .eq("user_id", userId)
         .single();
 
-      if (error) throw error;
-
-      return new Response(JSON.stringify(data), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      if (error || !data) return json({ error: "Quiz introuvable." }, 404);
+      return json(data, 200);
     }
 
-    // ACTION : deleteQuiz
     if (action === "deleteQuiz") {
       const qId = body.quizId || sessionId;
-      if (!qId) {
-        return new Response(
-          JSON.stringify({ error: "quizId obligatoire" }),
-          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
+      if (!qId) return json({ error: "quizId obligatoire" }, 400);
 
-      const { error } = await supabase
+      const { error } = await supabaseUser
         .from("user_quizzes")
         .delete()
-        .eq("id", qId);
+        .eq("id", qId)
+        .eq("user_id", userId);
 
       if (error) throw error;
-
-      return new Response(JSON.stringify({ success: true, deletedId: qId }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json({ success: true, deletedId: qId }, 200);
     }
 
-    return new Response(
-      JSON.stringify({ error: "Action inconnue" }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (e: any) {
-    return new Response(
-      JSON.stringify({ error: e.message || "Erreur serveur" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json({ error: "Action inconnue" }, 400);
+  } catch (e: unknown) {
+    console.error("[qcm-session] Error:", e);
+    return json({ error: e instanceof Error ? e.message : "Erreur serveur" }, 500);
   }
 });

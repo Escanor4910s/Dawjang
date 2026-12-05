@@ -8,7 +8,7 @@
  * sont STRICTEMENT confidentielles et ne doivent JAMAIS apparaître dans l'interface de l'étudiant.
  */
 
-import { callGeminiAcademicEngine } from "@/lib/syncEngine";
+import { supabase } from "@/integrations/supabase/client";
 
 export type DawiaEngine = "dawia1" | "dawia2";
 
@@ -75,13 +75,10 @@ Tu es membre du Jury d'Évaluation de la Faculté de Médecine. Tu conçois des 
    - INTERDICTION FORMELLE DE FRAGMENTS ISOLÉS : Ne JAMAIS produire de groupe nominal sans verbe (ex: INTERDIT : « Hémorragies aiguës et abondantes », « Affinité de l'Hb pour l'O2 »). Rédige toujours une vraie proposition (ex: « Une hémorragie aiguë abondante induit une anémie normocytaire initialement arégénérative. »).
    - INTERDICTION FORMELLE DE TITRES DE DIAPOSITIVES : Ne JAMAIS recopier de puces, de listes ou de titres se terminant par deux-points (ex: INTERDIT : « Trouble de la différenciation : Myélodysplasies », « Systèmes de compensation : »). Rédige des phrases continues.
 
-3. DIVERSIFICATION SYNTAXIQUE : ALTERNANCE PHRASES SIMPLES / COMPLEXES DANS CHAQUE QCM :
-   - Tu DOIS diversifier la structure des propositions pour éviter toute monotonie :
-     * Option A : Phrase simple (8 à 14 mots) — directe, percutante, énonçant un seuil ou une règle claire.
-     * Option B : Phrase complexe (18 à 30 mots) — phrase élaborée avec subordonnée de condition, nuance physiopathologique ou contexte clinique qui SÈME LE DOUTE.
-     * Option C : Phrase simple (8 à 14 mots).
-     * Option D : Phrase complexe (18 à 30 mots) qui met en tension deux diagnostics frontières ou deux valeurs biologiques.
-     * Option E : Phrase simple ou moyenne (10 à 16 mots) portant sur la conduite thérapeutique.
+3. HOMOGÉNÉITÉ PSYCHOMÉTRIQUE NBME (RÈGLE N° 4 DU NBME ITEM-WRITING GUIDE) :
+   - Toutes les propositions A à E d'une même question DOIVENT être homogènes en longueur (écart maximal de ±35 % autour de la médiane), en structure grammaticale et en précision clinique sur une même dimension diagnostique ou thérapeutique.
+   - Respecte le test « cover-the-options » : un candidat compétent doit pouvoir formuler la réponse à partir de l'énoncé seul avant de lire A à E.
+   - N'introduis JAMAIS de quantificateurs absolus caricaturaux (« exclusivement », « uniquement », « jamais », « toujours ») uniquement dans les distracteurs.
 
 4. RÉALISME DES DISTRACTEURS (PIÈGES CHIRURGICAUX DE PROFESSEURS) :
    - Les fausses propositions (distracteurs) doivent être d'authentiques pièges d'examen de faculté :
@@ -91,9 +88,50 @@ Tu es membre du Jury d'Évaluation de la Faculté de Médecine. Tu conçois des 
    - Ne JAMAIS ajouter de formules artificielles, de commentaires méta ou de suffixes explicatifs dans le texte de la proposition.
 `;
 
+async function invokeGenerateQuizRaw(
+  engine: DawiaEngine,
+  systemInstruction: string,
+  userPrompt: string,
+  temperature: number
+): Promise<string | null> {
+  const countMatch = userPrompt.match(/\b(\d{1,2})\s*(?:QCM|questions?)\b/i);
+  const questionCount = countMatch ? Math.max(1, Math.min(30, Number(countMatch[1]) || 10)) : 10;
+
+  const { data, error } = await supabase.functions.invoke("generate-quiz", {
+    body: {
+      action: "generate_qcm_raw",
+      engine,
+      systemPrompt: systemInstruction.slice(0, 20000),
+      userPrompt: userPrompt.slice(0, 90000),
+      temperature,
+      questionCount,
+      requestId:
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `qcm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+    },
+  });
+
+  if (error) {
+    const status = (error as { context?: { status?: number } })?.context?.status;
+    if (status === 401 || status === 403 || status === 429) {
+      throw new Error(
+        error.message ||
+          (status === 429
+            ? "Quota quotidien ou mensuel de QCM atteint."
+            : "Authentification ou abonnement requis.")
+      );
+    }
+    return null;
+  }
+
+  const reply = data?.reply;
+  return typeof reply === "string" && reply.trim().length > 0 ? reply.trim() : null;
+}
+
 /**
- * Appelle le moteur DAWIA choisi (DAWIA 1 = Gemini 2.5, DAWIA 2 = Sonnet 4.6)
- * avec bascule de sécurité automatique en cas d'indisponibilité réseau.
+ * Appelle le moteur DAWIA via la passerelle serveur sécurisée generate-quiz
+ * (DAWIA 1 = Standard Gemini, DAWIA 2 = Expert Claude Sonnet), sans jamais contourner via mor-chat.
  */
 export async function callDawiaEngine(
   engine: DawiaEngine,
@@ -102,59 +140,12 @@ export async function callDawiaEngine(
   temperature = 0.35
 ): Promise<string | null> {
   const enrichedSystemInstruction = `${systemInstruction}\n\n${DAWIA_ASSERTION_DIVERSIFICATION_DIRECTIVE}`;
-
-  // 1. MOTEUR DAWIA 1 (Gemini 2.5 Flash)
-  if (engine === "dawia1") {
-    return await callGeminiAcademicEngine(
-      enrichedSystemInstruction,
-      userPrompt,
-      temperature
-    );
-  }
-
-  // 2. MOTEUR DAWIA 2 (Claude Sonnet 4.6)
-  try {
-    const sonnetResult = await callClaudeSonnet46Engine(
-      enrichedSystemInstruction,
-      userPrompt,
-      temperature
-    );
-    if (sonnetResult && sonnetResult.trim().length > 0) {
-      return sonnetResult;
-    }
-  } catch (sonnetErr) {
-    console.warn(
-      "[dawiaQcmEngine] Relais DAWIA 2 -> DAWIA 1 suite à une indisponibilité temporaire :",
-      sonnetErr
-    );
-  }
-
-  // Bascule automatique et transparente vers DAWIA 1 si DAWIA 2 n'a pas répondu
-  return await callGeminiAcademicEngine(
-    enrichedSystemInstruction,
-    userPrompt,
-    temperature
-  );
+  return await invokeGenerateQuizRaw(engine, enrichedSystemInstruction, userPrompt, temperature);
 }
-
-/**
- * Appel spécialisé Claude Sonnet 4.6 (supporte OpenRouter et Anthropic directe)
- */
-async function callClaudeSonnet46Engine(
-  systemInstruction: string,
-  userPrompt: string,
-  temperature: number
-): Promise<string | null> {
-  return callGeminiAcademicEngine(systemInstruction, userPrompt, temperature);
-}
-
 
 /**
  * Variante "brute" de callDawiaEngine : n'ajoute PAS la doctrine de diversification
- * syntaxique des propositions. Utilisée par le moteur Examen Blanc, qui doit cloner
- * fidèlement le style exact des professeurs (syntaxe, longueurs, formulations).
- *  - dawia2 (rédacteur) : Claude Sonnet, avec bascule de sécurité vers Gemini.
- *  - dawia1 (relecteur) : Gemini 2.5.
+ * syntaxique des propositions.
  */
 export async function callDawiaEngineRaw(
   engine: DawiaEngine,
@@ -162,14 +153,5 @@ export async function callDawiaEngineRaw(
   userPrompt: string,
   temperature = 0.35
 ): Promise<string | null> {
-  if (engine === "dawia1") {
-    return await callGeminiAcademicEngine(systemInstruction, userPrompt, temperature);
-  }
-  try {
-    const sonnetResult = await callClaudeSonnet46Engine(systemInstruction, userPrompt, temperature);
-    if (sonnetResult && sonnetResult.trim().length > 0) return sonnetResult;
-  } catch (err) {
-    console.warn("[dawiaQcmEngine] Relais DAWIA 2 -> DAWIA 1 (mode brut) :", err);
-  }
-  return await callGeminiAcademicEngine(systemInstruction, userPrompt, temperature);
+  return await invokeGenerateQuizRaw(engine, systemInstruction, userPrompt, temperature);
 }

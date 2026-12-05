@@ -9,6 +9,7 @@ import NotFound from "./pages/NotFound";
 import { ThemeProvider } from "./components/ThemeProvider";
 import { UserPreferencesProvider } from "./hooks/useUserPreferences";
 import { PlanGuard } from "./components/PlanGuard";
+import { AuthGuard } from "./components/AuthGuard";
 import { registerSW } from 'virtual:pwa-register';
 import { toast } from "sonner";
 import { SplashScreen } from "./components/SplashScreen";
@@ -69,7 +70,7 @@ const Privacy = lazy(() => import("./pages/Privacy"));
 const DuelPage = lazy(() => import("./pages/Duel"));
 const Duels = lazy(() => import("./pages/Duels"));
 const DuelGame = lazy(() => import("./pages/DuelGame"));
-const Pricing = lazy(() => import("./pages/Pricing"));
+const Tarifs = lazy(() => import("./pages/Tarifs"));
 const Refund = lazy(() => import("./pages/Refund"));
 const Diagnostics = lazy(() => import("./pages/Diagnostics"));
 const MyPlan = lazy(() => import("./pages/MyPlan"));
@@ -99,13 +100,15 @@ const queryClient = new QueryClient();
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const LayoutWrapper = () => (
-  <Layout>
-    <ErrorBoundary>
-      <Suspense fallback={<PageLoader />}>
-        <Outlet />
-      </Suspense>
-    </ErrorBoundary>
-  </Layout>
+  <AuthGuard>
+    <Layout>
+      <ErrorBoundary>
+        <Suspense fallback={<PageLoader />}>
+          <Outlet />
+        </Suspense>
+      </ErrorBoundary>
+    </Layout>
+  </AuthGuard>
 );
 
 const PublicWrapper = () => (
@@ -171,7 +174,7 @@ const App = () => {
                 <Route path="/privacy" element={<Privacy />} />
                 <Route path="/confidentialite" element={<Privacy />} />
                 <Route path="/pricing" element={<Navigate to="/tarifs" replace />} />
-                <Route path="/tarifs" element={<Pricing />} />
+                <Route path="/tarifs" element={<Tarifs />} />
                 <Route path="/refund" element={<Refund />} />
               </Route>
 

@@ -1,13 +1,20 @@
 import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
 import {
   handleAuditExamAnnale,
+  handleExtractAtomicMatrix,
   handleGenerateExamenBlancBlock,
   handleVisionOcrExtract,
 } from "../_shared/examen-blanc-ai.ts";
 import { getAiPoolSummary } from "../_shared/sonnet-pool.ts";
 import { getUserPlanInfo, checkExamAiActionAccess } from "../_shared/plan-utils.ts";
 
-const ENGINE_VERSION = "2.0-dual-sonnet46-gemini25";
+declare const EdgeRuntime:
+  | {
+      waitUntil(promise: Promise<unknown>): void;
+    }
+  | undefined;
+
+const ENGINE_VERSION = "3.2-ucad-v2-omr";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -58,12 +65,68 @@ serve(async (req) => {
     }
 
     if (body?.action === "generate_examen_blanc_block") {
+      if (body?.stream === true) {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            const emit = (event: string, data: unknown) => {
+              try {
+                controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+              } catch {
+                // client fermé
+              }
+            };
+            const work = (async () => {
+              try {
+                emit("progress", { stage: "start", message: "Initialisation du pipeline docimologique…" });
+                const res = await handleGenerateExamenBlancBlock(body, {
+                  onStageProgress: (stage, message) => emit("progress", { stage, message }),
+                });
+                if (res.error) {
+                  emit("error", { error: res.error, status: res.status || 500, issues: res.issues });
+                } else {
+                  emit("block", res);
+                }
+              } catch (err) {
+                emit("error", {
+                  error: err instanceof Error ? err.message : "Erreur de composition en continu.",
+                  status: 500,
+                });
+              } finally {
+                try {
+                  controller.close();
+                } catch {
+                  // déjà fermé
+                }
+              }
+            })();
+
+            if (typeof EdgeRuntime !== "undefined" && typeof EdgeRuntime.waitUntil === "function") {
+              EdgeRuntime.waitUntil(work);
+            }
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+          },
+        });
+      }
       const res = await handleGenerateExamenBlancBlock(body);
       return jsonResponse(res, res.error ? res.status || 500 : 200);
     }
 
     if (body?.action === "audit_exam_annale") {
       const res = await handleAuditExamAnnale(body);
+      return jsonResponse(res, res.error ? res.status || 500 : 200);
+    }
+
+    if (body?.action === "extract_atomic_matrix") {
+      const res = await handleExtractAtomicMatrix(body);
       return jsonResponse(res, res.error ? res.status || 500 : 200);
     }
 

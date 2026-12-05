@@ -1,18 +1,34 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.1";
-import { consumeDailyQuota, getUserPlanInfo } from "../_shared/plan-utils.ts";
+import {
+  checkPersistentAiRateLimit,
+  finalizeAiUnits,
+  getUserPlanInfo,
+  logPersistentAiRequest,
+  reserveAiUnits,
+} from "../_shared/plan-utils.ts";
+import { getCorsHeaders } from "../_shared/auth-guard.ts";
+import { detectPromptInjection, sanitizeUserString } from "../_shared/medical-input-guard.ts";
 import { extractCompletionText, logDiagnostic } from "../_shared/ai-utils.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const CLAUDE_SONNET_MODEL =
+  Deno.env.get("CLAUDE_SONNET_MODEL")?.trim() ||
+  Deno.env.get("SONNET_MODEL")?.trim() ||
+  "claude-sonnet-4-6";
+const FLASH_MODEL =
+  Deno.env.get("OPENROUTER_GEMINI_MODEL")?.trim() ||
+  Deno.env.get("AI_DEFAULT_MODEL")?.trim() ||
+  "google/gemini-2.5-flash";
 
 const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+const MAX_EXAM_FILES = 5;
+const MAX_EXAM_FILE_CHARS = 10_000;
+const MAX_EXAM_FILES_TOTAL_CHARS = 35_000;
 
 interface UploadedExamFile {
   fileName: string;
@@ -133,7 +149,7 @@ async function callQuizAI(params: {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-6",
+        model: CLAUDE_SONNET_MODEL,
         max_tokens: maxTokens,
         temperature,
         system: systemPrompt,
@@ -163,7 +179,7 @@ async function callQuizAI(params: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "google/gemini-2.5-flash",
+      model: FLASH_MODEL,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
@@ -304,9 +320,20 @@ Cours médical:\n${content}`;
 }
 
 serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
-    return new Response(null, { headers: corsHeaders });
+    return new Response(null, { status: 204, headers: corsHeaders });
   }
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Méthode non autorisée" }), {
+      status: 405,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
+  let reservedUserId: string | null = null;
+  let reservedRequestId: string | null = null;
+  let reservedPlan: "gratuit" | "premium" | "pro" | "admin" = "gratuit";
 
   try {
     const userInfo = await getUserPlanInfo(req);
@@ -317,16 +344,39 @@ serve(async (req) => {
       );
     }
 
+    const withinRateLimit = await checkPersistentAiRateLimit(
+      userInfo.userId,
+      "generate-quiz-openai",
+      userInfo.plan,
+      60,
+      40,
+    );
+    if (!withinRateLimit) {
+      return new Response(
+        JSON.stringify({ error: "Trop de requêtes récentes. Patientez quelques minutes." }),
+        { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const rawBody = await req.json().catch(() => null);
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return new Response(
+        JSON.stringify({ error: "Corps JSON invalide" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const {
-      content,
+      content: rawContent,
       nbQuestions = 20,
-      type = "classique",
-      difficulty = "intermediaire",
+      type: rawType = "classique",
+      difficulty: rawDifficulty = "intermediaire",
       examFiles = [],
-      courseTitle = "",
+      courseTitle: rawCourseTitle = "",
       selectedCustomTypes = [],
       pastQuestionsMemory = [],
-    } = (await req.json()) as {
+      requestId: rawRequestId,
+    } = rawBody as {
       content: string;
       nbQuestions?: number;
       type?: string;
@@ -335,23 +385,61 @@ serve(async (req) => {
       courseTitle?: string;
       selectedCustomTypes?: string[];
       pastQuestionsMemory?: string[];
+      requestId?: string;
     };
 
-    if (!content || typeof content !== "string") {
+    const content = sanitizeUserString(rawContent, 120_000).trim();
+    const courseTitle = sanitizeUserString(rawCourseTitle, 300).trim();
+    const type = sanitizeUserString(rawType, 40).trim() || "classique";
+    const difficulty = sanitizeUserString(rawDifficulty, 40).trim() || "intermediaire";
+
+    if (!content || content.length < 30) {
       return new Response(
-        JSON.stringify({ error: "Le contenu du cours est requis" }),
+        JSON.stringify({ error: "Le contenu du cours est requis (minimum 30 caractères)" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const targetCount = Math.min(Math.max(Number(nbQuestions) || 20, 1), 50);
-    const quota = await consumeDailyQuota(userInfo.userId, "qcm", targetCount, userInfo.plan);
-    if (!quota.allowed) {
+    if (
+      detectPromptInjection(courseTitle) ||
+      detectPromptInjection(type) ||
+      detectPromptInjection(difficulty)
+    ) {
       return new Response(
-        JSON.stringify({ error: "Limite quotidienne atteinte", message: `Votre offre gratuite permet 5 QCM par jour (${quota.remaining} restant(s)).`, upgradeRequired: true }),
+        JSON.stringify({ error: "Paramètres non autorisés détectés." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const targetCount = Math.min(Math.max(Math.floor(Number(nbQuestions) || 20), 1), 30);
+    const requestId =
+      typeof rawRequestId === "string" && rawRequestId.trim().length >= 8
+        ? rawRequestId.trim().slice(0, 80)
+        : crypto.randomUUID();
+    const feature = type === "clonage_examen" ? "qcm_expert" : "qcm_std";
+
+    const reservation = await reserveAiUnits({
+      userId: userInfo.userId,
+      requestId,
+      feature,
+      units: targetCount,
+      plan: userInfo.plan,
+    });
+    if (!reservation.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: "Limite de quota atteinte",
+          message: `Il vous reste ${reservation.remainingDay} QCM aujourd'hui (${reservation.remainingMonth} ce mois-ci).`,
+          remainingDay: reservation.remainingDay,
+          remainingMonth: reservation.remainingMonth,
+          upgradeRequired: userInfo.plan === "gratuit",
+        }),
         { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
+    reservedUserId = userInfo.userId;
+    reservedRequestId = requestId;
+    reservedPlan = userInfo.plan;
 
     // Récupérer la mémoire permanente des questions déjà posées (même supprimées)
     const previousQuestions = await fetchPastQuestionsMemory(
@@ -375,9 +463,23 @@ RÈGLE DE RÉGÉNÉRATION INFINIE :
     // MODE CLONAGE DOCIMOLOGIQUE D'EXAMEN OFFICIEL ("clonage_examen")
     // =========================================================================
     if (type === "clonage_examen") {
-      const validExams = Array.isArray(examFiles)
-        ? examFiles.filter((ef) => ef && ef.content && ef.content.trim().length > 20)
-        : [];
+      const validExams: UploadedExamFile[] = [];
+      let remainingExamBudget = MAX_EXAM_FILES_TOTAL_CHARS;
+      if (Array.isArray(examFiles)) {
+        for (const ef of examFiles.slice(0, MAX_EXAM_FILES)) {
+          if (remainingExamBudget <= 0) break;
+          if (!ef || typeof ef.content !== "string") continue;
+          const cleanName = sanitizeUserString(ef.fileName || "annale", 160).trim() || "annale";
+          const cleanContent = sanitizeUserString(
+            ef.content,
+            Math.min(MAX_EXAM_FILE_CHARS, remainingExamBudget),
+          ).trim();
+          if (cleanContent.length > 20) {
+            validExams.push({ fileName: cleanName, content: cleanContent });
+            remainingExamBudget -= cleanContent.length;
+          }
+        }
+      }
 
       const hasCustomTypes =
         Array.isArray(selectedCustomTypes) && selectedCustomTypes.length > 0;
@@ -397,7 +499,7 @@ Reproduis exactement les types de QCM (Élection, Censure, Groupage, Jumelage/Ca
         const compiledExams = validExams
           .map(
             (ef, i) =>
-              `=== ÉPREUVE OFFICIELLE N°${i + 1} (${ef.fileName}) ===\n${ef.content.substring(0, 18000)}`
+              `=== ÉPREUVE OFFICIELLE N°${i + 1} (${ef.fileName}) ===\n${ef.content.substring(0, MAX_EXAM_FILE_CHARS)}`
           )
           .join("\n\n");
 
@@ -482,6 +584,22 @@ Génère maintenant le tableau JSON contenant exactement ${targetCount} QCM en v
         throw new Error("Impossible de parser les QCM générés. Veuillez réessayer.");
       }
 
+      await finalizeAiUnits({
+        userId: userInfo.userId,
+        requestId,
+        status: "committed",
+        actualUnits: questions.length,
+        plan: userInfo.plan,
+      });
+      reservedRequestId = null;
+
+      await logPersistentAiRequest({
+        userId: userInfo.userId,
+        functionName: "generate-quiz-openai",
+        inputChars: content.length,
+        status: 200,
+      });
+
       return new Response(
         JSON.stringify({
           qcm: questions,
@@ -507,6 +625,19 @@ Génère maintenant le tableau JSON contenant exactement ${targetCount} QCM en v
 
     const questions = parseJSONQuestions(rawResponse);
     if (questions.length === 0) {
+      await finalizeAiUnits({
+        userId: userInfo.userId,
+        requestId,
+        status: "refunded",
+        plan: userInfo.plan,
+      });
+      reservedRequestId = null;
+      await logPersistentAiRequest({
+        userId: userInfo.userId,
+        functionName: "generate-quiz-openai",
+        inputChars: content.length,
+        status: 502,
+      });
       await logDiagnostic({
         function_name: "generate-quiz-openai",
         user_id: userInfo.userId,
@@ -520,11 +651,40 @@ Génère maintenant le tableau JSON contenant exactement ${targetCount} QCM en v
       );
     }
 
+    await finalizeAiUnits({
+      userId: userInfo.userId,
+      requestId,
+      status: "committed",
+      actualUnits: questions.length,
+      plan: userInfo.plan,
+    });
+    reservedRequestId = null;
+
+    await logPersistentAiRequest({
+      userId: userInfo.userId,
+      functionName: "generate-quiz-openai",
+      inputChars: content.length,
+      status: 200,
+    });
+
     return new Response(
       JSON.stringify({ qcm: questions }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error: any) {
+    if (reservedUserId && reservedRequestId) {
+      await finalizeAiUnits({
+        userId: reservedUserId,
+        requestId: reservedRequestId,
+        status: "refunded",
+        plan: reservedPlan,
+      });
+      await logPersistentAiRequest({
+        userId: reservedUserId,
+        functionName: "generate-quiz-openai",
+        status: 500,
+      });
+    }
     console.error("Error in generate-quiz-openai:", error);
     return new Response(
       JSON.stringify({ error: error?.message || "Erreur lors de la génération du QCM" }),

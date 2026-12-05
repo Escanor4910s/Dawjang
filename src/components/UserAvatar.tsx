@@ -152,34 +152,52 @@ export function PlanTierIconBadge({
   );
 }
 
-export function getActivePlanBadge(): {
-  tier: PlanBadgeTier;
-  planName: string;
-} {
-  const savedTier =
-    (localStorage.getItem("dawjang_active_plan_tier") as PlanBadgeTier) ||
-    "PRO";
-  const stats = getStoredUserStats();
+const STD_BADGE: PlanBadgeInfo = {
+  label: "STD",
+  tier: "STD",
+  colorClass: "bg-secondary text-foreground border border-border",
+};
 
-  if (!stats.isPremium || savedTier === "STD") {
-    return { tier: "STD", planName: "Plan Initié" };
+const PRO_BADGE: PlanBadgeInfo = {
+  label: "PRO",
+  tier: "PRO",
+  colorClass: "bg-primary text-primary-foreground",
+};
+
+const MAJOR_BADGE: PlanBadgeInfo = {
+  label: "MAJOR",
+  tier: "MAJOR",
+  colorClass: "bg-gradient-to-r from-amber-500 to-[#C96442] text-white",
+};
+
+function isPlanExpired(expiresAt?: string | null): boolean {
+  if (!expiresAt || typeof expiresAt !== "string" || expiresAt.trim() === "") {
+    return false;
   }
-  if (savedTier === "MAJOR") {
-    return { tier: "MAJOR", planName: "Plan Napoléon" };
-  }
-  return { tier: "PRO", planName: "Plan Taoïste" };
+  const ms = new Date(expiresAt).getTime();
+  return !Number.isNaN(ms) && ms <= Date.now();
 }
 
-export function resolveUserPlanBadge(
-  stats?: UserStatsState | null,
-  dbPlan?: string | null
-): PlanBadgeInfo {
-  const savedTier =
-    (localStorage.getItem("dawjang_active_plan_tier") as PlanBadgeTier) ||
-    dbPlan ||
-    stats?.planTier ||
-    "PRO";
-  const raw = String(savedTier).toUpperCase();
+function tierToPlanName(tier: PlanBadgeTier): string {
+  if (tier === "MAJOR") return "Plan Napoléon";
+  if (tier === "PRO") return "Plan Taoïste";
+  return "Plan Initié";
+}
+
+function parsePlanTier(rawValue?: string | null): PlanBadgeTier {
+  const raw = String(rawValue ?? "").trim().toUpperCase();
+  if (
+    !raw ||
+    raw === "GRATUIT" ||
+    raw === "FREE" ||
+    raw === "FREEMIUM" ||
+    raw === "STD" ||
+    raw === "STANDARD" ||
+    raw === "INITIE" ||
+    raw === "INITIÉ"
+  ) {
+    return "STD";
+  }
 
   if (
     raw === "MAJOR" ||
@@ -188,26 +206,85 @@ export function resolveUserPlanBadge(
     raw.includes("NAPOLEON") ||
     raw.includes("NAPOLÉON")
   ) {
-    return {
-      label: "MAJOR",
-      tier: "MAJOR",
-      colorClass: "bg-gradient-to-r from-amber-500 to-[#C96442] text-white",
-    };
+    return "MAJOR";
   }
 
-  if (raw === "STD" || raw === "STANDARD" || raw === "INITIE" || raw === "INITIÉ") {
-    return {
-      label: "STD",
-      tier: "STD",
-      colorClass: "bg-secondary text-foreground border border-border",
-    };
+  if (
+    raw === "PRO" ||
+    raw === "PREMIUM" ||
+    raw.includes("TAOISTE") ||
+    raw.includes("TAOÏSTE")
+  ) {
+    return "PRO";
   }
 
-  return {
-    label: "PRO",
-    tier: "PRO",
-    colorClass: "bg-primary text-primary-foreground",
-  };
+  return "STD";
+}
+
+export function resolveUserPlanBadge(
+  stats?: UserStatsState | null,
+  dbPlan?: string | null,
+  dbPlanExpiresAt?: string | null
+): PlanBadgeInfo {
+  // Priorité absolue à l'expiration serveur (profiles.plan_expires_at)
+  if (isPlanExpired(dbPlanExpiresAt)) {
+    return STD_BADGE;
+  }
+
+  // Si la valeur Supabase `profiles.plan` est fournie (même `null`), elle fait toujours foi
+  // (aucune clé localStorage ne peut jamais surcharger le plan serveur)
+  if (dbPlan !== undefined) {
+    const tier = parsePlanTier(dbPlan);
+    if (tier === "MAJOR") return MAJOR_BADGE;
+    if (tier === "PRO") return PRO_BADGE;
+    return STD_BADGE;
+  }
+
+  // Fallback uniquement sur l'objet stats synchronisé depuis Supabase (JAMAIS PRO par défaut)
+  if (!stats || stats.isPremium !== true) {
+    return STD_BADGE;
+  }
+
+  const tier = parsePlanTier(stats.planTier);
+  if (tier === "MAJOR") return MAJOR_BADGE;
+  if (tier === "PRO") return PRO_BADGE;
+  return STD_BADGE;
+}
+
+export function getActivePlanBadge(
+  dbPlan?: string | null,
+  dbPlanExpiresAt?: string | null
+): {
+  tier: PlanBadgeTier;
+  planName: string;
+} {
+  if (dbPlan !== undefined) {
+    const badge = resolveUserPlanBadge(null, dbPlan, dbPlanExpiresAt);
+    return { tier: badge.tier, planName: tierToPlanName(badge.tier) };
+  }
+
+  const stats = getStoredUserStats();
+  const badge = resolveUserPlanBadge(stats);
+  return { tier: badge.tier, planName: tierToPlanName(badge.tier) };
+}
+
+function resetLocalSubscriptionSnapshot() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("dawjang_active_plan_tier");
+    const current = getStoredUserStats();
+    const cleaned: UserStatsState = {
+      ...current,
+      planTier: "STD",
+      isPremium: false,
+      credits: 0,
+      daysRemaining: 0,
+    };
+    localStorage.setItem(USER_GAMIFICATION_KEY, JSON.stringify(cleaned));
+    window.dispatchEvent(new CustomEvent("hippocampus-stats-updated"));
+  } catch {
+    // Ignore storage error
+  }
 }
 
 export async function syncUserProfileWithBackend(): Promise<{
@@ -223,7 +300,9 @@ export async function syncUserProfileWithBackend(): Promise<{
 
     const { data: dbProfile } = await supabase
       .from("profiles")
-      .select("id, name, first_name, university, year_of_study, avatar_url, credits, plan")
+      .select(
+        "id, name, first_name, university, year_of_study, avatar_url, credits, plan, plan_expires_at"
+      )
       .eq("id", user.id)
       .maybeSingle();
 
@@ -238,11 +317,18 @@ export async function syncUserProfileWithBackend(): Promise<{
       saved.fullName;
 
     const currentStats = getStoredUserStats();
-    const rawPlan =
-      dbProfile?.plan ||
-      localStorage.getItem("dawjang_active_plan_tier") ||
-      currentStats.planTier;
-    const badge = resolveUserPlanBadge(currentStats, rawPlan);
+    const badge = resolveUserPlanBadge(
+      null,
+      dbProfile?.plan ?? "gratuit",
+      dbProfile?.plan_expires_at ?? null
+    );
+
+    const serverCredits = Math.max(0, Number(dbProfile?.credits ?? 0) || 0);
+    let serverDaysRemaining = 0;
+    if (badge.tier !== "STD" && dbProfile?.plan_expires_at) {
+      const diffMs = new Date(dbProfile.plan_expires_at).getTime() - Date.now();
+      serverDaysRemaining = diffMs > 0 ? Math.ceil(diffMs / 86_400_000) : 0;
+    }
 
     const resolvedStudyLevel =
       dbProfile?.year_of_study || meta.study_level || saved.studyLevel;
@@ -263,10 +349,11 @@ export async function syncUserProfileWithBackend(): Promise<{
       phone: meta.phone || saved.phone,
       studyLevel: resolvedStudyLevel,
       university: resolvedUniversity,
-      credits: dbProfile?.credits ?? saved.credits,
+      credits: serverCredits,
       avatarUrl: resolvedAvatar,
     };
 
+    localStorage.removeItem("dawjang_active_plan_tier");
     localStorage.setItem(
       "hippocampus_user_profile_sn_v1",
       JSON.stringify(updatedProfile)
@@ -284,6 +371,8 @@ export async function syncUserProfileWithBackend(): Promise<{
       ...currentStats,
       planTier: badge.tier,
       isPremium: badge.tier !== "STD",
+      credits: serverCredits,
+      daysRemaining: serverDaysRemaining,
     };
     localStorage.setItem(USER_GAMIFICATION_KEY, JSON.stringify(updatedStats));
 
@@ -325,35 +414,61 @@ export function UserAvatar({
   const [planBadge, setPlanBadge] = useState(getActivePlanBadge);
   const [justGainedXp, setJustGainedXp] = useState(false);
 
-  // État d'authentification (permet de rester sur la Landing Page en mode déconnecté)
+  // État d'authentification basé uniquement sur la session Supabase réelle
   const [isLoggedOut, setIsLoggedOut] = useState<boolean>(() => {
-    return localStorage.getItem(AUTH_STATUS_STORAGE_KEY) === "false";
+    return localStorage.getItem(AUTH_STATUS_STORAGE_KEY) !== "true";
   });
 
   const isPublicLandingPage = PUBLIC_LANDING_PATHS.includes(location.pathname);
 
-  // Dès que l'utilisateur entre dans une page du Dashboard, il est considéré comme connecté
   useEffect(() => {
-    if (!isPublicLandingPage && location.pathname !== "/auth") {
-      localStorage.setItem(AUTH_STATUS_STORAGE_KEY, "true");
-      setIsLoggedOut(false);
-    }
-  }, [location.pathname, isPublicLandingPage]);
+    let active = true;
 
-  useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!active) return;
       if (session) {
         localStorage.setItem(AUTH_STATUS_STORAGE_KEY, "true");
         setIsLoggedOut(false);
+        void syncUserProfileWithBackend().then((synced) => {
+          if (active && synced) {
+            setPlanBadge({
+              tier: synced.planBadge.tier,
+              planName: tierToPlanName(synced.planBadge.tier),
+            });
+          }
+        });
+      } else {
+        localStorage.setItem(AUTH_STATUS_STORAGE_KEY, "false");
+        setIsLoggedOut(true);
+        resetLocalSubscriptionSnapshot();
+        setPlanBadge({ tier: "STD", planName: "Plan Initié" });
       }
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_IN" && session) {
+      if (!active) return;
+
+      if (event === "SIGNED_OUT" || !session) {
+        localStorage.setItem(AUTH_STATUS_STORAGE_KEY, "false");
+        setIsLoggedOut(true);
+        resetLocalSubscriptionSnapshot();
+        setPlanBadge({ tier: "STD", planName: "Plan Initié" });
+        return;
+      }
+
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") {
         localStorage.setItem(AUTH_STATUS_STORAGE_KEY, "true");
         setIsLoggedOut(false);
+        void syncUserProfileWithBackend().then((synced) => {
+          if (active && synced) {
+            setPlanBadge({
+              tier: synced.planBadge.tier,
+              planName: tierToPlanName(synced.planBadge.tier),
+            });
+          }
+        });
       }
     });
 
@@ -367,7 +482,7 @@ export function UserAvatar({
       );
       setPlanBadge(getActivePlanBadge());
       setIsLoggedOut(
-        localStorage.getItem(AUTH_STATUS_STORAGE_KEY) === "false"
+        localStorage.getItem(AUTH_STATUS_STORAGE_KEY) !== "true"
       );
     };
 
@@ -383,6 +498,7 @@ export function UserAvatar({
     window.addEventListener("dawjang-xp-earned", pulseXp);
 
     return () => {
+      active = false;
       subscription.unsubscribe();
       window.removeEventListener("hippocampus-profile-updated", syncAll);
       window.removeEventListener("hippocampus-stats-updated", syncAll);
@@ -401,6 +517,8 @@ export function UserAvatar({
   const handleSignOut = async () => {
     localStorage.setItem(AUTH_STATUS_STORAGE_KEY, "false");
     setIsLoggedOut(true);
+    resetLocalSubscriptionSnapshot();
+    setPlanBadge({ tier: "STD", planName: "Plan Initié" });
     window.dispatchEvent(new CustomEvent("dawjang-auth-changed"));
 
     try {

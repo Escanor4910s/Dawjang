@@ -49,7 +49,7 @@ import {
   buildDeterministicObjectiveSection,
 } from "@/lib/summaryEngine";
 import { getSavedCourses, type StoredCourse } from "@/pages/Library";
-import { grantDawJangXP, DAWJANG_XP_REWARDS } from "@/hooks/useGamification";
+import { recordStudyAction } from "@/hooks/useGamification";
 import { notify } from "@/lib/notificationHub";
 import {
   repairMedicalFormulasInText,
@@ -962,10 +962,10 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       const updated = [createdItem, ...existing.filter((s) => s.id !== createdItem.id)];
       saveLocalSummaries(updated);
 
-      grantDawJangXP(
-        DAWJANG_XP_REWARDS.SUMMARY_GENERATED,
-        `Synthèse « ${title} » générée (Protocole Argon)`
-      );
+      recordStudyAction({
+        type: "summary_created",
+        label: `Synthèse « ${title} » (Protocole Argon)`,
+      });
 
       toast({
         title: "Synthèse & Audit générés avec succès !",
@@ -1242,10 +1242,10 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       const updated = [createdItem, ...existing.filter((s) => s.id !== createdItem.id)];
       saveLocalSummaries(updated);
 
-      grantDawJangXP(
-        DAWJANG_XP_REWARDS.SUMMARY_GENERATED,
-        `Synthèse « ${title} » générée`
-      );
+      recordStudyAction({
+        type: "summary_created",
+        label: `Synthèse « ${title} »`,
+      });
 
       if (selectedMode === "objectives_verbatim" && lastFailedObjectives.length > 0) {
         toast({

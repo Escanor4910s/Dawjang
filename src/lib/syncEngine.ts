@@ -12,6 +12,8 @@ interface TombstoneRegistry {
 }
 
 const TOMBSTONE_STORAGE_KEY = "dawjang_deleted_tombstones_v1";
+// C-02 : Limite max d'entrées par type pour éviter la croissance infinie du localStorage
+const TOMBSTONE_MAX_PER_KIND = 500;
 
 function getTombstones(): TombstoneRegistry {
   try {
@@ -52,7 +54,11 @@ function addTombstone(
       }
     }
   }
-  reg[kind] = Array.from(set);
+  // C-02 : Plafond anti-DoS localStorage (garde les N plus récents = fin du Set)
+  const full = Array.from(set);
+  reg[kind] = full.length > TOMBSTONE_MAX_PER_KIND
+    ? full.slice(full.length - TOMBSTONE_MAX_PER_KIND)
+    : full;
   localStorage.setItem(TOMBSTONE_STORAGE_KEY, JSON.stringify(reg));
 }
 
@@ -197,6 +203,9 @@ const SUPABASE_TABLE_MAP: Record<SyncEntityKind, string> = {
   summary: "summaries",
 };
 
+// C-03 : Whitelist des tables autorisées à la sync (jamais de table arbitraire)
+const ALLOWED_SYNC_TABLES = new Set(Object.values(SUPABASE_TABLE_MAP));
+
 /**
  * Supprime définitivement un élément en local ET sur Supabase (par ID, Titre/Question et Clé de contenu)
  */
@@ -306,11 +315,16 @@ export async function syncEntityToBackend(
   payload: Record<string, unknown>
 ): Promise<void> {
   const tableName = SUPABASE_TABLE_MAP[kind];
+  // C-03 : Vérification whitelist (défense en profondeur)
+  if (!ALLOWED_SYNC_TABLES.has(tableName)) {
+    console.warn(`[syncEngine] Table non autorisée : "${tableName}"`);
+    return;
+  }
   try {
     const { data: authData } = await supabase.auth.getUser();
     const userId = authData?.user?.id;
-    const rowToSave = userId ? { ...payload, user_id: userId } : payload;
-
+    if (!userId) return; // C-03 : sync refusée sans session valide
+    const rowToSave = { ...payload, user_id: userId };
     await untypedTable(tableName).upsert(rowToSave);
   } catch {
     // Sauvegarde locale déjà active

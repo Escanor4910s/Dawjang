@@ -25,10 +25,10 @@ const EFFECTIVE_SUPABASE_URL =
 
 export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
-    storage: localStorage,
+    storage: typeof localStorage !== "undefined" ? localStorage : undefined,
     storageKey: "sb-vhzdbhdyytvaipkbcsvs-auth-token",
-    persistSession: true,
-    autoRefreshToken: true,
+    persistSession: typeof localStorage !== "undefined",
+    autoRefreshToken: typeof localStorage !== "undefined",
   },
   ...(import.meta.env.DEV
     ? {
@@ -41,55 +41,29 @@ export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_
 });
 
 // Sécurité et Résilience Globale des Edge Functions
-// Prévient les erreurs "Failed to send a request to the Edge Function"
-// et assure la continuité de service en mode hors-ligne / fallback local.
+// Interception propre uniquement sur les erreurs réseau (FunctionsFetchError),
+// sans jamais neutraliser qcm-session ni masquer les erreurs 401/403/429.
 const originalInvoke = supabase.functions.invoke.bind(supabase.functions);
 
-supabase.functions.invoke = async function (functionName: string, options?: any) {
-  // 1. Fonctions d'orchestration non déployées sur le backend distant
-  if (functionName === "qcm-session") {
-    const action = options?.body?.action;
-    try {
-      if (action === "getQuizzes" || action === "list") {
-        const { data } = await supabase
-          .from("qcm_sessions" as any)
-          .select("*")
-          .order("created_at", { ascending: false });
-        return { data: data || [], error: null };
-      }
-      if (action === "getQuizById") {
-        const { data, error } = await supabase
-          .from("qcm_sessions" as any)
-          .select("*")
-          .eq("id", options?.body?.quizId)
-          .single();
-        return { data, error };
-      }
-      return {
-        data: null,
-        error: new Error(`Action qcm-session non prise en charge : ${String(action)}`),
-      };
-    } catch (error) {
-      return { data: null, error };
-    }
-  }
-
-  // 2. Exécution avec interception des rejets réseau (FunctionsFetchError)
+supabase.functions.invoke = async function (
+  functionName: string,
+  options?: Parameters<typeof originalInvoke>[1]
+) {
   try {
-    const response = await originalInvoke(functionName, options);
-    return response;
-  } catch (err: any) {
+    return await originalInvoke(functionName, options);
+  } catch (err: unknown) {
+    const errObj = err as { message?: string; context?: unknown } | null;
     console.warn(
-      `[Supabase Edge Resilience] Interception sécurisée pour "${functionName}":`,
-      err?.message || err
+      `[Supabase Edge Resilience] Erreur réseau pour "${functionName}":`,
+      errObj?.message || err
     );
     return {
       data: null,
       error: {
         name: "FunctionsFetchError",
         message:
-          "Le service Edge Function est momentanément inaccessible. Le moteur autonome local prend le relais.",
-        context: err?.context || null,
+          "Le service Edge Function est momentanément inaccessible.",
+        context: errObj?.context || null,
       },
     };
   }

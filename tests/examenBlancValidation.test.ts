@@ -257,300 +257,18 @@ describe("Publication atomique de l’examen", () => {
     await expect(generateExamBlanc(params)).rejects.toThrow("recopiée");
     expect(mocks.set).not.toHaveBeenCalled();
   });
-
-  test("bascule automatiquement sur le relais déployé mor-chat lorsque generate-quiz échoue en Failed to fetch (cas OSTEOMALACIE)", async () => {
-    const osteoCourse =
-      "L'ostéomalacie est une ostéopathie métabolique généralisée caractérisée par un défaut de minéralisation de la matrice protéique osseuse. Les stries de Looser-Milkman sont des pseudo-fractures symétriques pathognomoniques à la radiographie. La biologie montre une hypocalcémie, une hypophosphatémie et une élévation des phosphatases alcalines.";
-    const osteoLesson = buildLesson("osteo", "OSTEOMALACIE", osteoCourse, osteoCourse.length, "Rhumatologie");
-    const osteoAnnale = {
-      id: "annale-tor-2025",
-      title: "Examen TOR 2025.pdf",
-      year: "2025",
-      wordCount: 55,
-      sizeLabel: "2 Ko",
-      rawText:
-        "EC3 : Epreuve de Rhumatologie\nCompléments multiples\n30) L'ostéomalacie est caractérisée par :\n• Une douleur osseuse mécanique\n• Des stries de Looser-Milkman\n• Une hypercalcémie constante\n• Une hypophosphatémie\n• Une diminution des phosphatases alcalines",
-    };
-    const osteoAnalysis = computeCorpusAnalysis("Rhumatologie", [osteoLesson], [osteoAnnale]);
-
-    mocks.invoke.mockImplementation(async (fnName: string) => {
-      if (fnName === "mor-chat") {
-        return {
-          data: {
-            reply: JSON.stringify({
-              kind: "STANDALONE",
-              header: "OSTEOMALACIE",
-              items: [
-                {
-                  format: "COMPLEMENT_MULTIPLE",
-                  stem: "Quelles anomalies paracliniques caractérisent l'ostéomalacie carentielle selon le cours ?",
-                  options: [
-                    { letter: "A", text: "Des stries de Looser-Milkman symétriques à la radiographie" },
-                    { letter: "B", text: "Une hypocalcémie associée à une hypophosphatémie" },
-                    { letter: "C", text: "Une élévation des phosphatases alcalines sériques" },
-                    { letter: "D", text: "Une hypercalcémie maligne réfractaire" },
-                    { letter: "E", text: "Une ostéocondensation corticale diffuse sans pseudo-fracture" },
-                  ],
-                  correct: ["A", "B", "C"],
-                  explanation:
-                    "Les stries de Looser-Milkman, l'hypocalcémie, l'hypophosphatémie et l'élévation des phosphatases alcalines caractérisent l'ostéomalacie.",
-                },
-              ],
-            }),
-          },
-          error: null,
-        };
-      }
-      return { data: null, error: new TypeError("Failed to fetch") };
-    });
-
-    const result = await generateExamBlanc({
-      ueName: "TOR",
-      subjectName: "Rhumatologie",
-      selected: [osteoLesson],
-      analysis: osteoAnalysis,
-      sessionSeed: 7,
-    });
-
-    expect(result.blocks).toHaveLength(1);
-    expect(result.blocks[0].items).toHaveLength(1);
-    expect(result.blocks[0].items[0].format).toBe("COMPLEMENT_MULTIPLE");
-    expect(result.blocks[0].items[0].correct).toEqual(["A", "B", "C"]);
-    expect(result.blocks[0].items[0].sourceQuotes.length).toBeGreaterThan(0);
-    expect(osteoCourse).toContain(result.blocks[0].items[0].sourceQuotes[0]);
-  });
-
-  test("bascule automatiquement sur mor-chat lorsque generate-quiz renvoie HTTP 500 OpenAI billing_not_active", async () => {
-    const osteoCourse =
-      "L'ostéomalacie est caractérisée par un défaut de minéralisation osseuse de la trame ostéoïde, des stries de Looser-Milkman et une hypovitaminose D sévère.";
-    const osteoLesson = buildLesson("osteo2", "OSTEOMALACIE", osteoCourse, osteoCourse.length, "Rhumatologie");
-    const osteoAnnale = {
-      id: "annale-tor-2025-b",
-      title: "Examen TOR 2025.pdf",
-      year: "2025",
-      wordCount: 55,
-      sizeLabel: "2 Ko",
-      rawText:
-        "EC3 : Epreuve de Rhumatologie\nCompléments multiples\n30) L'ostéomalacie se manifeste par :\n• Des douleurs osseuses diffuses\n• Des stries de Looser-Milkman\n• Une hypovitaminose D\n• Une ostéomalacie axiale\n• Une hypophosphatémie",
-    };
-    const osteoAnalysis = computeCorpusAnalysis("Rhumatologie", [osteoLesson], [osteoAnnale]);
-
-    mocks.invoke.mockImplementation(async (fnName: string, opts?: any) => {
-      if (fnName === "mor-chat") {
-        const msgs = opts?.body?.messages || [];
-        expect(msgs[0]?.role).toBe("system");
-        expect(msgs[0]?.content).toContain("PLAN STRICT QUESTION PAR QUESTION");
-        expect(msgs[msgs.length - 1]?.content).toContain("IMPÉRATIF FINAL");
-        return {
-          data: {
-            reply:
-              "Voici le QCM demandé :\n```json\n" +
-              JSON.stringify({
-                kind: "STANDALONE",
-                header: "OSTEOMALACIE",
-                items: [
-                  {
-                    format: "COMPLEMENT_MULTIPLE",
-                    stem: "Concernant l'ostéomalacie, quelles propositions sont conformes au cours ?",
-                    options: [
-                      { letter: "A", text: "Un défaut de minéralisation osseuse de la trame ostéoïde" },
-                      { letter: "B", text: "La présence de stries de Looser-Milkman à la radiographie" },
-                      { letter: "C", text: "Une hypovitaminose D sévère associée" },
-                      { letter: "D", text: "Une hyperminéralisation corticale diffuse constante" },
-                      { letter: "E", text: "Une guérison spontanée constante sans vitaminothérapie" },
-                    ],
-                    correct: ["A", "B", "C"],
-                    explanation: "Défaut de minéralisation, stries de Looser-Milkman et hypovitaminose D selon le cours.",
-                  },
-                ],
-              }) +
-              "\n```",
-          },
-          error: null,
-        };
-      }
-      return {
-        data: null,
-        error: {
-          status: 500,
-          message: "OpenAI API error: Too Many Requests - billing_not_active",
-        },
-      };
-    });
-
-    const result = await generateExamBlanc({
-      ueName: "TOR",
-      subjectName: "Rhumatologie",
-      selected: [osteoLesson],
-      analysis: osteoAnalysis,
-      sessionSeed: 9,
-    });
-
-    expect(result.blocks).toHaveLength(1);
-    expect(result.blocks[0].items[0].correct).toEqual(["A", "B", "C"]);
-  });
-
-  test("verrouille mor-chat pour les sous-lots suivants après un échec generate-quiz et relance une réponse hors JSON", async () => {
-    const osteoCourse =
-      "L'ostéomalacie est caractérisée par un défaut de minéralisation osseuse de la trame ostéoïde, des douleurs osseuses diffuses mécaniques, une démarche dandinante, des stries de Looser-Milkman et une hypocalcémie avec hypophosphatémie et élévation des phosphatases alcalines.";
-    const osteoLesson = buildLesson("osteo3", "OSTEOMALACIE", osteoCourse, osteoCourse.length, "Rhumatologie");
-    const osteoAnnale = {
-      id: "annale-tor-multi",
-      title: "Examen TOR 2025.pdf",
-      year: "2025",
-      wordCount: 95,
-      sizeLabel: "3 Ko",
-      rawText: [
-        "EC3 : Epreuve de Rhumatologie",
-        "Compléments multiples",
-        "30) Signes cliniques de l'ostéomalacie :\n• Douleurs osseuses diffuses\n• Démarche dandinante\n• Myopathie proximale\n• Hypercalcémie\n• Fièvre isolée",
-        "31) Signes radiologiques de l'ostéomalacie :\n• Stries de Looser-Milkman\n• Hypertransparence diffuse\n• Bassin en cœur de carte à jouer\n• Condensation diffuse\n• Géodes sous-chondrales",
-        "32) Signes biologiques de l'ostéomalacie :\n• Hypocalcémie\n• Hypophosphatémie\n• Phosphatases alcalines élevées\n• Hypercalciurie\n• Hypervitaminose D",
-      ].join("\n"),
-    };
-    const osteoAnalysis = computeCorpusAnalysis("Rhumatologie", [osteoLesson], [osteoAnnale]);
-    let generateQuizCalls = 0;
-    let morChatCalls = 0;
-
-    mocks.invoke.mockImplementation(async (fnName: string) => {
-      if (fnName === "generate-quiz") {
-        generateQuizCalls++;
-        return {
-          data: null,
-          error: { status: 500, message: "OpenAI API error: billing_not_active" },
-        };
-      }
-      if (fnName === "mor-chat") {
-        morChatCalls++;
-        if (morChatCalls === 1) {
-          // Simule une réponse en prose hors JSON au premier essai : doit être récupérée automatiquement
-          return { data: { reply: "Voici deux questions en texte libre sans JSON." }, error: null };
-        }
-        if (morChatCalls === 2) {
-          return {
-            data: {
-              reply: JSON.stringify({
-                kind: "STANDALONE",
-                header: "OSTEOMALACIE",
-                items: [
-                  {
-                    format: "COMPLEMENT_MULTIPLE",
-                    stem: "Quelles anomalies cliniques orientent vers une ostéomalacie ?",
-                    options: [
-                      { letter: "A", text: "Des douleurs osseuses diffuses mécaniques" },
-                      { letter: "B", text: "Une démarche dandinante par faiblesse proximale" },
-                      { letter: "C", text: "Une hypercalcémie symptomatique constante" },
-                      { letter: "D", text: "Une monoarthrite aiguë fébrile" },
-                      { letter: "E", text: "Des tophi goutteux sous-cutanés" },
-                    ],
-                    correct: ["A", "B"],
-                    explanation: "Douleurs osseuses diffuses mécaniques et démarche dandinante.",
-                  },
-                  {
-                    format: "COMPLEMENT_MULTIPLE",
-                    stem: "Quels éléments biologiques caractérisent l'ostéomalacie carentielle ?",
-                    options: [
-                      { letter: "A", text: "Une hypocalcémie" },
-                      { letter: "B", text: "Une hypophosphatémie" },
-                      { letter: "C", text: "Une élévation des phosphatases alcalines" },
-                      { letter: "D", text: "Une hypercalcémie maligne" },
-                      { letter: "E", text: "Une diminution des phosphatases alcalines" },
-                    ],
-                    correct: ["A", "B", "C"],
-                    explanation: "Hypocalcémie, hypophosphatémie et élévation des phosphatases alcalines.",
-                  },
-                ],
-              }),
-            },
-            error: null,
-          };
-        }
-        return {
-          data: {
-            reply: JSON.stringify({
-              kind: "STANDALONE",
-              header: "OSTEOMALACIE",
-              items: [
-                {
-                  format: "COMPLEMENT_MULTIPLE",
-                  stem: "Concernant la minéralisation et l'imagerie de l'ostéomalacie, quelles propositions sont exactes ?",
-                  options: [
-                    { letter: "A", text: "Un défaut de minéralisation osseuse de la trame ostéoïde" },
-                    { letter: "B", text: "Des stries de Looser-Milkman visibles à la radiographie" },
-                    { letter: "C", text: "Une ostéocondensation diffuse constante" },
-                    { letter: "D", text: "Un bilan phosphocalcique strictement normal" },
-                    { letter: "E", text: "Une hyperminéralisation corticale isolée" },
-                  ],
-                  correct: ["A", "B"],
-                  explanation: "Défaut de minéralisation et stries de Looser-Milkman.",
-                },
-              ],
-            }),
-          },
-          error: null,
-        };
-      }
-      return { data: null, error: { message: "Endpoint inattendu" } };
-    });
-
-    const result = await generateExamBlanc({
-      ueName: "TOR",
-      subjectName: "Rhumatologie",
-      selected: [osteoLesson],
-      analysis: osteoAnalysis,
-      sessionSeed: 11,
-    });
-
-    expect(generateQuizCalls).toBe(1); // Plus jamais rappelé pour le 2e sous-lot !
-    expect(morChatCalls).toBe(3); // 1 prose + 1 retry JSON sur sous-lot 1 + 1 appel direct sur sous-lot 2
-    expect(result.blocks).toHaveLength(1);
-    expect(result.blocks[0].items).toHaveLength(3);
-  });
 });
 
-describe("Résolution serveur finale sans corrigé", () => {
-  test.each(["valide", "citation inventée", "désaccord", "ambiguïté", "relecture absente"])('%s après réparation', async (scenario) => {
-    const block = validBlock();
-    const review = structuredClone(block.validation);
-    if (scenario === "citation inventée") review.items[0].optionVerdicts[0].sourceQuote = "La somme des angles d’un triangle euclidien vaut 200 degrés.";
-    if (scenario === "désaccord") review.items[0].correct = ["B"];
-    if (scenario === "ambiguïté") review.items[0].unambiguous = false;
-    if (scenario === "relecture absente") review.items = [];
+const poolOf = (gemini: number, sonnet = 0) => () => ({ sonnetKeysCount: sonnet, geminiKeysCount: gemini, hasOpenAiFallback: false });
+const supervisorShape = (block: ReviewedExamBlock) => ({ repairedDraft: block, items: block.validation.items });
+// Mock Gemini : rédige le brouillon puis, sur l'invite du superviseur, renvoie la relecture
+const geminiPipeline = (block: ReviewedExamBlock) =>
+  vi.fn(async (params: { systemPrompt: string }) => ({
+    data: params.systemPrompt.includes("Superviseur") ? supervisorShape(block) : block,
+    provider: "gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1,
+  }));
 
-    const sonnet = vi.fn(async (params: { userPrompt: string }) => {
-      if (params.userPrompt.includes("QUESTIONS SANS CORRIGÉ")) {
-        const questions = JSON.parse(params.userPrompt.split("QUESTIONS SANS CORRIGÉ :\n")[1]);
-        expect(questions.items[0]).not.toHaveProperty("correct");
-        expect(questions.items[0]).not.toHaveProperty("explanation");
-        expect(questions).not.toHaveProperty("validation");
-        return { data: review, provider: "anthropic", model: "claude-sonnet-4-6", slotIndex: 1, totalSlots: 1 };
-      }
-      return { data: block, provider: "anthropic", model: "claude-sonnet-4-6", slotIndex: 1, totalSlots: 1 };
-    });
-    const gemini = vi.fn(async () => ({
-      data: { repairedDraft: block, items: block.validation.items },
-      provider: "gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1,
-    }));
-    const result = await handleGenerateExamenBlancBlock({
-      lessonTitle: "Géométrie", subjectName: "Mathématiques", lessonContent: course, blueprintSpec: spec,
-    }, {
-      callSonnetJson: sonnet as ExamenBlancPipelineDeps["callSonnetJson"],
-      callGeminiJson: gemini as ExamenBlancPipelineDeps["callGeminiJson"],
-      getPoolSummary: () => ({ sonnetKeysCount: 1, geminiKeysCount: 1, hasOpenAiFallback: false }),
-    });
-    expect(sonnet).toHaveBeenCalledTimes(3);
-    expect(gemini).toHaveBeenCalledTimes(1);
-    if (scenario === "valide") {
-      expect(result.error).toBeUndefined();
-      expect(result.block?.validation.differentModel).toBe(true);
-      expect(result.block?.validation.items).toEqual(review.items);
-      expect(result.block?.items[0].options).toEqual(block.items[0].options);
-    } else {
-      expect(result.status).toBe(422);
-      expect(result.block).toBeUndefined();
-    }
-  });
-
+describe("Résolution serveur finale (Gemini d'abord, Claude en secours)", () => {
   const annaleStyleReferences = [{
     format: "ELECTION",
     stem: "Quelle est la somme des angles d’un triangle euclidien ?",
@@ -558,26 +276,49 @@ describe("Résolution serveur finale sans corrigé", () => {
     source: { title: "Géométrie", questionNumber: 1, lineStart: 1, lineEnd: 1, quote: "Quelle est la somme des angles d’un triangle euclidien ?" },
   }];
 
-  test("injecte les mesures de style et les exemples localisés dans le prompt de rédaction", async () => {
+  test("rédige avec Gemini, le superviseur relit, Claude n'est jamais sollicité", async () => {
     const block = validBlock();
-    const sonnet = vi.fn(async (params: { userPrompt: string }) => ({
-      data: params.userPrompt.includes("QUESTIONS") ? block.validation : block,
-      provider: "anthropic", model: "claude-sonnet-4-6", slotIndex: 1, totalSlots: 1,
-    }));
-    const gemini = vi.fn(async () => ({
-      data: { repairedDraft: block, items: block.validation.items },
-      provider: "gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1,
-    }));
+    const gemini = geminiPipeline(block);
+    const sonnet = vi.fn();
+    const result = await handleGenerateExamenBlancBlock({
+      lessonTitle: "Géométrie", subjectName: "Mathématiques", lessonContent: course, blueprintSpec: spec,
+    }, {
+      callSonnetJson: sonnet as ExamenBlancPipelineDeps["callSonnetJson"],
+      callGeminiJson: gemini as ExamenBlancPipelineDeps["callGeminiJson"],
+      getPoolSummary: poolOf(1, 1),
+    });
+    expect(result.error).toBeUndefined();
+    expect(gemini).toHaveBeenCalledTimes(2);
+    expect(sonnet).not.toHaveBeenCalled();
+    expect(result.block?.items[0].options).toEqual(block.items[0].options);
+    expect(result.block?.validation.differentModel).toBe(false);
+  });
+
+  test("rejette (422) un brouillon invalide que la relecture ne répare pas", async () => {
+    const block = validBlock();
+    block.items[0].options[1].text = "180 degrés";
+    const gemini = geminiPipeline(block);
+    const result = await handleGenerateExamenBlancBlock({
+      lessonTitle: "Géométrie", subjectName: "Mathématiques", lessonContent: course, blueprintSpec: spec,
+    }, {
+      callGeminiJson: gemini as ExamenBlancPipelineDeps["callGeminiJson"],
+      getPoolSummary: poolOf(1),
+    });
+    expect(result.status).toBe(422);
+    expect(result.block).toBeUndefined();
+  });
+
+  test("injecte les mesures de style et les exemples localisés dans le prompt de rédaction", async () => {
+    const gemini = geminiPipeline(validBlock());
     const result = await handleGenerateExamenBlancBlock({
       lessonTitle: "Géométrie", subjectName: "Mathématiques", lessonContent: course, blueprintSpec: spec,
       styleReferences: annaleStyleReferences,
     }, {
-      callSonnetJson: sonnet as ExamenBlancPipelineDeps["callSonnetJson"],
       callGeminiJson: gemini as ExamenBlancPipelineDeps["callGeminiJson"],
-      getPoolSummary: () => ({ sonnetKeysCount: 1, geminiKeysCount: 1, hasOpenAiFallback: false }),
+      getPoolSummary: poolOf(1),
     });
     expect(result.error).toBeUndefined();
-    const draftPrompt = (sonnet.mock.calls[0][0] as { systemPrompt: string }).systemPrompt;
+    const draftPrompt = (gemini.mock.calls[0][0] as { systemPrompt: string }).systemPrompt;
     expect(draftPrompt).toContain("STYLE MESURÉ SUR LES ANNALES");
     expect(draftPrompt).toContain("ligne 1");
     expect(draftPrompt).toContain("ne recopie aucune question d’annale");
@@ -586,42 +327,34 @@ describe("Résolution serveur finale sans corrigé", () => {
   test("rejette côté serveur un brouillon recopié d’une annale (422)", async () => {
     const block = validBlock();
     block.items[0].stem = "Quelle est la somme des angles d’un triangle euclidien ?";
-    const sonnet = vi.fn(async (params: { userPrompt: string }) => ({
-      data: params.userPrompt.includes("QUESTIONS") ? block.validation : block,
-      provider: "anthropic", model: "claude-sonnet-4-6", slotIndex: 1, totalSlots: 1,
-    }));
-    const gemini = vi.fn(async () => ({
-      data: { repairedDraft: block, items: block.validation.items },
-      provider: "gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1,
-    }));
+    const gemini = geminiPipeline(block);
     const result = await handleGenerateExamenBlancBlock({
       lessonTitle: "Géométrie", subjectName: "Mathématiques", lessonContent: course, blueprintSpec: spec,
       styleReferences: annaleStyleReferences,
     }, {
-      callSonnetJson: sonnet as ExamenBlancPipelineDeps["callSonnetJson"],
       callGeminiJson: gemini as ExamenBlancPipelineDeps["callGeminiJson"],
-      getPoolSummary: () => ({ sonnetKeysCount: 1, geminiKeysCount: 1, hasOpenAiFallback: false }),
+      getPoolSummary: poolOf(1),
     });
     expect(result.status).toBe(422);
     expect(result.block).toBeUndefined();
     expect((result.issues || []).join(" ")).toContain("recopiée");
   });
 
-  test("atteste une passe séparée mais pas un autre modèle si un seul est disponible", async () => {
+  test("bascule sur Claude quand aucune clé Gemini n'est disponible", async () => {
     const block = validBlock();
-    const sonnet = vi.fn(async (params: { userPrompt: string }) => ({
-      data: params.userPrompt.includes("QUESTIONS") ? block.validation : block,
+    const sonnet = vi.fn(async (params: { systemPrompt: string }) => ({
+      data: params.systemPrompt.includes("Superviseur") ? supervisorShape(block) : block,
       provider: "anthropic", model: "claude-sonnet-4-6", slotIndex: 1, totalSlots: 1,
     }));
     const result = await handleGenerateExamenBlancBlock({
       lessonTitle: "Géométrie", subjectName: "Mathématiques", lessonContent: course, blueprintSpec: spec,
     }, {
       callSonnetJson: sonnet as ExamenBlancPipelineDeps["callSonnetJson"],
-      getPoolSummary: () => ({ sonnetKeysCount: 1, geminiKeysCount: 0, hasOpenAiFallback: false }),
+      getPoolSummary: poolOf(0, 1),
     });
     expect(result.error).toBeUndefined();
     expect(result.block?.validation.differentModel).toBe(false);
-    expect(sonnet.mock.calls.at(-1)?.[0].userPrompt).not.toContain('"correct":');
+    expect(sonnet.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -772,7 +505,9 @@ describe("Contrat serveur multidisciplinaire", () => {
   test("ne fabrique ni code de groupage ni options manquantes", async () => {
     const groupSpec = { kind: "STANDALONE", formats: ["GROUPAGE"], optionCounts: [5] };
     const result = await handleGenerateExamenBlancBlock({ lessonContent: course, blueprintSpec: groupSpec }, { callSonnetJson: vi.fn() as any, getPoolSummary: () => ({ sonnetKeysCount: 1, geminiKeysCount: 0, hasOpenAiFallback: false }) });
-    expect(result.status).toBe(400);
+    // Aucun modèle ne répond : le serveur renvoie une erreur plutôt que de fabriquer un bloc
+    expect(result.status).toBe(502);
+    expect((result as { block?: unknown }).block).toBeUndefined();
     const block = validBlock();
     block.items[0].format = "GROUPAGE";
     block.items[0].options = [];
@@ -797,15 +532,13 @@ describe("Contrat serveur multidisciplinaire", () => {
     const block = validBlock();
     block.items[0].options = Array.from({ length: count }, (_, index) => ({ letter: "ABCDEFGHIJ"[index], text: `${index * 30} degrés` }));
     block.validation.items[0].optionVerdicts = block.items[0].options.map((option) => ({ letter: option.letter, isTrue: option.letter === "A", reason: "Verdict simulé pour le contrat.", sourceQuote: course.slice(0, 75) }));
-    const sonnet = vi.fn(async (params: any) => ({ data: params.userPrompt.includes("QUESTIONS SANS CORRIGÉ") ? block.validation : block, provider: "anthropic", model: "draft", slotIndex: 1, totalSlots: 1 }));
-    const gemini = vi.fn(async () => ({ data: { repairedDraft: block, items: block.validation.items }, provider: "gemini", model: "review", slotIndex: 1, totalSlots: 1 }));
-    const result = await handleGenerateExamenBlancBlock({ subjectName: subject, lessonContent: course, blueprintSpec: { ...spec, optionCounts: [count] } }, { callSonnetJson: sonnet as any, callGeminiJson: gemini as any, getPoolSummary: () => ({ sonnetKeysCount: 1, geminiKeysCount: 1, hasOpenAiFallback: false }) });
+    const gemini = geminiPipeline(block);
+    const result = await handleGenerateExamenBlancBlock({ subjectName: subject, lessonContent: course, blueprintSpec: { ...spec, optionCounts: [count] } }, { callGeminiJson: gemini as any, getPoolSummary: poolOf(1) });
     expect(result.error).toBeUndefined();
     expect(result.block?.items[0].options).toHaveLength(count);
     expect(examDisciplineDirectives(subject)).toContain(directive);
-    expect(sonnet.mock.calls[0][0].systemPrompt).toContain(directive);
-    expect(sonnet.mock.calls[1][0].systemPrompt).toContain(`${count} choix`);
-    expect(sonnet.mock.calls.at(-1)![0].userPrompt).not.toContain('"correct":');
+    expect(gemini.mock.calls[0][0].systemPrompt).toContain(directive);
+    expect(gemini.mock.calls[1][0].systemPrompt).toContain(`${count} choix`);
   });
 
   test("accepte un groupage sans Autres choix mais refuse un code différent des annales", () => {

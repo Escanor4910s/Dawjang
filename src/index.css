@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Gloria+Hallelujah&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Gloria+Hallelujah&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import './styles/editorBureautique.css';
 
 @tailwind base;
@@ -134,6 +134,85 @@
   .group:hover .section-title-swap {
     color: hsl(var(--primary));
     transition: color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Typographie 2026 Examen Blanc : Plus Jakarta Sans Display + JetBrains Mono + Atkinson Hyperlegible */
+  .eb-display {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+  }
+
+  .eb-studio-root {
+    --eb-bg: #F8F9FB;
+    --eb-surface: #FFFFFF;
+    --eb-surface-alt: #F1F5F9;
+    --eb-border: rgba(15, 23, 42, 0.09);
+    --eb-ink: #0F172A;
+    --eb-muted: #475569;
+    --eb-accent: #2563EB;
+    --eb-accent-hover: #1D4ED8;
+    --eb-accent-soft: rgba(37, 99, 235, 0.10);
+    background-color: var(--eb-bg);
+    color: var(--eb-ink);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .eb-studio-root[data-eb-theme="obsidienne"] {
+    --eb-bg: #090A0C;
+    --eb-surface: #111317;
+    --eb-surface-alt: #181B22;
+    --eb-border: rgba(255, 255, 255, 0.10);
+    --eb-ink: #F8FAFC;
+    --eb-muted: #94A3B8;
+    --eb-accent: #6366F1;
+    --eb-accent-hover: #4F46E5;
+    --eb-accent-soft: rgba(99, 102, 241, 0.18);
+  }
+
+  .eb-studio-root[data-eb-theme="sepia"] {
+    --eb-bg: #FAF9F5;
+    --eb-surface: #FFFFFF;
+    --eb-surface-alt: #F2EFE7;
+    --eb-border: rgba(20, 20, 19, 0.10);
+    --eb-ink: #181715;
+    --eb-muted: #6E6D68;
+    --eb-accent: #C96442;
+    --eb-accent-hover: #B55636;
+    --eb-accent-soft: rgba(201, 100, 66, 0.12);
+  }
+
+  .eb-studio-root[data-eb-font="atkinson"] {
+    font-family: 'Atkinson Hyperlegible Next', 'Plus Jakarta Sans', -apple-system, sans-serif;
+    letter-spacing: 0.005em;
+  }
+
+  .eb-studio-root[data-eb-font="atkinson"] .eb-display {
+    font-family: 'Atkinson Hyperlegible Next', 'Plus Jakarta Sans', sans-serif;
+    letter-spacing: -0.01em;
+  }
+
+  .eb-card {
+    background-color: var(--eb-surface);
+    border-color: var(--eb-border);
+    color: var(--eb-ink);
+  }
+
+  .eb-surface-alt {
+    background-color: var(--eb-surface-alt);
+    border-color: var(--eb-border);
+  }
+
+  .eb-muted {
+    color: var(--eb-muted);
+  }
+
+  .eb-accent-btn {
+    background-color: var(--eb-accent);
+    color: #FFFFFF;
+  }
+  .eb-accent-btn:hover {
+    background-color: var(--eb-accent-hover);
   }
 
   /* Typographie Éditoriale pour les titres majeurs (Style Claude) */

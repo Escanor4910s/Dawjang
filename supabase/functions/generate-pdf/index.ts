@@ -1,12 +1,7 @@
 // supabase/functions/generate-pdf/index.ts
 // Supabase Edge Function (Deno) pour la génération de synthèse médicale PDF / DawJang Press A4
 import { serve } from "https://deno.land/std@0.181.0/http/server.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { requireAuth } from "../_shared/auth-guard.ts";
 
 interface GeneratePdfRequest {
   markdown: string;
@@ -311,9 +306,9 @@ function buildDawjangTemplate(title: string, date: string, reference: string, sy
 }
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  const auth = await requireAuth(req);
+  if (auth instanceof Response) return auth;
+  const { corsHeaders } = auth;
 
   try {
     const payload = (await req.json()) as GeneratePdfRequest;

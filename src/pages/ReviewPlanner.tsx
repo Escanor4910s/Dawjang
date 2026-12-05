@@ -20,6 +20,7 @@ import {
   requestNotificationPermission,
 } from "@/lib/notifications";
 import { notify } from "@/lib/notificationHub";
+import { recordStudyAction } from "@/hooks/useGamification";
 
 interface UserExam {
   id: string;
@@ -174,17 +175,27 @@ const ReviewPlanner = () => {
 
     const success = await reviewCard(currentCard.id, quality);
     if (success) {
-      setSessionCompleted(prev => prev + 1);
+      recordStudyAction({
+        type: "flashcard_review",
+        rating: quality <= 1 ? "again" : quality === 3 ? "hard" : quality >= 5 ? "easy" : "good",
+      });
+      const nextCompleted = sessionCompleted + 1;
+      setSessionCompleted(nextCompleted);
       setIsFlipped(false);
       if (currentIndex >= dueCards.length - 1) {
         setIsReviewing(false);
+        recordStudyAction({
+          type: "flashcard_session_complete",
+          cardsCount: nextCompleted,
+          notifyMilestone: true,
+        });
         toast.success("Session terminée ! 🎉");
         uiAudio.playSuccess();
       } else {
         setCurrentIndex(prev => Math.min(prev, dueCards.length - 2));
       }
     }
-  }, [currentCard, currentIndex, dueCards.length, reviewCard]);
+  }, [currentCard, currentIndex, dueCards.length, reviewCard, sessionCompleted]);
 
   const startSession = () => { setIsReviewing(true); setCurrentIndex(0); setIsFlipped(false); setSessionCompleted(0); setSessionTime(0); uiAudio.playSoftClick(); };
 

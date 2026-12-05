@@ -21,15 +21,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock("react", () => ({
   useState: (value: unknown) => [value, vi.fn()],
   useCallback: (callback: unknown) => callback,
+  useRef: (value: unknown) => ({ current: value }),
 }));
 vi.mock("@/lib/edgeAuth", () => ({ getEdgeAccessToken: mocks.getEdgeAccessToken }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: mocks.invoke } } }));
 vi.mock("tesseract.js", () => ({ createWorker: mocks.createWorker, OEM: { LSTM_ONLY: 1 } }));
 vi.mock("pdfjs-dist", () => ({
+  version: "5.4.149",
   GlobalWorkerOptions: { workerSrc: "/pdf-worker.js" },
   getDocument: () => ({
     promise: Promise.resolve({
       numPages: mocks.numPages,
+      destroy: vi.fn().mockResolvedValue(undefined),
       getPage: async (pageNumber: number) => ({
         getTextContent: async () => ({ items: mocks.nativeText && (!mocks.mixedText || pageNumber === 1) ? [{ str: mocks.nativeText, transform: [1, 0, 0, 1, 0, 0] }] : [] }),
         getViewport: () => ({ width: 1080, height: 1400 }),
@@ -122,7 +125,7 @@ describe("OCR local des PDF scannés", () => {
     const result = await useFileReader().readFile(scannedFile(), { mode: "annales" });
     expect(result).toMatchObject({ success: true, usedVision: true, usedLocalOcr: true });
     expect(result.content).toContain("--- PAGE 4 ---");
-    expect(mocks.recognize).toHaveBeenCalledOnce();
+    expect(mocks.recognize).toHaveBeenCalledTimes(2);
   });
 
   test("ne répète pas les appels Vision lorsque l'accès est refusé", async () => {

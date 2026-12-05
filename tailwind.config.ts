@@ -99,7 +99,12 @@ export default {
 				'gradient-bg-pattern': 'var(--gradient-bg-pattern)',
 				'gradient-radial': 'radial-gradient(circle, var(--tw-gradient-stops))'
 			},
+			spacing: {
+				'18': '4.5rem',
+			},
 			boxShadow: {
+				'2xs': '0 1px 1px 0 rgb(0 0 0 / 0.04)',
+				'xs': '0 1px 2px 0 rgb(0 0 0 / 0.05)',
 				'medical': 'var(--shadow-medical)',
 				'card': 'var(--shadow-card)',
 				'glow': 'var(--shadow-glow)'
@@ -157,8 +162,9 @@ export default {
 				'marquee': 'marquee 25s linear infinite'
 			},
 			fontFamily: {
-				sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
-				serif: ['Playfair Display', 'ui-serif', 'Georgia', 'Cambria', 'serif'],
+				sans: ['Plus Jakarta Sans', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+				serif: ['Instrument Serif', 'Playfair Display', 'ui-serif', 'Georgia', 'Cambria', 'serif'],
+				mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
 			}
 		}
 	},

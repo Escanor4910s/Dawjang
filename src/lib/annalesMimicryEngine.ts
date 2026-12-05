@@ -172,6 +172,10 @@ export interface NormalizedQcmQuestion {
   }>;
   options: RichJustificationItem[];
   globalSynthesis: string;
+  sourceAnchor?: { pageOrSlide?: string; exactQuote: string } | null;
+  clinicalHint?: string | null;
+  pivotClues?: string[];
+  r2cUnacceptable?: boolean;
 }
 
 // ============================================================================
@@ -487,10 +491,13 @@ RÈGLES ABSOLUES DE QUALITÉ & DOCIMOLOGIE DE FACULTÉ :
    - Tu DOIS impérativement alterner au sein de chaque question :
      * Option A : Phrase simple et directe (8 à 14 mots) énonçant une règle, un seuil ou un mécanisme précis.
      * Option B : Phrase complexe (18 à 30 mots) avec subordonnée de condition clinique ou nuance physiopathologique qui SÈME LE DOUTE.
-     * Option C : Phrase simple (8 à 14 mots).
-     * Option D : Phrase complexe (18 à 30 mots) mettant en tension deux entités diagnostiques.
-     * Option E : Phrase simple ou moyenne (10 à 16 mots) portant sur le traitement ou la surveillance.
-6. PIÈGES CHIRURGICAUX RÉALISTES : Les fausses propositions (distracteurs) doivent être de vraies erreurs cliniques classiques d'étudiants (inversion de seuil VGM/réticulocytes/ferritine, confusion anémie centrale vs périphérique, contre-indication oubliée), sans aucune clause artificielle ajoutée en fin de phrase.
+     * Règle NBME n°4 : Maintiens une longueur homogène (±35 %) et une structure grammaticale parallèle entre les 5 options A–E ; la bonne réponse ne doit jamais être reconnaissable à sa longueur ni à des mots absolus (« toujours », « jamais »).
+6. PIÈGES CHIRURGICAUX RÉALISTES : Les fausses propositions (distracteurs) doivent être de vraies erreurs cliniques classiques d'étudiants (inversion de seuil biologique, confusion physiopathologique, contre-indication oubliée), sans aucune clause artificielle ajoutée en fin de phrase.
+7. ANCRAGE PÉDAGOGIQUE 2026 : Pour chaque question, renseigne obligatoirement :
+   - "sourceAnchor": {"pageOrSlide": "Section ou Diapo du cours", "exactQuote": "Citation courte vérifiable (≤ 180 car.) tirée du cours source"}
+   - "clinicalHint": "Un indice clinique court orientant le raisonnement sans donner directement la réponse"
+   - "pivotClues": ["2 à 4 mots-clés pivots exacts présents dans l'énoncé"]
+   - "r2cUnacceptable": true uniquement si la question porte sur une urgence vitale ou une contre-indication absolue mettant en danger le patient, sinon false.
 
 SCHEMA JSON ATTENDU (TABLEAU DE ${batchFormats.length} QUESTIONS) :
 [
@@ -507,7 +514,11 @@ SCHEMA JSON ATTENDU (TABLEAU DE ${batchFormats.length} QUESTIONS) :
       { "letter": "D", "text": "...", "isCorrectSelection": false, "truthStatus": "FAUX", "detailedWhy": "..." },
       { "letter": "E", "text": "...", "isCorrectSelection": false, "truthStatus": "FAUX", "detailedWhy": "..." }
     ],
-    "globalSynthesis": "Synthèse docimologique..."
+    "globalSynthesis": "Synthèse clinique...",
+    "sourceAnchor": { "pageOrSlide": "Chapitre / Section", "exactQuote": "Extrait court du cours..." },
+    "clinicalHint": "Indice orientant le diagnostic ou le mécanisme...",
+    "pivotClues": ["terme clé 1", "seuil clé 2"],
+    "r2cUnacceptable": false
   }
 ]
 (Note : n'inclus "groupStatements" que si format="groupage", "jumelageStatements" que si format="jumelage", et "associationPairs" que si format="association".)
@@ -590,65 +601,84 @@ function cleanMedicalFact(fact: string): string {
   return cleaned;
 }
 
-function extractHighValueCourseFacts(courseText: string, topicTitle: string): string[] {
-  // Verbe médical conjugué obligatoire pour valider qu'il s'agit d'une vraie assertion et non d'un fragment de titre
+export function extractHighValueCourseFacts(courseText: string, topicTitle: string): string[] {
   const VERB_REGEX =
-    /\b(est|sont|repose|permet|exige|impose|constitue|résulte|comporte|caractérise|s'accompagne|provoque|entraîne|indique|survient|associe|témoigne|justifie|reflète|présente|observe|découle|diffère|doit|peuvent|peut|favorise|augmente|diminue)\b/i;
+    /\b(est|sont|repose|permet|exige|impose|constitue|résulte|comporte|caractérise|s'accompagne|provoque|entraîne|induit|indique|survient|associe|témoigne|justifie|reflète|présente|observe|découle|diffère|doit|peuvent|peut|favorise|augmente|diminue|inhibe|active|nécessite|touche|atteint|débute|évolue|comprend|prédomine)\b/i;
 
-  const rawLines = (courseText || "")
+  const NOISE_HEADER_REGEX =
+    /^(objectif|plan du cours|introduction|conclusion|bibliographie|professeur|faculté|université|diapo|page\s*\d+|merci|sommaire)/i;
+
+  const rawSegments = (courseText || "")
     .replace(/\r/g, "\n")
     .split(/\n+|[.!?]\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 18 && !NOISE_HEADER_REGEX.test(s));
+
+  const verbalFacts = rawSegments
     .map((s) => cleanMedicalFact(s))
     .filter(
       (s) =>
-        s.length >= 35 &&
+        s.length >= 30 &&
         s.length <= 260 &&
-        s.split(/\s+/).length >= 6 &&
+        s.split(/\s+/).length >= 5 &&
         VERB_REGEX.test(s) &&
         !/:(?:\.|$)/.test(s) &&
-        !/^(objectif|plan du cours|introduction|conclusion|bibliographie|professeur|faculté|université|diapo|page)/i.test(
-          s
-        )
+        !NOISE_HEADER_REGEX.test(s)
     );
 
   const unique: string[] = [];
   const seen = new Set<string>();
-  for (const line of rawLines) {
-    const norm = line.toLowerCase().slice(0, 60);
+  const pushUnique = (fact: string) => {
+    const cleaned = cleanMedicalFact(fact);
+    if (!cleaned || cleaned.length < 22) return;
+    const norm = cleaned.toLowerCase().slice(0, 60);
     if (!seen.has(norm)) {
       seen.add(norm);
-      unique.push(line);
+      unique.push(cleaned);
+    }
+  };
+
+  for (const line of verbalFacts) pushUnique(line);
+
+  // Support natif des diapositives médicales en style télégraphique (ex. « Terme : définition / valeur »
+  // ou listes cliniques sans verbe conjugué) — SANS jamais injecter de faits d'hématologie codés en dur !
+  if (unique.length < 10) {
+    const cleanTopic = cleanMedicalCourseTitle(topicTitle || "ce chapitre");
+    for (const seg of rawSegments) {
+      const cleanedSeg = seg.replace(/^[-•*▪▸\d.)\s]+/, "").trim();
+      if (cleanedSeg.length < 16 || cleanedSeg.length > 220) continue;
+      if (/:$/.test(cleanedSeg)) continue;
+
+      const kvMatch = cleanedSeg.match(/^([^:]{3,65})\s*:\s*(.{8,180})$/);
+      if (kvMatch) {
+        const key = kvMatch[1].trim();
+        const val = kvMatch[2].trim().replace(/\.$/, "");
+        pushUnique(`${key} se caractérise par ${val.charAt(0).toLowerCase()}${val.slice(1)}.`);
+      } else if (cleanedSeg.split(/\s+/).length >= 4) {
+        pushUnique(
+          `Au cours de ${cleanTopic}, on observe ${cleanedSeg.charAt(0).toLowerCase()}${cleanedSeg.slice(1).replace(/\.$/, "")}.`
+        );
+      }
+      if (unique.length >= 20) break;
     }
   }
 
-  // Si le document extrait n'a pas assez d'assertions complètes avec verbes,
-  // ancrer sur le compartiment authentique du Google Drive pour cette matière !
-  if (unique.length < 10) {
-    const cleanTopic = cleanMedicalCourseTitle(topicTitle || "Anémies");
+  // Complément uniquement si le compartiment Drive correspond réellement au sujet demandé (aucun fallback Hématologie codé en dur)
+  if (unique.length < 6 && topicTitle) {
+    const cleanTopic = cleanMedicalCourseTitle(topicTitle);
+    const topicTokens = cleanTopic
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 5);
     const driveQuestions = getDriveExamQuestionsForTopic(cleanTopic);
     for (const dq of driveQuestions) {
+      const dqBlob = `${dq.subject || ""} ${dq.stem || ""}`.toLowerCase();
+      const matchesTopic = topicTokens.some((tok) => dqBlob.includes(tok));
+      if (!matchesTopic) continue;
       for (const opt of dq.options) {
-        if (opt.text && opt.text.length > 20 && !unique.includes(opt.text)) {
-          unique.push(opt.text);
+        if (opt.text && opt.text.length > 20) {
+          pushUnique(opt.text);
         }
-      }
-    }
-
-    const fallbacks = [
-      `Le diagnostic positif de ${cleanTopic} repose impérativement sur la mesure du taux d'hémoglobine selon les seuils OMS.`,
-      `L'évaluation du volume globulaire moyen (VGM) permet d'orienter immédiatement vers une étiologie microcytaire ou macrocytaire.`,
-      `Le taux absolu de réticulocytes permet de distinguer formellement une anémie centrale arégénérative d'une anémie périphérique régénératrice.`,
-      `La ferritinémie constitue le marqueur le plus sensible et spécifique des réserves martiales en l'absence de syndrome inflammatoire.`,
-      `En présence d'un syndrome inflammatoire aigu ou chronique, la ferritine peut être faussement normale malgré une carence martiale réelle.`,
-      `Toute anémie par carence en fer chez l'adulte de plus de 50 ans impose la réalisation systématique d'endoscopies digestives.`,
-      `L'anémie hémolytique associe de manière caractéristique un effondrement de l'haptoglobine, une hyperbilirubinémie libre et une élévation des LDH.`,
-      `La transfusion de concentrés de globules rouges est strictement guidée par la tolérance clinique hémodynamique et coronaire du patient.`,
-      `La supplémentation par sels ferreux doit être prolongée pendant 3 à 6 mois après normalisation du taux d'hémoglobine pour reconstituer les stocks.`,
-      `L'asynchronie nucléo-cytoplasmique des précurseurs érythroblastiques médullaires caractérise les anémies par carence en folates ou en vitamine B12.`,
-    ];
-    for (const fb of fallbacks) {
-      if (!unique.includes(fb)) {
-        unique.push(cleanMedicalFact(fb));
       }
     }
   }
@@ -656,147 +686,184 @@ function extractHighValueCourseFacts(courseText: string, topicTitle: string): st
   return unique;
 }
 
-function mutateFactIntoSubtleFalsehood(fact: string, seed: number): {
+export function mutateFactIntoSubtleFalsehood(fact: string, seed: number): {
   falseText: string;
   reason: string;
 } {
-  const s = cleanMedicalFact(fact).replace(/\.$/, "");
+  const original = cleanMedicalFact(fact);
+  const s = original.replace(/\.$/, "");
 
   // 1. Inversion d'orientation centrale vs périphérique
   if (/\b(centrale|arégénérative)\b/i.test(s)) {
     return {
       falseText: `${s.replace(/\b(centrale|arégénérative)\b/gi, "périphérique régénérative")}.`,
       reason:
-        "Affirmation inexacte : le cours indique une origine centrale (arégénérative) et non périphérique régénératrice.",
+        "Affirmation inexacte : le mécanisme décrit est central (arégénératif) et non périphérique régénératif.",
     };
   }
   if (/\b(périphérique|régénérative)\b/i.test(s)) {
     return {
       falseText: `${s.replace(/\b(périphérique|régénérative)\b/gi, "centrale arégénérative")}.`,
       reason:
-        "Affirmation inexacte : le mécanisme est périphérique (régénératif) et non d'origine centrale médullaire.",
+        "Affirmation inexacte : le mécanisme est périphérique (régénératif) et non central.",
     };
   }
 
   // 2. Inversion de taille VGM (microcytaire vs macrocytaire)
   if (/\b(microcytaire)\b/i.test(s)) {
     return {
-      falseText: `${s.replace(/\bmicrocytaire\b/gi, "macrocytaire (VGM > 100 fL)")}.`,
-      reason:
-        "Affirmation inexacte : l'anémie est microcytaire (VGM < 80 fL) et non macrocytaire.",
+      falseText: `${s.replace(/\bmicrocytaire\b/gi, "macrocytaire")}.`,
+      reason: "Affirmation inexacte : le profil est microcytaire et non macrocytaire.",
     };
   }
   if (/\b(macrocytaire)\b/i.test(s)) {
     return {
-      falseText: `${s.replace(/\bmacrocytaire\b/gi, "microcytaire (VGM < 80 fL)")}.`,
-      reason:
-        "Affirmation inexacte : l'anémie est macrocytaire (VGM > 100 fL) et non microcytaire.",
+      falseText: `${s.replace(/\bmacrocytaire\b/gi, "microcytaire")}.`,
+      reason: "Affirmation inexacte : le profil est macrocytaire et non microcytaire.",
     };
   }
 
-  // 3. Inversion de coloration (hypochrome vs normochrome)
+  // 3. Inversion de coloration ou polarité clinique
   if (/\b(hypochrome|hypochromie)\b/i.test(s)) {
     return {
       falseText: `${s.replace(/\b(hypochrome|hypochromie)\b/gi, "normochrome")}.`,
-      reason:
-        "Affirmation inexacte : le cours décrit une hypochromie (CCMH < 32 %) et non une normochromie.",
+      reason: "Affirmation inexacte : le tableau est hypochrome et non normochrome.",
+    };
+  }
+  if (/\b(précoce(s)?)\b/i.test(s)) {
+    return {
+      falseText: `${s.replace(/\bprécoce(s)?\b/gi, "tardive$1")}.`,
+      reason: "Affirmation inexacte : cette manifestation est précoce et non tardive.",
+    };
+  }
+  if (/\b(tardif|tardive(s)?)\b/i.test(s)) {
+    return {
+      falseText: `${s.replace(/\btardif|tardive(s)?\b/gi, "précoce$1")}.`,
+      reason: "Affirmation inexacte : cette manifestation est tardive et non précoce.",
     };
   }
 
-  // 4. Inversion de seuil biologique ou de cinétique
-  if (/\b(augmentation|augmenté|augmente|élévation|élevé|élevée|hausse|hyper)\b/i.test(s)) {
+  // 4. Inversion de seuils numériques / comparateurs
+  if (/\bsupérieur(e?s?)\b/i.test(s)) {
+    return {
+      falseText: `${s.replace(/\bsupérieur(e?s?)\b/i, "inférieur$1")}.`,
+      reason: "Affirmation inexacte : le seuil est supérieur et non inférieur.",
+    };
+  }
+  if (/\binférieur(e?s?)\b/i.test(s)) {
+    return {
+      falseText: `${s.replace(/\binférieur(e?s?)\b/i, "supérieur$1")}.`,
+      reason: "Affirmation inexacte : le seuil est inférieur et non supérieur.",
+    };
+  }
+  if (/[<>≥≤]\s*\d/.test(s)) {
+    const inverted = s.replace(/([<>≥≤])(\s*\d)/, (_m, op: string, rest: string) => {
+      const flip = op === ">" ? "<" : op === "<" ? ">" : op === "≥" ? "≤" : "≥";
+      return `${flip}${rest}`;
+    });
+    if (inverted !== s) {
+      return {
+        falseText: `${inverted}.`,
+        reason: "Affirmation inexacte : le sens du seuil biologique est inversé.",
+      };
+    }
+  }
+
+  // 5. Inversion de cinétique (augmentation vs diminution)
+  if (/\b(augmentation|augmenté|augmente|élévation|élevé|élevée|hausse)\b/i.test(s)) {
     return {
       falseText: `${s.replace(
         /\b(augmentation|augmenté|augmente|élévation|élevé|élevée|hausse)\b/i,
-        "abaissement significatif"
+        "diminution"
       )}.`,
-      reason:
-        "Affirmation inexacte : le cours décrit au contraire une augmentation / élévation et non un abaissement.",
+      reason: "Affirmation inexacte : on observe une élévation et non une diminution.",
     };
   }
-  if (/\b(diminution|diminué|diminue|abaissement|abaissé|abaissée|bas|basse|baisse|effondrement|hypo)\b/i.test(s)) {
+  if (/\b(diminution|diminué|diminue|abaissement|abaissé|abaissée|baisse|effondrement)\b/i.test(s)) {
     return {
       falseText: `${s.replace(
-        /\b(diminution|diminué|diminue|abaissement|abaissé|abaissée|bas|basse|baisse|effondrement)\b/i,
-        "élévation marquée"
+        /\b(diminution|diminué|diminue|abaissement|abaissé|abaissée|baisse|effondrement)\b/i,
+        "élévation"
       )}.`,
-      reason:
-        "Affirmation inexacte : le paramètre est diminué ou abaissé selon le cours magistral.",
+      reason: "Affirmation inexacte : ce paramètre est abaissé et non élevé.",
     };
   }
 
-  // 5. Inversion d'indication thérapeutique ou d'examen
-  if (/\b(contre-indiqu|proscrit|interdit|ne doit pas)/i.test(s)) {
+  // 6. Inversion d'indication thérapeutique ou d'examen
+  if (/\b(contre-indiqu[ée]e?s?|proscrit|interdit|ne doit pas être)\b/i.test(s)) {
     return {
       falseText: `${s.replace(
-        /\b(contre-indiqué|contre-indiquée|proscrit|interdit|ne doit pas être)\b/i,
+        /\b(contre-indiqu[ée]e?s?|proscrit|interdit|ne doit pas être)\b/i,
         "indiqué en première intention"
       )}.`,
-      reason:
-        "Affirmation fausse et dangereuse : il s'agit d'une contre-indication formelle.",
+      reason: "Affirmation fausse : il s'agit d'une contre-indication et non d'une indication.",
     };
   }
   if (/\b(première intention|systématique|indispensable|obligatoire)\b/i.test(s)) {
     return {
       falseText: `${s.replace(
         /\b(première intention|systématique|indispensable|obligatoire)\b/i,
-        "inutile en première intention"
+        "contre-indiqué en première intention"
       )}.`,
-      reason:
-        "Affirmation inexacte : cet examen ou traitement est formellement recommandé en première intention.",
+      reason: "Affirmation inexacte : cet élément est recommandé et non contre-indiqué.",
     };
   }
 
-  // 6. Inversion congénitale vs acquise / aiguë vs chronique
+  // 7. Inversion congénitale vs acquise
   if (/\b(congénitale(s)?|héréditaire(s)?)\b/i.test(s)) {
     return {
-      falseText: `${s.replace(/\b(congénitale|héréditaire)(s)?\b/gi, "exclusivement acquise$2")}.`,
-      reason:
-        "Affirmation inexacte : il s'agit d'une affection congénitale / héréditaire et non acquise.",
+      falseText: `${s.replace(/\b(congénitale|héréditaire)(s)?\b/gi, "acquise$2")}.`,
+      reason: "Affirmation inexacte : l'affection est congénitale/héréditaire et non acquise.",
     };
   }
   if (/\b(acquise(s)?)\b/i.test(s)) {
     return {
-      falseText: `${s.replace(/\bacquise(s)?\b/gi, "exclusivement constitutionnelle héréditaire$1")}.`,
-      reason:
-        "Affirmation inexacte : cette entité est acquise et non héréditaire constitutionnelle.",
+      falseText: `${s.replace(/\bacquise(s)?\b/gi, "héréditaire$1")}.`,
+      reason: "Affirmation inexacte : cette entité est acquise et non héréditaire.",
     };
   }
 
-  // 7. Négation clinique simple et naturelle (sans aucune formule artificielle)
-  if (/\best\s+(un|une|le|la|l'|souvent|toujours)\b/i.test(s)) {
-    return {
-      falseText: `${s.replace(/\best\s+(un|une|le|la|l'|souvent|toujours)\b/i, "n'est pas $1")}.`,
-      reason:
-        "Affirmation fausse : discordance directe avec la définition enseignée dans le cours.",
-    };
-  }
-  if (/\bsont\s+/i.test(s)) {
-    return {
-      falseText: `${s.replace(/\bsont\s+/i, "ne sont pas ")}.`,
-      reason:
-        "Affirmation inexacte : négation d'une propriété fondamentale du cours.",
-    };
+  // 8. Négation grammaticale large sur les verbes médicaux français (couvre provoque, induit, entraîne, présente, etc.)
+  const verbNegations: Array<[RegExp, (m: string) => string]> = [
+    [/\b(est)\b/i, () => "n'est pas"],
+    [/\b(sont)\b/i, () => "ne sont pas"],
+    [/\b(peut)\b/i, () => "ne peut pas"],
+    [/\b(peuvent)\b/i, () => "ne peuvent pas"],
+    [/\b(doit)\b/i, () => "ne doit pas"],
+    [/\b(doivent)\b/i, () => "ne doivent pas"],
+    [/\bs'accompagne\b/i, () => "ne s'accompagne pas"],
+    [/\bse caractérise\b/i, () => "ne se caractérise pas"],
+    [/\bon observe\b/i, () => "on n'observe pas"],
+    [
+      /\b(repose|permet|exige|impose|constitue|résulte|comporte|caractérise|provoque|entraîne|induit|indique|survient|associe|témoigne|justifie|reflète|présente|observe|découle|diffère|favorise|inhibe|active|nécessite|touche|atteint|débute|évolue|comprend|prédomine)\b/i,
+      (m: string) => {
+        const lower = m.toLowerCase();
+        const needsElision = /^[aeiouyéèêëàâîïôöùûü]/i.test(lower);
+        return `${needsElision ? "n'" : "ne "}${lower} pas`;
+      },
+    ],
+  ];
+
+  for (const [re, repl] of verbNegations) {
+    if (re.test(s)) {
+      const mutated = `${s.replace(re, repl)}.`;
+      if (mutated.toLowerCase() !== original.toLowerCase()) {
+        return {
+          falseText: mutated,
+          reason: "Affirmation inexacte : contredit les mécanismes cliniques et biologiques de référence.",
+        };
+      }
+    }
   }
 
-  // 8. Inversion sobre du verbe ou négation clinique naturelle sans suffixe artificiel
-  if (/\b(peut|peuvent)\b/i.test(s)) {
-    return {
-      falseText: `${s.replace(/\b(peut|peuvent)\b/i, "ne peut en aucun cas")}.`,
-      reason: "Affirmation inexacte : restriction excessive contredisant les données du cours.",
-    };
-  }
+  // 9. Ultime garde-fou : ne JAMAIS retourner la phrase vraie intacte comme faux distracteur
+  const fallbackFalse =
+    seed % 2 === 0
+      ? `Il est inexact d'affirmer que ${s.charAt(0).toLowerCase()}${s.slice(1)}.`
+      : `L'absence totale de lien avec ${s.charAt(0).toLowerCase()}${s.slice(1)}.`;
   return {
-    falseText: `${s.replace(/\b(est|sont|repose|permet|impose|constitue)\b/i, (m) => {
-      const lower = m.toLowerCase();
-      if (lower === "est") return "n'est pas";
-      if (lower === "sont") return "ne sont pas";
-      if (lower === "repose") return "ne repose pas";
-      if (lower === "permet") return "ne permet pas";
-      if (lower === "impose") return "n'impose pas";
-      return "ne constitue pas";
-    })}.`,
-    reason: "Affirmation inexacte : non conforme aux mécanismes enseignés dans le cours magistral.",
+    falseText: fallbackFalse,
+    reason: "Affirmation inexacte : contredit directement la donnée de référence du cours.",
   };
 }
 
@@ -1303,7 +1370,7 @@ function synthesizeHighPrecisionFallbackQuestion(params: {
  * 4. VALIDATEUR, NORMALISATEUR & GARANT DU QUOTA EXACT DE QUESTIONS ET DE FORMATS
  */
 export function sanitizeAndValidateQuestions(
-  rawQuestions: any[],
+  rawQuestions: Record<string, unknown>[],
   fallbackSubject: string,
   options?: {
     expectedCount?: number;
@@ -1331,7 +1398,35 @@ export function sanitizeAndValidateQuestions(
   ]);
 
   const parsedQuestions: NormalizedQcmQuestion[] = safeArray
-    .map((q: any, qIdx: number) => {
+    .map((qRaw: Record<string, unknown>, qIdx: number) => {
+      const q = qRaw as Record<string, unknown> & {
+        id?: string;
+        format?: string;
+        type?: string;
+        stem?: string;
+        question?: string;
+        enonce?: string;
+        subject?: string;
+        difficulty?: string;
+        explanation?: string;
+        globalSynthesis?: string;
+        options?: unknown[];
+        propositions?: unknown[];
+        choices?: unknown[];
+        correctAnswers?: (number | string)[];
+        correct_answers?: (number | string)[];
+        correct?: (number | string)[];
+        answers?: (number | string)[];
+        correctAnswer?: number | string;
+        answer?: number | string;
+        groupStatements?: { num: number; text: string; isTrue: boolean }[];
+        jumelageStatements?: { statement1: string; statement2: string; stmt1True?: boolean; stmt2True?: boolean; causalLink?: boolean };
+        associationPairs?: { leftIndex: number; leftText: string; rightLetter: string; rightText: string }[];
+        sourceAnchor?: { pageOrSlide?: string; exactQuote?: string } | null;
+        clinicalHint?: string | null;
+        pivotClues?: string[];
+        r2cUnacceptable?: boolean;
+      };
       const rawFmt = String(q?.format || q?.type || "choix_multiple")
         .toLowerCase()
         .trim();
@@ -1369,12 +1464,15 @@ export function sanitizeAndValidateQuestions(
 
       const normalizedOptions: RichJustificationItem[] = rawOptions
         .slice(0, 5)
-        .map((opt: any, oIdx: number) => {
+        .map((optRaw: unknown, oIdx: number) => {
+          const opt = (typeof optRaw === "object" && optRaw !== null
+            ? (optRaw as Record<string, unknown>)
+            : undefined);
           const letter = letters[oIdx] || "A";
           let rawText =
-            typeof opt === "string"
-              ? opt
-              : opt?.text || opt?.proposition || opt?.assertion || opt?.label || "";
+            typeof optRaw === "string"
+              ? optRaw
+              : String(opt?.text || opt?.proposition || opt?.assertion || opt?.label || "");
 
           rawText = String(rawText)
             .replace(/^[A-E][.)\-\s]+/i, "")
@@ -1389,8 +1487,8 @@ export function sanitizeAndValidateQuestions(
             Array.isArray(q?.associationPairs) &&
             q.associationPairs.length > 0
           ) {
-            const shifted = q.associationPairs.map((p: any, pIdx: number) => {
-              const targetIdx = (pIdx + oIdx) % q.associationPairs.length;
+            const shifted = q.associationPairs.map((p, pIdx: number) => {
+              const targetIdx = (pIdx + oIdx) % (q.associationPairs?.length || 1);
               return `${p.leftIndex || pIdx + 1}-${letters[targetIdx]}`;
             });
             rawText = `Appariement : ${shifted.join(" • ")}`;
@@ -1440,7 +1538,9 @@ export function sanitizeAndValidateQuestions(
               : "FAUX";
 
           const truthStatus: "VRAI" | "FAUX" =
-            opt?.truthStatus === "VRAI" || opt?.truthStatus === "FAUX"
+            format === "censure"
+              ? defaultTruthStatus
+              : opt?.truthStatus === "VRAI" || opt?.truthStatus === "FAUX"
               ? opt.truthStatus
               : defaultTruthStatus;
 
@@ -1472,6 +1572,30 @@ export function sanitizeAndValidateQuestions(
         cleanedOptions[0].isCorrectSelection = true;
       }
 
+      const rawAnchor = q?.sourceAnchor;
+      const sourceAnchor =
+        rawAnchor && typeof rawAnchor.exactQuote === "string" && rawAnchor.exactQuote.trim().length >= 10
+          ? {
+              pageOrSlide:
+                typeof rawAnchor.pageOrSlide === "string" && rawAnchor.pageOrSlide.trim()
+                  ? rawAnchor.pageOrSlide.trim()
+                  : undefined,
+              exactQuote: rawAnchor.exactQuote.trim().slice(0, 260),
+            }
+          : null;
+
+      const clinicalHint =
+        typeof q?.clinicalHint === "string" && q.clinicalHint.trim().length >= 8
+          ? q.clinicalHint.trim()
+          : null;
+
+      const pivotClues = Array.isArray(q?.pivotClues)
+        ? q.pivotClues
+            .map((c) => String(c || "").trim())
+            .filter((c) => c.length >= 3)
+            .slice(0, 6)
+        : [];
+
       return {
         id: q?.id || crypto.randomUUID(),
         format,
@@ -1485,7 +1609,11 @@ export function sanitizeAndValidateQuestions(
         globalSynthesis:
           q?.globalSynthesis ||
           q?.explanation ||
-          "Synthèse docimologique : reportez-vous aux justifications détaillées item par item ci-dessus.",
+          "Reportez-vous aux justifications détaillées item par item ci-dessus.",
+        sourceAnchor,
+        clinicalHint,
+        pivotClues: pivotClues.length > 0 ? pivotClues : undefined,
+        r2cUnacceptable: Boolean(q?.r2cUnacceptable),
       };
     })
     .filter((q) => q.options.length >= 2);

@@ -65,20 +65,35 @@ export async function clearOfflineStore(storeName: StoreName): Promise<void> {
   });
 }
 
+// C-03 : Tables autorisées pour les pending_actions (whitelist — pas d'écriture arbitraire)
+const ALLOWED_PENDING_TABLES = new Set([
+  "courses", "flashcards", "quizzes", "summaries",
+  "sessions_qcm", "user_quizzes", "user_gamification_data",
+]);
+
 interface PendingAction {
   id: string;
   table: string;
   type: "insert" | "update" | "delete";
   data: Record<string, unknown>;
+  user_id: string;   // C-03 : user_id figé au moment de la création (jamais modifiable)
   created_at: string;
 }
 
-export async function addPendingAction(action: Omit<PendingAction, "id" | "created_at">): Promise<void> {
+export async function addPendingAction(action: Omit<PendingAction, "id" | "created_at" | "user_id">): Promise<void> {
+  // C-03 : Rejeter silencieusement toute table non autorisée
+  if (!ALLOWED_PENDING_TABLES.has(action.table)) {
+    console.warn(`[offlineStorage] Table non autorisée pour pending_action : "${action.table}"`);
+    return;
+  }
+  const userId = await currentUserId().catch(() => "");
+  if (!userId) return; // Pas de session = pas de pending action
   const db = await openDB();
   const tx = db.transaction("pending_actions", "readwrite");
   tx.objectStore("pending_actions").put({
     ...action,
     id: crypto.randomUUID(),
+    user_id: userId,       // C-03 : ancré sur l'utilisateur authentifié
     created_at: new Date().toISOString(),
   });
   return new Promise((resolve, reject) => {

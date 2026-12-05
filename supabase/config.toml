@@ -51,20 +51,33 @@ verify_jwt = true
 [functions.ocr-vision]
 verify_jwt = true
 
-[functions.capture-paypal-order]
+[functions.create-chariow-checkout]
 verify_jwt = true
 
-[functions.cancel-subscription]
-verify_jwt = true
-
-[functions.create-paytech-payment]
-verify_jwt = true
-
-[functions.paytech-webhook]
+[functions.chariow-webhook]
 verify_jwt = false
 
 [functions.dawjang-exam-ai]
 verify_jwt = true
 
 [functions.generate-quiz]
+verify_jwt = true
+
+# --- P0-01 à P0-03 : fonctions verrouillées le 2026-11-21 ---
+[functions.generate-medical-summary]
+verify_jwt = true
+
+[functions.generate-objective-summary]
+verify_jwt = true
+
+[functions.generate-smart-flashcards]
+verify_jwt = true
+
+[functions.generate-pdf]
+verify_jwt = true
+
+[functions.qcm-session]
+verify_jwt = true
+
+[functions.qcmSession]
 verify_jwt = true

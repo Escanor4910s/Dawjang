@@ -1,5 +1,6 @@
 // src/components/ui/toaster.tsx
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   useToast,
   pauseToastTimeout,
@@ -485,9 +486,9 @@ export function Toaster() {
   const { toasts, dismiss } = useToast();
   const [isStackHovered, setIsStackHovered] = useState(false);
 
-  if (toasts.length === 0) return null;
+  if (toasts.length === 0 || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <>
       <style>{`
         @keyframes dawjangToastShrink {
@@ -518,6 +519,7 @@ export function Toaster() {
           />
         ))}
       </div>
-    </>
+    </>,
+    document.body
   );
 }

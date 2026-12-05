@@ -1,6 +1,10 @@
+// src/components/SplashScreen.tsx
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useState } from "react";
-import { DawJangDragonIcon, DawJangWordmark } from "@/components/landing/HippocampusLogo";
+import {
+  DawJangDragonIcon,
+  DawJangWordmark,
+} from "@/components/landing/HippocampusLogo";
 
 interface SplashScreenProps {
   onFinish: () => void;
@@ -10,14 +14,15 @@ export const SplashScreen = ({ onFinish }: SplashScreenProps) => {
   const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
-    // Le splash screen reste visible pendant 2 secondes
+    let finishTimer: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       setIsVisible(false);
-      // Attend la fin de l'animation de sortie (0.8s) avant de notifier App.tsx
-      setTimeout(onFinish, 800);
-    }, 2000);
-
-    return () => clearTimeout(timer);
+      finishTimer = setTimeout(onFinish, 650);
+    }, 1500);
+    return () => {
+      clearTimeout(timer);
+      if (finishTimer) clearTimeout(finishTimer);
+    };
   }, [onFinish]);
 
   return (
@@ -26,53 +31,36 @@ export const SplashScreen = ({ onFinish }: SplashScreenProps) => {
         <motion.div
           key="splash"
           initial={{ opacity: 1 }}
-          exit={{ opacity: 0, filter: "blur(10px)" }}
-          transition={{ duration: 0.8, ease: "easeInOut" }}
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#FDFDFD] dark:bg-[#050505] overflow-hidden"
+          exit={{ opacity: 0, y: -16 }}
+          transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#FAF9F5] dark:bg-[#0D0D0C] overflow-hidden"
         >
-          {/* Cercles lumineux en arrière-plan (Ambiance médicale/futuriste) */}
-          <motion.div 
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: [1, 1.5, 1], opacity: [0.1, 0.3, 0.1] }}
-            transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute w-[40vw] h-[40vw] rounded-full bg-gradient-to-tr from-indigo-500/20 to-pink-500/20 blur-[100px]"
-          />
-
           <motion.div
-            initial={{ scale: 0.8, opacity: 0, y: 20 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: "easeOut" }}
-            className="relative z-10 flex flex-col items-center gap-6"
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 flex flex-col items-center gap-5"
           >
-            {/* Conteneur du Logo */}
-            <div className="relative flex items-center justify-center w-24 h-24 rounded-[2rem] bg-white/50 dark:bg-black/50 backdrop-blur-xl border border-black/5 dark:border-white/10 shadow-[0_0_40px_rgba(0,0,0,0.1)] dark:shadow-[0_0_40px_rgba(255,255,255,0.05)]">
-              <motion.div
-                animate={{ 
-                  boxShadow: ["0px 0px 0px rgba(236,72,153,0)", "0px 0px 30px rgba(236,72,153,0.4)", "0px 0px 0px rgba(236,72,153,0)"]
-                }}
-                transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-                className="absolute inset-0 rounded-[2rem]"
-              />
-              <DawJangDragonIcon className="w-14 h-14 text-foreground" />
+            <div className="relative flex items-center justify-center w-20 h-20 rounded-2xl border border-[#141413]/12 dark:border-white/15 bg-white dark:bg-[#161513] shadow-[0_20px_50px_-20px_rgba(20,20,19,0.25)]">
+              <DawJangDragonIcon className="w-12 h-12 text-[#141413] dark:text-[#FAF9F5]" />
             </div>
 
-            {/* Texte Typographique DawJang */}
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.5, duration: 0.8 }}
-              className="flex flex-col items-center gap-2"
-            >
+            <div className="flex flex-col items-center gap-2.5">
               <DawJangWordmark size="lg" />
-              <div className="flex gap-1.5 mt-1">
-                <motion.div animate={{ opacity: [0, 1, 0] }} transition={{ duration: 1.5, repeat: Infinity, delay: 0 }} className="w-1.5 h-1.5 rounded-full bg-pink-500" />
-                <motion.div animate={{ opacity: [0, 1, 0] }} transition={{ duration: 1.5, repeat: Infinity, delay: 0.2 }} className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-                <motion.div animate={{ opacity: [0, 1, 0] }} transition={{ duration: 1.5, repeat: Infinity, delay: 0.4 }} className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <div className="h-[2px] w-28 overflow-hidden rounded-full bg-[#141413]/10 dark:bg-white/10">
+                <motion.div
+                  initial={{ x: "-100%" }}
+                  animate={{ x: "0%" }}
+                  transition={{ duration: 1.35, ease: [0.22, 1, 0.36, 1] }}
+                  className="h-full w-full bg-[#C96442]"
+                />
               </div>
-            </motion.div>
+            </div>
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
   );
 };
+
+export default SplashScreen;

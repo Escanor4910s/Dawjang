@@ -131,7 +131,36 @@ export function sanitizePdfText(raw: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
+    // Supprimer les traits d'union conditionnels (soft hyphens) et caractères invisibles (ex: télangiectasies)
+    .replace(/[\u00AD\u200B-\u200D\uFEFF]/g, "")
     .replace(/[\u202F\u00A0\u2009\u2007]/g, " ")
+    // Nettoyage LaTeX résiduel ($...$, \hat{a}, \geq, \leq, ~ insécable)
+    .replace(/\\hat\{a\}/g, "â")
+    .replace(/\\hat\{e\}/g, "ê")
+    .replace(/\\hat\{i\}/g, "î")
+    .replace(/\\hat\{o\}/g, "ô")
+    .replace(/\\hat\{u\}/g, "û")
+    .replace(/\\hat\{A\}/g, "Â")
+    .replace(/\\hat\{E\}/g, "Ê")
+    .replace(/\\hat\{I\}/g, "Î")
+    .replace(/\\hat\{O\}/g, "Ô")
+    .replace(/\\hat\{U\}/g, "Û")
+    .replace(/\\(?:geq|ge)\b/g, ">=")
+    .replace(/\\(?:leq|le)\b/g, "<=")
+    .replace(/\\(?:neq|ne)\b/g, "!=")
+    .replace(/\\approx\b/g, "environ ")
+    .replace(/\\pm\b/g, "+/-")
+    .replace(/\\times\b/g, "x")
+    .replace(/\\(?:rightarrow|to)\b/g, "->")
+    .replace(/\\alpha\b/g, "alpha")
+    .replace(/\\beta\b/g, "beta")
+    .replace(/\\gamma\b/g, "gamma")
+    .replace(/\\delta\b/g, "delta")
+    .replace(/\\Delta\b/g, "Delta")
+    .replace(/\\mu\b/g, "µ")
+    .replace(/\$([^$\n]{1,120})\$/g, "$1")
+    .replace(/(\d)~([A-Za-zÀ-ÿ%µ])/g, "$1 $2")
+    .replace(/([A-Za-zÀ-ÿ])~([A-Za-zÀ-ÿ0-9])/g, "$1 $2")
     // Subscripts (fréquents en médecine : B₁₂, O₂, CO₂, H₂O, T₃, T₄)
     .replace(/₀/g, "0")
     .replace(/₁/g, "1")
@@ -162,7 +191,7 @@ export function sanitizePdfText(raw: string): string {
     .replace(/γ/g, "gamma")
     .replace(/δ/g, "delta")
     .replace(/Δ/g, "Delta")
-    // Symboles mathématiques et flèches cliniques
+    // Symboles mathématiques et flèches cliniques (encodage WinAnsi standard Type 1 : ≥/≤ hors WinAnsi -> >=/<=)
     .replace(/[→➔⟶⇒⟹]/g, " -> ")
     .replace(/[←⟵⇐]/g, " <- ")
     .replace(/[↔⟷⇔]/g, " <-> ")
@@ -176,11 +205,13 @@ export function sanitizePdfText(raw: string): string {
     .replace(/[✗✘☒]/g, "[X]")
     // Suppression propre des emojis non supportés par WinAnsi
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
-    // Contractions grammaticales françaises et corrections de tronquage
-    .replace(/\b([àa])\s+le\b/gi, "au")
-    .replace(/\b([àa])\s+les\b/gi, "aux")
-    .replace(/\bde\s+le\b/gi, "du")
-    .replace(/\bde\s+les\b/gi, "des")
+    // Corrections typographiques médicales & OCR ciblées (sans jamais muter "précède le" / "glucocorticoïde le")
+    .replace(/\b(anti[-\s]?Sc)1(70)\b/gi, "$1l$2")
+    .replace(/æ(d[éeè]m)/g, "œ$1")
+    .replace(/Æ(d[éeè]m)/g, "Œ$1")
+    .replace(/æ(sophag)/g, "œ$1")
+    .replace(/Æ(sophag)/g, "Œ$1")
+    .replace(/(?<![A-Za-zÀ-ÖØ-öø-ÿ])(Maladies\s+[Ss]yst[ée]mique)(?![sA-Za-zÀ-ÖØ-öø-ÿ])/g, "$1s")
     .replace(/(^|\s),3\s*diphosphoglyc[ée]rate/gi, "$12,3-diphosphoglycérate")
     // Nettoyage des astérisques orphelins (ex: "13 g/dl**" -> "13 g/dl")
     .replace(/(?<=\S)\s*\*{2,}(?=\s|$)/g, "")
@@ -1124,7 +1155,12 @@ export const MedicalDocumentPDF: React.FC<MedicalDocumentProps> = ({
   const renderSpans = (spans?: PdfInlineSpan[]) => {
     if (!spans || spans.length === 0) return null;
     return spans.map((sp, idx) => {
-      const styleList: any[] = [];
+      const styleList: Array<
+        | typeof styles.spanBold
+        | typeof styles.spanItalic
+        | typeof styles.spanUnderline
+        | typeof styles.spanHighlight
+      > = [];
       if (sp.bold) styleList.push(styles.spanBold);
       if (sp.italic) styleList.push(styles.spanItalic);
       if (sp.underline) styleList.push(styles.spanUnderline);

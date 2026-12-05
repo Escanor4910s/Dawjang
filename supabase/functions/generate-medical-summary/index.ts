@@ -1,11 +1,9 @@
 // supabase/functions/generate-medical-summary/index.ts
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import OpenAI from "https://esm.sh/openai@4.68.0";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+import { requireAuth } from "../_shared/auth-guard.ts";
+import { validateMedicalSummaryInputs } from "../_shared/medical-input-guard.ts";
+import { consumeDailyQuota, getUserPlanInfo } from "../_shared/plan-utils.ts";
 
 // 1. Définition stricte du JSON Schema (10 sections identiques à RemNote)
 export const medicalSummaryJsonSchema = {
@@ -318,19 +316,40 @@ export function renderRemNoteMarkdown(data: any): string {
 }
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  const auth = await requireAuth(req);
+  if (auth instanceof Response) return auth;
+  const { corsHeaders, user } = auth;
 
   try {
     const body = await req.json();
-    const courseText = String(body.courseText || body.content || "");
-    const slideImagesBase64: string[] = Array.isArray(body.slideImagesBase64)
-      ? body.slideImagesBase64
-      : [];
-    const customSystemExtra = body.customInstructions
-      ? `\n\nDIRECTIVES SUPPLÉMENTAIRES DE L'ÉTUDIANT :\n${body.customInstructions}`
-      : "";
+    // B — Validation et assainissement des entrées (prompt injection + taille)
+    const validated = validateMedicalSummaryInputs(body);
+    if ("error" in validated) {
+      return new Response(
+        JSON.stringify({ error: validated.error }),
+        { status: validated.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+    const { courseText, slideImagesBase64, customSystemExtra } = validated;
+
+    // D — Quota journalier (utilisateurs gratuits : 1 résumé/jour)
+    const planInfo = await getUserPlanInfo(req);
+    const userPlan = planInfo?.plan ?? "gratuit";
+    if (!planInfo?.isAdmin) {
+      const quota = await consumeDailyQuota(user.id, "summary", 1, userPlan);
+      if (!quota.allowed) {
+        return new Response(
+          JSON.stringify({
+            error: "Limite quotidienne atteinte.",
+            message: "Vous avez atteint votre limite de résumés médicaux pour aujourd'hui. Passez à un abonnement Premium pour un accès illimité.",
+            remaining: quota.remaining,
+            limit: quota.limit,
+            upgradeRequired: true,
+          }),
+          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
 
     const openAiKey = Deno.env.get("OPENAI_API_KEY");
     const openRouterKey = Deno.env.get("OPENROUTER_API_KEY");
@@ -350,10 +369,11 @@ serve(async (req) => {
       : "google/gemini-2.5-flash";
 
     // Construction du message multimodal (Texte + Images des diapos si disponibles)
+    // B — customSystemExtra injecté dans USER uniquement (jamais dans SYSTEM) pour prévenir l'injection
     const userContent: any[] = [
       {
         type: "text",
-        text: `Voici le contenu complet du cours de médecine à synthétiser (du début jusqu'à la toute dernière diapositive) :\n\n${courseText}`,
+        text: `Voici le contenu complet du cours de médecine à synthétiser (du début jusqu'à la toute dernière diapositive) :\n\n${courseText}${customSystemExtra}`,
       },
     ];
 
@@ -369,7 +389,7 @@ serve(async (req) => {
       model: modelName,
       temperature: 0.1, // Température très basse pour garantir la précision médicale et zéro paraphrase
       messages: [
-        { role: "system", content: SYSTEM_PROMPT + customSystemExtra },
+        { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: userContent },
       ],
       response_format: {

@@ -26,6 +26,18 @@ vi.mock("https://esm.sh/@supabase/supabase-js@2.56.1", () => ({
     }),
   }),
 }));
+vi.mock("https://esm.sh/@supabase/supabase-js@2", () => ({
+  createClient: () => ({
+    auth: { getUser: mocks.getUser },
+    rpc: mocks.rpc,
+    from: () => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: async () => ({ data: mocks.role, error: null }),
+      single: async () => ({ data: mocks.profile, error: null }),
+    }),
+  }),
+}));
 vi.mock("../supabase/functions/_shared/examen-blanc-ai.ts", () => ({
   handleVisionOcrExtract: mocks.vision,
   handleGenerateExamenBlancBlock: mocks.block,
@@ -36,7 +48,7 @@ vi.mock("../supabase/functions/_shared/examen-blanc-ai.ts", () => ({
   LETTERS: ["A", "B", "C", "D", "E"],
   DYNAMIC_STEM_ANGLES: ["angle"],
 }));
-vi.mock("../supabase/functions/_shared/llm.ts", () => ({ hasAiKey: () => false, aiEndpoint: "unused" }));
+vi.mock("../supabase/functions/_shared/llm.ts", () => ({ hasAiKey: () => false, aiEndpoint: "unused", callAI: vi.fn() }));
 vi.mock("../supabase/functions/_shared/sonnet-pool.ts", () => ({
   callGemini25Json: vi.fn(),
   callSonnet46Json: vi.fn(),

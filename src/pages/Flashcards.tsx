@@ -51,6 +51,7 @@ import {
 } from "@/lib/syncEngine";
 
 import { previewRatings, scheduleReview, createNewSrsState, type SrsRating } from "@/lib/flashcards/fsrs";
+import { recordStudyAction } from "@/hooks/useGamification";
 import type { CalibratedFlashcard, FlashcardOriginMode } from "@/lib/flashcards/types";
 import { loadFlashcards, saveFlashcards } from "@/lib/flashcards/store";
 import {
@@ -793,6 +794,14 @@ export default function Flashcards() {
   const advance = useCallback((next: ActiveSession) => {
     setIsFlipped(false);
     if (next.index >= next.ids.length) {
+      const reviewedCount = Object.values(next.results).reduce((sum, n) => sum + n, 0);
+      if (reviewedCount > 0) {
+        recordStudyAction({
+          type: "flashcard_session_complete",
+          cardsCount: reviewedCount,
+          notifyMilestone: true,
+        });
+      }
       setFinishedSession(next);
       setSession(null);
     } else {
@@ -806,6 +815,11 @@ export default function Flashcards() {
       const now = Date.now();
       const updatedCard = { ...currentCard, srs: scheduleReview(currentCard.srs, rating, now, retention) };
       persistCards(cards.map((c) => (c.id === currentCard.id ? updatedCard : c)));
+      recordStudyAction({
+        type: "flashcard_review",
+        rating: rating === 1 ? "again" : rating === 2 ? "hard" : rating === 4 ? "easy" : "good",
+        subjectKey: currentCard.lessonTitle,
+      });
 
       const ids = [...session.ids];
       const requeues = { ...session.requeues };

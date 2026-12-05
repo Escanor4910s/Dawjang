@@ -34,7 +34,72 @@ const FORMAT_LABELS: Record<string, string> = {
   association: "Association Docimologique (Appariement 1–4 ↔ A–D)",
 };
 
-export function normalizeQuestionForDisplay(rawQ: any, index: number, deckTitle?: string) {
+interface RawOptionShape {
+  text?: string;
+  proposition?: string;
+  assertion?: string;
+  label?: string;
+  content?: string;
+  isCorrectSelection?: boolean;
+  isCorrect?: boolean;
+  correct?: boolean;
+  truthStatus?: string;
+  detailedWhy?: string;
+  explanation?: string;
+  justification?: string;
+}
+
+interface RawGroupStatement {
+  num?: number;
+  text: string;
+  isTrue?: boolean;
+}
+
+interface RawJumelageStatements {
+  statement1: string;
+  statement2: string;
+}
+
+interface RawAssociationPair {
+  leftIndex?: number;
+  leftText: string;
+  rightLetter?: string;
+  rightText: string;
+}
+
+interface RawQuestionInput {
+  id?: string;
+  format?: string;
+  type?: string;
+  subject?: string;
+  category?: string;
+  matiere?: string;
+  question?: string;
+  stem?: string;
+  enonce?: string;
+  question_text?: string;
+  title?: string;
+  options?: (string | RawOptionShape)[];
+  propositions?: (string | RawOptionShape)[];
+  choices?: (string | RawOptionShape)[];
+  correctAnswers?: (number | string)[];
+  correct_answers?: (number | string)[];
+  correct?: (number | string)[];
+  reponses_exactes?: (number | string)[];
+  answers?: (number | string)[];
+  correctAnswer?: number | string;
+  correct_answer?: number | string;
+  answer?: number | string;
+  explanations?: string[];
+  explanation?: string;
+  globalSynthesis?: string;
+  correction?: string;
+  groupStatements?: RawGroupStatement[];
+  jumelageStatements?: RawJumelageStatements;
+  associationPairs?: RawAssociationPair[];
+}
+
+export function normalizeQuestionForDisplay(rawQ: RawQuestionInput, index: number, deckTitle?: string) {
   const rawFormat = String(rawQ?.format || rawQ?.type || "choix_multiple").toLowerCase();
   const formatLabel = FORMAT_LABELS[rawFormat] || "QCM Docimologique (A–E)";
 
@@ -84,25 +149,30 @@ export function normalizeQuestionForDisplay(rawQ: any, index: number, deckTitle?
     ? rawQ.choices
     : [];
 
-  const options = rawOpts.map((opt: any, optIdx: number) => {
+  const options = rawOpts.map((opt: string | RawOptionShape, optIdx: number) => {
+    const optObj = typeof opt === "object" && opt !== null ? opt : undefined;
     const letter = LETTERS[optIdx] || String.fromCharCode(65 + optIdx);
 
     const rawText =
       typeof opt === "string"
         ? opt
-        : opt?.text || opt?.proposition || opt?.assertion || opt?.label || opt?.content || "";
+        : optObj?.text || optObj?.proposition || optObj?.assertion || optObj?.label || optObj?.content || "";
 
     const cleanText = sanitizeQcmOptionText(
       String(rawText).replace(/^[A-F][.)\-\s]+/i, "").trim()
     );
 
+    const isCensure =
+      rawFormat === "censure" ||
+      (rawFormat.includes("censure") && !rawFormat.includes("election"));
+
     const isCorrect =
-      typeof opt === "object" && typeof opt?.isCorrectSelection === "boolean"
-        ? opt.isCorrectSelection
-        : typeof opt === "object" && typeof opt?.isCorrect === "boolean"
-        ? opt.isCorrect
-        : typeof opt === "object" && typeof opt?.correct === "boolean"
-        ? opt.correct
+      typeof optObj?.isCorrectSelection === "boolean"
+        ? optObj.isCorrectSelection
+        : typeof optObj?.isCorrect === "boolean"
+        ? optObj.isCorrect
+        : typeof optObj?.correct === "boolean"
+        ? optObj.correct
         : Array.isArray(rawQ?.correctAnswers)
         ? rawQ.correctAnswers.includes(optIdx) || rawQ.correctAnswers.includes(letter)
         : Array.isArray(rawQ?.correct_answers)
@@ -119,18 +189,23 @@ export function normalizeQuestionForDisplay(rawQ: any, index: number, deckTitle?
           rawQ?.correct_answer === letter ||
           rawQ?.answer === optIdx ||
           rawQ?.answer === letter ||
-          (opt?.truthStatus === "VRAI" && !rawFormat.includes("censure")) ||
-          (opt?.truthStatus === "FAUX" && rawFormat.includes("censure"));
+          (optObj?.truthStatus === "VRAI" && !isCensure) ||
+          (optObj?.truthStatus === "FAUX" && isCensure);
 
-    const isCensure = rawFormat.includes("censure");
-    const truthStatus: "VRAI" | "FAUX" =
-      opt?.truthStatus ||
-      (isCensure ? (isCorrect ? "FAUX" : "VRAI") : isCorrect ? "VRAI" : "FAUX");
+    // Invariant docimologique strict : en mode Censure, l'option sélectionnée (l'intrus)
+    // est OBLIGATOIREMENT "FAUX" dans le cours et les 4 autres "VRAI", même si un LLM a inversé truthStatus.
+    const truthStatus: "VRAI" | "FAUX" = isCensure
+      ? isCorrect
+        ? "FAUX"
+        : "VRAI"
+      : isCorrect
+      ? "VRAI"
+      : "FAUX";
 
     const detailedWhy =
-      opt?.detailedWhy ||
-      opt?.explanation ||
-      opt?.justification ||
+      optObj?.detailedWhy ||
+      optObj?.explanation ||
+      optObj?.justification ||
       (rawQ?.explanations && rawQ.explanations[optIdx]) ||
       (truthStatus === "VRAI"
         ? "Proposition exacte, conforme aux données du cours."
@@ -169,7 +244,7 @@ export function normalizeQuestionForDisplay(rawQ: any, index: number, deckTitle?
 
 export const LockedSingleLineHeader: React.FC<{
   activeTab: string;
-  onSelectTab: (tab: any) => void;
+  onSelectTab: (tab: string) => void;
   qcmCount: number;
   hasActiveSession: boolean;
 }> = ({ activeTab, onSelectTab, qcmCount, hasActiveSession }) => {
@@ -186,7 +261,7 @@ export const LockedSingleLineHeader: React.FC<{
     <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-5 border-b border-border/80">
       <div className="min-w-0 space-y-1">
         <p className="text-xs font-medium text-muted-foreground truncate">
-          Studio docimologique • Classique, Censure, Groupage, Jumelage & Association
+          Formats d'examen · Classique, Censure, Groupage, Jumelage & Association
         </p>
         <h1 className="font-serif text-2xl sm:text-3xl font-bold tracking-tight text-foreground whitespace-nowrap">
           Constructeur & Banque de QCM
@@ -231,7 +306,7 @@ export const LockedSingleLineHeader: React.FC<{
 
 export const EliteQuestionSessionPlayer: React.FC<{
   deckTitle: string;
-  rawQuestions: any[];
+  rawQuestions: RawQuestionInput[];
   currentIndex: number;
   onChangeIndex: (idx: number) => void;
   userSelections: Record<string, string[]>;
@@ -294,8 +369,8 @@ export const EliteQuestionSessionPlayer: React.FC<{
         .sort()
         .join(",");
       const expected = q.options
-        .filter((o: any) => o.isCorrect)
-        .map((o: any) => String(o.letter).trim().toUpperCase())
+        .filter((o) => o.isCorrect)
+        .map((o) => String(o.letter).trim().toUpperCase())
         .sort()
         .join(",");
       if (expected.length > 0 && userPicked === expected) {
@@ -324,8 +399,8 @@ export const EliteQuestionSessionPlayer: React.FC<{
                 .sort()
                 .join(",");
               const expected = q.options
-                .filter((o: any) => o.isCorrect)
-                .map((o: any) => String(o.letter).trim().toUpperCase())
+                .filter((o) => o.isCorrect)
+                .map((o) => String(o.letter).trim().toUpperCase())
                 .sort()
                 .join(",");
               const isExact = expected.length > 0 && userPicked === expected;
@@ -478,7 +553,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
                 <div className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-primary">
                   Assertions soumises au barème de Groupage :
                 </div>
-                {currentQ.groupStatements.map((stmt: any, sIdx: number) => (
+                {currentQ.groupStatements.map((stmt: RawGroupStatement, sIdx: number) => (
                   <div
                     key={sIdx}
                     className="flex items-start gap-3 text-xs sm:text-sm text-foreground leading-relaxed"
@@ -539,7 +614,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
                   <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-primary block">
                     Colonne I (Entités numérotées)
                   </span>
-                  {currentQ.associationPairs.map((pair: any, pIdx: number) => (
+                  {currentQ.associationPairs.map((pair: RawAssociationPair, pIdx: number) => (
                     <div
                       key={`l-${pIdx}`}
                       className="flex items-start gap-2.5 rounded-lg bg-muted/40 p-2 text-xs text-foreground"
@@ -555,7 +630,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
                   <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-primary block">
                     Colonne II (Cibles lettrées)
                   </span>
-                  {currentQ.associationPairs.map((pair: any, pIdx: number) => (
+                  {currentQ.associationPairs.map((pair: RawAssociationPair, pIdx: number) => (
                     <div
                       key={`r-${pIdx}`}
                       className="flex items-start gap-2.5 rounded-lg bg-muted/40 p-2 text-xs text-foreground"
@@ -573,7 +648,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
 
           {/* LISTE DES PROPOSITIONS AVEC MÉDAILLONS A, B, C, D, E */}
           <div className="space-y-3">
-            {currentQ.options.map((opt: any, optIdx: number) => {
+            {currentQ.options.map((opt, optIdx: number) => {
               const displayLetter = opt.letter || LETTERS[optIdx] || "A";
               const isSelected = pickedLetters.includes(displayLetter);
 

@@ -1,7 +1,7 @@
-import { untypedTable } from "@/lib/untypedDb";
 // src/pages/Library.tsx
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import { get as idbGet, set as idbSet } from "idb-keyval";
 import { supabase } from "@/integrations/supabase/client";
 import {
   Plus,
@@ -17,16 +17,16 @@ import {
   CheckCircle2,
   AlertTriangle,
   File,
-  X,
   BookOpen,
   Target,
-  Sparkles,
+  Loader2,
+  RotateCw,
+  HardDrive,
+  XCircle,
 } from "lucide-react";
 import { extractObjectivesFromCourseText } from "@/lib/summaryEngine";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -35,11 +35,15 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { pushAppNotification } from "@/hooks/useNotifications";
-import { useToast } from "@/hooks/use-toast";
-import { useFileReader } from "@/hooks/useFileReader";
+import { notify } from "@/lib/notificationHub";
+import { recordStudyAction } from "@/hooks/useGamification";
+import { useFileReader, type ReadFileResult } from "@/hooks/useFileReader";
 import { cn } from "@/lib/utils";
-import { permanentlyDeleteEntity, filterOutTombstoned } from "@/lib/syncEngine";
+import {
+  permanentlyDeleteEntity,
+  filterOutTombstoned,
+  unTombstoneEntity,
+} from "@/lib/syncEngine";
 
 export interface StoredCourse {
   id: string;
@@ -49,20 +53,33 @@ export interface StoredCourse {
   updatedAt: string;
   wordCount: number;
   content: string;
+  fileName?: string;
+  pageCount?: number;
 }
+
+type StagedStatus = "queued" | "reading" | "ready" | "error";
 
 interface StagedUploadItem {
   tempId: string;
   orderIndex: number;
+  rawFile: File;
   fileName: string;
   fileSizeKb: number;
   title: string;
   subject: string;
   content: string;
+  wordCount: number;
+  pageCount?: number;
+  method?: ReadFileResult["extractionMethod"];
+  status: StagedStatus;
+  progressPct: number;
+  stageLabel: string;
+  error?: string;
   isDuplicate: boolean;
 }
 
 export const COURSES_STORAGE_KEY = "hippocampus_courses_library_v2";
+const COURSES_IDB_KEY = "dawjang_courses_library_idb_v2";
 
 export const INITIAL_COURSES: StoredCourse[] = [
   {
@@ -94,7 +111,13 @@ export const INITIAL_COURSES: StoredCourse[] = [
   },
 ];
 
+// Cache mémoire synchronisé avec IndexedDB pour un accès rapide sans limite de 5 Mo
+let memoryCoursesCache: StoredCourse[] | null = null;
+
 export function getSavedCourses(): StoredCourse[] {
+  if (memoryCoursesCache) {
+    return filterOutTombstoned("course", memoryCoursesCache);
+  }
   try {
     const saved = localStorage.getItem(COURSES_STORAGE_KEY);
     if (saved) {
@@ -104,9 +127,60 @@ export function getSavedCourses(): StoredCourse[] {
       }
     }
   } catch (e) {
-    console.error(e);
+    console.warn("[Library] Lecture localStorage impossible:", e);
   }
   return filterOutTombstoned("course", INITIAL_COURSES);
+}
+
+export async function getSavedCoursesAsync(): Promise<StoredCourse[]> {
+  try {
+    const fromIdb = await idbGet<StoredCourse[]>(COURSES_IDB_KEY);
+    if (Array.isArray(fromIdb) && fromIdb.length > 0) {
+      const filtered = filterOutTombstoned("course", fromIdb);
+      memoryCoursesCache = filtered;
+      return filtered;
+    }
+  } catch (e) {
+    console.warn("[Library] Lecture IndexedDB impossible:", e);
+  }
+  const fallback = getSavedCourses();
+  memoryCoursesCache = fallback;
+  return fallback;
+}
+
+async function persistCoursesSafely(updated: StoredCourse[]): Promise<void> {
+  memoryCoursesCache = updated;
+
+  // 1. Stockage intégral sans limite dans IndexedDB
+  try {
+    await idbSet(COURSES_IDB_KEY, updated);
+  } catch (e) {
+    console.warn("[Library] Sauvegarde IndexedDB échouée:", e);
+  }
+
+  // 2. Miroir localStorage sécurisé (ne plante jamais sur QuotaExceededError)
+  try {
+    localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(updated));
+  } catch {
+    try {
+      // Garde tous les cours avec un extrait propre dans localStorage tandis que l'intégral reste dans IndexedDB
+      const compact = updated.map((c) => ({
+        ...c,
+        content: c.content.length > 18000 ? c.content.slice(0, 18000) : c.content,
+      }));
+      localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      try {
+        const metaOnly = updated.slice(0, 40).map((c) => ({
+          ...c,
+          content: c.content.slice(0, 4000),
+        }));
+        localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(metaOnly));
+      } catch {
+        // IndexedDB reste la source de vérité intégrale
+      }
+    }
+  }
 }
 
 export function formatCourseDate(dateStr?: string): string {
@@ -126,18 +200,20 @@ export function formatCourseDate(dateStr?: string): string {
   return trimmed;
 }
 
-const SUBJECTS = [
-  "Tous",
-  "Cardiologie",
-  "Maladies Infectieuses",
-  "Pneumologie",
-  "Néphrologie",
-  "Neurologie",
-];
+const ACCEPTED_FILE_EXTENSIONS =
+  ".pdf,.pptx,.ppt,.docx,.doc,.odt,.rtf,.txt,.md,.png,.jpg,.jpeg,.webp";
+
+const METHOD_BADGE: Record<string, string> = {
+  vector: "PDF Texte",
+  vision: "OCR Vision IA",
+  ocr: "OCR Local",
+  office: "Office",
+  legacy_binary: "Binaire (.ppt/.doc)",
+  text: "Texte",
+};
 
 export default function Library() {
   const navigate = useNavigate();
-  const { toast } = useToast();
   const { readFile } = useFileReader();
 
   const [courses, setCourses] = useState<StoredCourse[]>(getSavedCourses);
@@ -145,86 +221,191 @@ export default function Library() {
   const [selectedSubject, setSelectedSubject] = useState("Tous");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // États de la Modale d'Upload (Upload Unique vs Upload de Masse)
+  // Modale d'upload (Unique ou Masse avec file d'attente concurrente maîtrisée)
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [uploadMode, setUploadMode] = useState<"single" | "bulk">("bulk");
   const [defaultSubject, setDefaultSubject] = useState("Médecine Générale");
   const [stagedFiles, setStagedFiles] = useState<StagedUploadItem[]>([]);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [isSavingBatch, setIsSavingBatch] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const persistCourses = (updated: StoredCourse[]) => {
-    setCourses(updated);
-    localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(updated));
-  };
+  // Hydratation complète depuis IndexedDB au montage (charge les cours > 5 Mo)
+  useEffect(() => {
+    let mounted = true;
+    getSavedCoursesAsync().then((loaded) => {
+      if (mounted) setCourses(loaded);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Liste dynamique des matières basée sur les vrais cours de l'étudiant
+  const availableSubjects = useMemo(() => {
+    const unique = new Set<string>();
+    courses.forEach((c) => {
+      const s = (c.subject || "").trim();
+      if (s) unique.add(s);
+    });
+    return ["Tous", ...Array.from(unique).sort((a, b) => a.localeCompare(b, "fr"))];
+  }, [courses]);
+
+  const totalLibraryWords = useMemo(
+    () => courses.reduce((sum, c) => sum + (c.wordCount || 0), 0),
+    [courses]
+  );
 
   const openUploadModal = () => {
+    // Libère le focus éventuel d'une notification avant l'ouverture du Dialog (supprime aria-hidden warning)
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     setStagedFiles([]);
     setIsUploadModalOpen(true);
   };
 
-  // Lecture ordonnée d'un ou plusieurs fichiers + détection automatique des doublons
-  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
+  // Traitement d'un seul fichier avec mise à jour de sa progression individuelle
+  const processSingleStagedItem = async (item: StagedUploadItem) => {
+    setStagedFiles((prev) =>
+      prev.map((f) =>
+        f.tempId === item.tempId
+          ? { ...f, status: "reading", progressPct: 8, stageLabel: "Initialisation…", error: undefined }
+          : f
+      )
+    );
 
-    const filesArray =
-      uploadMode === "single" ? [fileList[0]] : Array.from(fileList);
+    const result = await readFile(item.rawFile, {
+      mode: "courses",
+      onProgress: (p) => {
+        setStagedFiles((prev) =>
+          prev.map((f) =>
+            f.tempId === item.tempId
+              ? {
+                  ...f,
+                  status: "reading",
+                  progressPct: Math.max(10, Math.min(98, p.pct ?? f.progressPct)),
+                  stageLabel: p.stage || f.stageLabel,
+                }
+              : f
+          )
+        );
+      },
+    });
+
+    const trimmed = (result.content || "").trim();
+    const wordCount = trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
+
+    if (result.success && trimmed.length >= 30) {
+      setStagedFiles((prev) =>
+        prev.map((f) =>
+          f.tempId === item.tempId
+            ? {
+                ...f,
+                status: "ready",
+                progressPct: 100,
+                stageLabel: "Prêt",
+                content: trimmed,
+                wordCount,
+                pageCount: result.pageCount,
+                method: result.extractionMethod,
+                error: undefined,
+              }
+            : f
+        )
+      );
+    } else {
+      setStagedFiles((prev) =>
+        prev.map((f) =>
+          f.tempId === item.tempId
+            ? {
+                ...f,
+                status: "error",
+                progressPct: 100,
+                stageLabel: "Échec",
+                content: "",
+                wordCount: 0,
+                error: result.error || "Aucun texte exploitable détecté dans ce fichier.",
+              }
+            : f
+        )
+      );
+    }
+  };
+
+  // File d'attente à concurrence maîtrisée (2 fichiers en parallèle max → zéro freeze / saturation)
+  const enqueueFiles = async (incomingFiles: File[]) => {
+    if (incomingFiles.length === 0) return;
+    const filesToAdd = uploadMode === "single" ? [incomingFiles[0]] : incomingFiles;
 
     const existingTitlesLower = new Set(
       courses.map((c) => (c.title || "").trim().toLowerCase())
     );
     const alreadyStagedLower = new Set(
-      stagedFiles.map((s) => (s.title || "").trim().toLowerCase())
+      (uploadMode === "single" ? [] : stagedFiles).map((s) => (s.title || "").trim().toLowerCase())
     );
 
-    const unreadable: string[] = [];
-
-    const readPromises = filesArray.map(async (file, idx): Promise<StagedUploadItem> => {
-      const cleanTitle = file.name.replace(/\.[^/.]+$/, "").trim();
-      const isDup =
-        existingTitlesLower.has(cleanTitle.toLowerCase()) ||
-        alreadyStagedLower.has(cleanTitle.toLowerCase());
-
-      // Extraction réelle du texte : PDF, Word, PowerPoint, OpenDocument, texte…
-      const result = await readFile(file);
-      if (!result.success || result.content.trim().length < 40) {
-        unreadable.push(`${file.name} — ${result.error || "aucun texte exploitable"}`);
-      }
+    const baseOffset = uploadMode === "single" ? 0 : stagedFiles.length;
+    const newItems: StagedUploadItem[] = filesToAdd.map((file, idx) => {
+      const cleanTitle = file.name
+        .replace(/\.[^/.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const key = cleanTitle.toLowerCase();
+      const isDuplicate = existingTitlesLower.has(key) || alreadyStagedLower.has(key);
+      alreadyStagedLower.add(key);
 
       return {
-        tempId: `staged-${Date.now()}-${idx}`,
-        orderIndex: stagedFiles.length + idx + 1,
+        tempId: `staged-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        orderIndex: baseOffset + idx + 1,
+        rawFile: file,
         fileName: file.name,
         fileSizeKb: Math.max(1, Math.round(file.size / 1024)),
-        title: cleanTitle,
-        subject: defaultSubject,
-        content: result.success ? result.content : "",
-        isDuplicate: isDup,
+        title: cleanTitle || file.name,
+        subject: defaultSubject.trim() || "Médecine Générale",
+        content: "",
+        wordCount: 0,
+        status: "queued",
+        progressPct: 0,
+        stageLabel: "En file d'attente…",
+        isDuplicate,
       };
     });
 
-    const newStaged = await Promise.all(readPromises);
-
-    if (unreadable.length > 0) {
-      toast({
-        title: "Texte non extrait de certains fichiers",
-        description:
-          unreadable.slice(0, 2).join(" • ") +
-          " — Un PDF scanné (image) n'a pas de texte : exportez-le en PDF texte ou en .docx.",
-        variant: "destructive",
-      });
-    }
     setStagedFiles((prev) =>
       uploadMode === "single"
-        ? newStaged
-        : [...prev, ...newStaged].map((item, i) => ({
-            ...item,
-            orderIndex: i + 1,
-          }))
+        ? newItems
+        : [...prev, ...newItems].map((it, i) => ({ ...it, orderIndex: i + 1 }))
     );
-    e.target.value = "";
+
+    // Exécution par workers (2 fichiers simultanés max)
+    const MAX_CONCURRENCY = 2;
+    let cursor = 0;
+    const runWorker = async () => {
+      while (cursor < newItems.length) {
+        const current = newItems[cursor++];
+        if (current) await processSingleStagedItem(current);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(MAX_CONCURRENCY, newItems.length) }, () => runWorker())
+    );
   };
 
-  // Supprimer un fichier pré-uploadé avant l'enregistrement (évite les doublons)
+  const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const list = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    void enqueueFiles(list);
+  };
+
+  const handleDropFiles = (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    const list = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+    void enqueueFiles(list);
+  };
+
   const removeStagedFile = (tempId: string) => {
     setStagedFiles((prev) =>
       prev
@@ -245,59 +426,121 @@ export default function Library() {
     );
   };
 
-  // Validation finale de l'upload unique ou de masse
+  const applyDefaultSubjectToAllStaged = () => {
+    const subj = defaultSubject.trim();
+    if (!subj) return;
+    setStagedFiles((prev) => prev.map((f) => ({ ...f, subject: subj })));
+  };
+
+  const readyStaged = useMemo(
+    () => stagedFiles.filter((f) => f.status === "ready" && f.content.length >= 30),
+    [stagedFiles]
+  );
+  const readingCount = useMemo(
+    () => stagedFiles.filter((f) => f.status === "queued" || f.status === "reading").length,
+    [stagedFiles]
+  );
+  const errorCount = useMemo(
+    () => stagedFiles.filter((f) => f.status === "error").length,
+    [stagedFiles]
+  );
+
+  // Enregistrement final fiable (IndexedDB + miroir localStorage + synchro Supabase valide)
   const handleConfirmSaveStagedCourses = async () => {
-    if (stagedFiles.length === 0) return;
-
-    const existingByTitle = new Map(
-      courses.map((c) => [(c.title || "").trim().toLowerCase(), c])
-    );
-
-    const createdCourses: StoredCourse[] = stagedFiles.map((item) => {
-      const cleanTitle = item.title.trim() || item.fileName;
-      const prior = existingByTitle.get(cleanTitle.toLowerCase());
-      return {
-        id: prior ? prior.id : `course-${Date.now()}-${item.orderIndex}`,
-        code: item.subject.substring(0, 8).toUpperCase(),
-        title: cleanTitle,
-        subject: item.subject.trim() || prior?.subject || "Médecine",
-        updatedAt: "Aujourd'hui",
-        wordCount: Math.max(1, item.content.trim().split(/\s+/).filter(Boolean).length),
-        content: item.content,
-      };
-    });
-
-    const replacedIds = new Set(createdCourses.map((c) => c.id));
-    const updated = [
-      ...createdCourses,
-      ...courses.filter((c) => !replacedIds.has(c.id)),
-    ];
-    persistCourses(updated);
+    if (readyStaged.length === 0 || isSavingBatch) return;
+    setIsSavingBatch(true);
 
     try {
-      await untypedTable("courses").insert(
-        createdCourses.map((c) => ({
-          title: c.title,
-          subject: c.subject,
-          content: c.content,
-        }))
+      const existingByTitle = new Map(
+        courses.map((c) => [(c.title || "").trim().toLowerCase(), c])
       );
-    } catch {
-      // Sauvegarde locale garantie
+
+      const createdCourses: StoredCourse[] = readyStaged.map((item) => {
+        const cleanTitle = item.title.trim() || item.fileName;
+        const prior = existingByTitle.get(cleanTitle.toLowerCase());
+        const subj = item.subject.trim() || prior?.subject || "Médecine Générale";
+        const courseId = prior ? prior.id : `course-${Date.now()}-${item.orderIndex}`;
+        // Retire un éventuel verrou tombstone si l'utilisateur réimporte un cours précédemment supprimé
+        try {
+          unTombstoneEntity("course", courseId, cleanTitle);
+        } catch {
+          // ignore
+        }
+        return {
+          id: courseId,
+          code: subj.substring(0, 8).toUpperCase(),
+          title: cleanTitle,
+          subject: subj,
+          updatedAt: "Aujourd'hui",
+          wordCount: Math.max(1, item.wordCount),
+          content: item.content,
+          fileName: item.fileName,
+          pageCount: item.pageCount,
+        };
+      });
+
+      const replacedIds = new Set(createdCourses.map((c) => c.id));
+      const updated = [
+        ...createdCourses,
+        ...courses.filter((c) => !replacedIds.has(c.id)),
+      ];
+
+      setCourses(updated);
+      await persistCoursesSafely(updated);
+
+      // Synchro Supabase conforme au vrai schéma `public.courses` (user_id, title, content, file_name)
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user) {
+          await supabase.from("courses").insert(
+            createdCourses.map((c) => ({
+              user_id: user.id,
+              title: c.title,
+              content: c.content.slice(0, 250000),
+              file_name: c.fileName || `${c.title}.pdf`,
+            }))
+          );
+        }
+      } catch {
+        // Sauvegarde IndexedDB déjà sécurisée
+      }
+
+      // XP méritocratique uniquement sur les VRAIS nouveaux cours (pas sur les remplacements)
+      const newlyAdded = readyStaged.filter(
+        (item) => !existingByTitle.has((item.title.trim() || item.fileName).toLowerCase())
+      );
+      if (newlyAdded.length > 0) {
+        const first = newlyAdded[0];
+        recordStudyAction({
+          type: "course_added",
+          label:
+            newlyAdded.length === 1
+              ? first.title.trim() || first.fileName
+              : `${newlyAdded.length} nouveaux cours indexés`,
+          subjectKey: first.subject.trim() || undefined,
+        });
+      }
+
+      const skippedNote =
+        errorCount > 0 ? ` (${errorCount} fichier(s) en erreur ignoré(s))` : "";
+      notify.success(
+        `${createdCourses.length} cours enregistré${createdCourses.length > 1 ? "s" : ""}`,
+        `Indexé${createdCourses.length > 1 ? "s" : ""} dans votre Bibliothèque (stockage haute capacité)${skippedNote}.`,
+        { category: "study" }
+      );
+
+      setIsUploadModalOpen(false);
+      setStagedFiles([]);
+    } catch (err: any) {
+      notify.error(
+        "Erreur lors de l'enregistrement",
+        String(err?.message || "Impossible d'enregistrer ces cours dans le stockage local.")
+      );
+    } finally {
+      setIsSavingBatch(false);
     }
-
-    pushAppNotification({
-      type: "course",
-      title: `${createdCourses.length} cours enregistré(s)`,
-      message: `Ajouté(s) avec succès à votre Bibliothèque.`,
-    });
-
-    setIsUploadModalOpen(false);
-    setStagedFiles([]);
-    toast({
-      title: "Importation terminée",
-      description: `${createdCourses.length} leçon(s) ajoutée(s) à votre Bibliothèque.`,
-    });
   };
 
   const handleDeleteCourse = async (id: string, e: React.MouseEvent) => {
@@ -308,11 +551,9 @@ export default function Library() {
       "course",
       courses.filter((c) => c.id !== id)
     );
-    persistCourses(updated);
-    toast({
-      title: "Cours supprimé",
-      description: "Le cours a été retiré de votre bibliothèque et synchronisé.",
-    });
+    setCourses(updated);
+    await persistCoursesSafely(updated);
+    notify.warning("Cours supprimé", `« ${target?.title || "Leçon"} » a été retiré de votre bibliothèque.`);
   };
 
   const launchShortcut = (
@@ -322,10 +563,21 @@ export default function Library() {
     mode?: "objectives_verbatim" | "drive_objective_strategy"
   ) => {
     e.stopPropagation();
-    localStorage.setItem(
-      "hippocampus_active_course_shortcut",
-      JSON.stringify(course)
-    );
+    try {
+      localStorage.setItem(
+        "hippocampus_active_course_shortcut",
+        JSON.stringify(course)
+      );
+    } catch {
+      try {
+        localStorage.setItem(
+          "hippocampus_active_course_shortcut",
+          JSON.stringify({ ...course, content: course.content.slice(0, 120000) })
+        );
+      } catch {
+        // ignore quota
+      }
+    }
     const modeQuery = mode ? `&mode=${mode}` : "";
     navigate(`${destination}?courseId=${encodeURIComponent(course.id)}${modeQuery}`);
   };
@@ -343,7 +595,7 @@ export default function Library() {
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 md:px-8 py-6 md:py-8 space-y-6 pb-16">
-      {/* EN-TÊTE ÉDITORIAL DAWJANG — UNIFIÉ AVEC MES RÉSUMÉS */}
+      {/* EN-TÊTE ÉDITORIAL DAWJANG */}
       <header className="relative overflow-hidden rounded-2xl border border-[#EAE4DC] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 sm:p-7 shadow-[0_8px_30px_-12px_rgba(24,24,27,0.06)]">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1.5 max-w-2xl">
@@ -355,19 +607,10 @@ export default function Library() {
               Bibliothèque Centrale des Cours
             </h1>
             <p className="text-[13px] sm:text-sm text-[#52525B] dark:text-zinc-400 leading-relaxed">
-              Vos cours importés alimentent instantanément le{" "}
-              <strong className="font-semibold text-[#18181B] dark:text-zinc-200">
-                Rédacteur de Synthèses (Fidèle aux Objectifs &amp; Protocole Argon)
-              </strong>
-              , le{" "}
-              <strong className="font-semibold text-[#18181B] dark:text-zinc-200">
-                Constructeur de QCM
-              </strong>{" "}
-              et les{" "}
-              <strong className="font-semibold text-[#18181B] dark:text-zinc-200">
-                Smart Flashcards
-              </strong>
-              .
+              Déposez vos PDF (vectoriels ou scannés), PowerPoint (.pptx & .ppt) et Word en un lot : vos cours alimentent immédiatement les{" "}
+              <strong className="font-semibold text-[#18181B] dark:text-zinc-200">Synthèses</strong>, le{" "}
+              <strong className="font-semibold text-[#18181B] dark:text-zinc-200">Constructeur QCM</strong> et les{" "}
+              <strong className="font-semibold text-[#18181B] dark:text-zinc-200">Smart Flashcards</strong>.
             </p>
           </div>
 
@@ -386,7 +629,7 @@ export default function Library() {
               className="h-10 gap-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 px-4 text-xs font-semibold shadow-xs transition-all"
             >
               <Plus className="h-4 w-4 text-[#D96B43]" />
-              <span>Importer un Cours</span>
+              <span>Importer des Cours</span>
             </Button>
           </div>
         </div>
@@ -395,24 +638,24 @@ export default function Library() {
           <div className="flex flex-wrap items-center gap-2 text-[#71717A]">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF8F5] dark:bg-zinc-800 border border-[#EAE4DC] dark:border-zinc-700 text-[#18181B] dark:text-zinc-200 font-medium">
               <Target className="h-3 w-3 text-[#D96B43]" />
-              <span>Détection automatique de la diapo « Objectifs »</span>
+              <span>PDF, PPT/PPTX, DOCX & OCR Vision IA</span>
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF8F5] dark:bg-zinc-800 border border-[#EAE4DC] dark:border-zinc-700 text-[#18181B] dark:text-zinc-200 font-medium">
-              <Sparkles className="h-3 w-3 text-[#D96B43]" />
-              <span>Synchronisation directe QCM & Synthèses</span>
+              <HardDrive className="h-3 w-3 text-[#D96B43]" />
+              <span>Stockage IndexedDB haute capacité</span>
             </span>
           </div>
 
-          <div className="font-mono text-[11px] text-[#71717A]">
-            {courses.length} cours enregistré{courses.length > 1 ? "s" : ""}
+          <div className="font-mono text-[11px] text-[#71717A] tabular-nums">
+            {courses.length} cours · {totalLibraryWords.toLocaleString("fr-FR")} mots indexés
           </div>
         </div>
       </header>
 
-      {/* FILTRES PAR MATIÈRE, RECHERCHE & BASCULE MOSAÏQUE / LISTE */}
+      {/* FILTRES DYNAMIQUES PAR MATIÈRE, RECHERCHE & BASCULE MOSAÏQUE / LISTE */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-          {SUBJECTS.map((subj) => {
+          {availableSubjects.map((subj) => {
             const active = selectedSubject === subj;
             return (
               <button
@@ -420,7 +663,7 @@ export default function Library() {
                 type="button"
                 onClick={() => setSelectedSubject(subj)}
                 className={cn(
-                  "px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-all duration-200 whitespace-nowrap",
+                  "px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-all duration-200 whitespace-nowrap cursor-pointer",
                   active
                     ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-xs"
                     : "bg-white dark:bg-zinc-900 border border-[#EAE4DC] dark:border-zinc-800 text-[#52525B] dark:text-zinc-400 hover:text-[#18181B] hover:border-[#D96B43]/50"
@@ -438,7 +681,7 @@ export default function Library() {
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Rechercher un cours, une matière..."
+              placeholder="Rechercher un cours, une matière…"
               className="h-9 pl-10 pr-3 text-xs rounded-xl border-[#EAE4DC] dark:border-zinc-800 bg-white dark:bg-zinc-900 focus-visible:ring-[#D96B43]/30 focus-visible:border-[#D96B43]"
             />
           </div>
@@ -448,7 +691,7 @@ export default function Library() {
               type="button"
               onClick={() => setLayoutMode("mosaic")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all",
+                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer",
                 layoutMode === "mosaic"
                   ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-2xs"
                   : "text-[#71717A] hover:text-[#18181B]"
@@ -462,7 +705,7 @@ export default function Library() {
               type="button"
               onClick={() => setLayoutMode("list")}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all",
+                "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer",
                 layoutMode === "list"
                   ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-2xs"
                   : "text-[#71717A] hover:text-[#18181B]"
@@ -476,15 +719,13 @@ export default function Library() {
         </div>
       </div>
 
-      {/* =====================================================================
-          AFFICHAGE 1 : MODE MOSAÏQUE (STYLE ÉDITORIAL DAWJANG $5,000+)
-         ===================================================================== */}
+      {/* VUE MOSAÏQUE OU LISTE */}
       {layoutMode === "mosaic" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-in fade-in duration-200">
           {filteredCourses.map((course) => {
             const detectedObjs = extractObjectivesFromCourseText(course.content || "");
             const cleanPreview = (course.content || "")
-              .replace(/---\s*Diapositive\s*\d+\s*---/gi, "")
+              .replace(/---\s*(?:Diapositive|PAGE)\s*\d+\s*---/gi, "")
               .replace(/\s+/g, " ")
               .trim();
 
@@ -509,7 +750,7 @@ export default function Library() {
                       <button
                         type="button"
                         onClick={(e) => handleDeleteCourse(course.id, e)}
-                        className="p-1.5 rounded-lg text-[#71717A] hover:text-destructive hover:bg-destructive/10 transition-colors"
+                        className="p-1.5 rounded-lg text-[#71717A] hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
                         title="Supprimer ce cours"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -525,7 +766,7 @@ export default function Library() {
                     <div className="flex flex-wrap items-center gap-1.5 mt-2">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#D96B43]/10 text-[#C85A32] dark:text-[#E8845C] border border-[#D96B43]/25 font-mono text-[10px] font-semibold">
                         <Target className="h-3 w-3" />
-                        {detectedObjs.length} objectif{detectedObjs.length > 1 ? "s" : ""} détecté{detectedObjs.length > 1 ? "s" : ""}
+                        {detectedObjs.length} objectif{detectedObjs.length > 1 ? "s" : ""}
                       </span>
                       <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FAF8F5] dark:bg-zinc-800 border border-[#EAE4DC] dark:border-zinc-700 text-[#71717A] font-mono text-[10px]">
                         {(course.wordCount || 0).toLocaleString("fr-FR")} mots
@@ -538,14 +779,13 @@ export default function Library() {
                   </p>
                 </div>
 
-                {/* Pied de carte : 3 micro-actions haute précision */}
                 <div className="pt-3.5 border-t border-[#EAE4DC]/70 dark:border-zinc-800 grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={(e) =>
                       launchShortcut(course, "/summaries/new", e, "objectives_verbatim")
                     }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 dark:hover:bg-[#D96B43] dark:hover:text-white py-2 px-2.5 text-[11.5px] font-semibold transition-all shadow-2xs"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 dark:hover:bg-[#D96B43] dark:hover:text-white py-2 px-2.5 text-[11.5px] font-semibold transition-all shadow-2xs cursor-pointer"
                   >
                     <FileText className="h-3.5 w-3.5 shrink-0" />
                     <span>Synthèse</span>
@@ -554,7 +794,7 @@ export default function Library() {
                   <button
                     type="button"
                     onClick={(e) => launchShortcut(course, "/quiz", e)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] py-2 px-2.5 text-[11.5px] font-semibold text-[#18181B] dark:text-zinc-200 transition-all"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] py-2 px-2.5 text-[11.5px] font-semibold text-[#18181B] dark:text-zinc-200 transition-all cursor-pointer"
                   >
                     <CheckSquare className="h-3.5 w-3.5 shrink-0 text-[#D96B43]" />
                     <span>QCM</span>
@@ -563,7 +803,7 @@ export default function Library() {
                   <button
                     type="button"
                     onClick={(e) => launchShortcut(course, "/smart-flashcards", e)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] py-2 px-2.5 text-[11.5px] font-semibold text-[#18181B] dark:text-zinc-200 transition-all"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] py-2 px-2.5 text-[11.5px] font-semibold text-[#18181B] dark:text-zinc-200 transition-all cursor-pointer"
                   >
                     <Layers className="h-3.5 w-3.5 shrink-0 text-[#D96B43]" />
                     <span>Cartes</span>
@@ -574,9 +814,6 @@ export default function Library() {
           })}
         </div>
       ) : (
-        /* =====================================================================
-           AFFICHAGE 2 : MODE LISTE HAUTE DENSITÉ
-          ===================================================================== */
         <div className="rounded-2xl border border-[#EAE4DC] dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-[#EAE4DC]/70 dark:divide-zinc-800 overflow-hidden shadow-2xs animate-in fade-in duration-200">
           {filteredCourses.map((course) => {
             const detectedObjs = extractObjectivesFromCourseText(course.content || "");
@@ -603,7 +840,7 @@ export default function Library() {
                       <span>•</span>
                       <span>{(course.wordCount || 0).toLocaleString("fr-FR")} mots</span>
                       <span>•</span>
-                      <span>Ajouté le {formatCourseDate(course.updatedAt)}</span>
+                      <span>{formatCourseDate(course.updatedAt)}</span>
                     </div>
                   </div>
                 </div>
@@ -614,7 +851,7 @@ export default function Library() {
                     onClick={(e) =>
                       launchShortcut(course, "/summaries/new", e, "objectives_verbatim")
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 px-3 py-1.5 text-[11.5px] font-semibold transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>Synthèse</span>
@@ -622,7 +859,7 @@ export default function Library() {
                   <button
                     type="button"
                     onClick={(e) => launchShortcut(course, "/quiz", e)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] px-3 py-1.5 text-[11.5px] font-medium text-[#18181B] dark:text-zinc-200 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] px-3 py-1.5 text-[11.5px] font-medium text-[#18181B] dark:text-zinc-200 transition-colors cursor-pointer"
                   >
                     <CheckSquare className="h-3.5 w-3.5 text-[#D96B43]" />
                     <span>QCM</span>
@@ -630,7 +867,7 @@ export default function Library() {
                   <button
                     type="button"
                     onClick={(e) => launchShortcut(course, "/smart-flashcards", e)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] px-3 py-1.5 text-[11.5px] font-medium text-[#18181B] dark:text-zinc-200 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#EAE4DC] dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#D96B43] hover:text-[#D96B43] px-3 py-1.5 text-[11.5px] font-medium text-[#18181B] dark:text-zinc-200 transition-colors cursor-pointer"
                   >
                     <Layers className="h-3.5 w-3.5 text-[#D96B43]" />
                     <span>Smart Cards</span>
@@ -638,7 +875,7 @@ export default function Library() {
                   <button
                     type="button"
                     onClick={(e) => handleDeleteCourse(course.id, e)}
-                    className="p-1.5 rounded-lg text-[#71717A] hover:text-destructive hover:bg-destructive/10 transition-colors ml-1"
+                    className="p-1.5 rounded-lg text-[#71717A] hover:text-destructive hover:bg-destructive/10 transition-colors ml-1 cursor-pointer"
                     title="Supprimer"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -651,185 +888,279 @@ export default function Library() {
       )}
 
       {/* =====================================================================
-          MODALE D'IMPORTATION : UPLOAD UNIQUE & UPLOAD DE MASSE (SANS TEXTAREA NI TRAME IA)
+          MODALE D'IMPORTATION : FILE D'ATTENTE TEMPS RÉEL, DRAG & DROP & RÉESSAI
          ===================================================================== */}
       <Dialog open={isUploadModalOpen} onOpenChange={setIsUploadModalOpen}>
-        <DialogContent className="sm:max-w-[660px] max-h-[88vh] flex flex-col">
-          <DialogHeader>
-            <DialogTitle className="font-serif text-2xl font-normal">
+        <DialogContent className="sm:max-w-[720px] max-h-[88vh] flex flex-col p-0 overflow-hidden rounded-[10px] border border-[#18181B]/18 dark:border-white/14 bg-[#FAF8F5] dark:bg-[#141312] gap-0">
+          <DialogHeader className="px-6 pt-5 pb-4 border-b border-border/80 bg-white dark:bg-[#1A1917]">
+            <DialogTitle className="font-serif text-[22px] font-normal tracking-tight">
               Importer des cours dans la Bibliothèque
             </DialogTitle>
-            <DialogDescription>
-              Choisissez entre un import unique ou un import de masse. Vous pouvez vérifier l'ordre des fichiers et retirer les doublons avant l'enregistrement.
+            <DialogDescription className="text-[12.5px]">
+              Glissez vos PDF (texte ou scannés), PowerPoint (.pptx & .ppt), Word (.docx & .doc) ou images. Chaque fichier est extrait en file maîtrisée avec contrôle qualité.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2 flex-1 overflow-y-auto pr-1">
-            {/* Sélecteur Upload Unique vs Upload de Masse */}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setUploadMode("single")}
-                className={cn(
-                  "rounded-xl border p-3.5 text-left transition-all",
-                  uploadMode === "single"
-                    ? "border-primary bg-primary/10"
-                    : "border-border bg-background hover:border-foreground/30"
-                )}
-              >
-                <span className="text-[13.5px] font-semibold text-foreground block">
-                  Upload Unique
-                </span>
-                <span className="text-[11.5px] text-muted-foreground">
-                  Déposer une seule leçon ciblée
-                </span>
-              </button>
+          <div className="space-y-4 px-6 py-4 flex-1 overflow-y-auto">
+            {/* Mode + Matière par défaut sur une ligne propre */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+              <div className="sm:col-span-5 inline-flex rounded-[6px] border border-border bg-white dark:bg-[#1A1917] p-1">
+                {[
+                  { id: "bulk" as const, label: "Import de masse" },
+                  { id: "single" as const, label: "Fichier unique" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setUploadMode(m.id)}
+                    className={cn(
+                      "flex-1 rounded-[4px] py-1.5 px-2.5 text-[12px] font-semibold transition-colors cursor-pointer",
+                      uploadMode === m.id
+                        ? "bg-[#18181B] text-[#FAF8F5] dark:bg-[#FAF8F5] dark:text-[#18181B]"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
 
-              <button
-                type="button"
-                onClick={() => setUploadMode("bulk")}
-                className={cn(
-                  "rounded-xl border p-3.5 text-left transition-all",
-                  uploadMode === "bulk"
-                    ? "border-primary bg-primary/10"
-                    : "border-border bg-background hover:border-foreground/30"
+              <div className="sm:col-span-7 flex items-center gap-2">
+                <Input
+                  value={defaultSubject}
+                  onChange={(e) => setDefaultSubject(e.target.value)}
+                  placeholder="Matière (ex : Orthopédie, Traumatologie…)"
+                  className="h-9 text-[12.5px] bg-white dark:bg-[#1A1917]"
+                />
+                {stagedFiles.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={applyDefaultSubjectToAllStaged}
+                    className="h-9 shrink-0 text-[11.5px]"
+                  >
+                    Appliquer à tous
+                  </Button>
                 )}
-              >
-                <span className="text-[13.5px] font-semibold text-foreground block">
-                  Upload de Masse
-                </span>
-                <span className="text-[11.5px] text-muted-foreground">
-                  Sélectionner plusieurs cours en un seul trait
-                </span>
-              </button>
+              </div>
             </div>
 
-            {/* Matière par défaut */}
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/35 px-3.5 py-2.5">
-              <span className="text-[12.5px] font-medium text-foreground">
-                Matière attribuée par défaut :
-              </span>
-              <Input
-                value={defaultSubject}
-                onChange={(e) => setDefaultSubject(e.target.value)}
-                placeholder="Ex: Cardiologie, Infectiologie…"
-                className="h-8 w-52 text-[12.5px]"
-              />
-            </div>
-
-            {/* Zone de dépôt de fichiers */}
-            <label className="group cursor-pointer flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border hover:border-primary bg-background/50 hover:bg-primary/[0.03] p-6 text-center transition-all">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/12 text-primary mb-2 group-hover:scale-105 transition-transform">
+            {/* Zone Drag & Drop */}
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingOver(true);
+              }}
+              onDragLeave={() => setIsDraggingOver(false)}
+              onDrop={handleDropFiles}
+              className={cn(
+                "group cursor-pointer flex flex-col items-center justify-center rounded-[8px] border-2 border-dashed p-6 text-center transition-all",
+                isDraggingOver
+                  ? "border-[#C96442] bg-[#C96442]/[0.06]"
+                  : "border-border hover:border-[#C96442]/65 bg-white dark:bg-[#1A1917]"
+              )}
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-[6px] border border-[#C96442]/30 bg-[#C96442]/10 text-[#C96442] mb-2 transition-transform group-hover:scale-105">
                 <FileUp className="h-5 w-5" />
               </div>
-              <span className="text-[14px] font-semibold text-foreground group-hover:text-primary transition-colors">
+              <span className="text-[13.5px] font-semibold text-foreground">
                 {uploadMode === "bulk"
-                  ? "Cliquez pour sélectionner plusieurs fichiers de cours"
-                  : "Cliquez pour sélectionner votre fichier de cours"}
+                  ? "Glissez-déposez vos cours ici ou cliquez pour parcourir"
+                  : "Déposez votre fichier de cours ou cliquez pour parcourir"}
               </span>
-              <span className="text-[12px] text-muted-foreground mt-0.5">
-                Formats pris en charge : PDF, Word, TXT, Markdown
+              <span className="text-[11.5px] text-muted-foreground mt-1 font-mono">
+                PDF · PPTX · PPT · DOCX · DOC · ODT · RTF · TXT · Images
               </span>
               <input
+                ref={fileInputRef}
                 type="file"
                 multiple={uploadMode === "bulk"}
-                accept=".pdf,.doc,.docx,.txt,.md"
+                accept={ACCEPTED_FILE_EXTENSIONS}
                 onChange={handleFilesSelected}
                 className="hidden"
               />
             </label>
 
-            {/* FILE D'ATTENTE ORDONNÉE DES FICHIERS PRÉ-UPLOADÉS (AVEC SUPPRESSION AVANT ENREGISTREMENT) */}
+            {/* FILE D'ATTENTE EN TEMPS RÉEL */}
             {stagedFiles.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-semibold text-foreground">
-                    Leçons pré-chargées dans l'ordre d'arrivée ({stagedFiles.length})
-                  </span>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div className="flex items-center gap-2 font-mono text-[11px]">
+                    <span className="font-semibold text-foreground">
+                      {stagedFiles.length} fichier{stagedFiles.length > 1 ? "s" : ""}
+                    </span>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      · {readyStaged.length} prêt{readyStaged.length > 1 ? "s" : ""}
+                    </span>
+                    {readingCount > 0 && (
+                      <span className="text-[#C96442]">
+                        · {readingCount} en cours
+                      </span>
+                    )}
+                    {errorCount > 0 && (
+                      <span className="text-rose-600 dark:text-rose-400">
+                        · {errorCount} en erreur
+                      </span>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setStagedFiles([])}
-                    className="text-muted-foreground hover:text-destructive"
+                    disabled={readingCount > 0}
+                    className="text-[11.5px] text-muted-foreground hover:text-destructive disabled:opacity-40 cursor-pointer"
                   >
                     Tout vider
                   </button>
                 </div>
 
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                  {stagedFiles.map((file) => (
-                    <div
-                      key={file.tempId}
-                      className={cn(
-                        "flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border p-3 transition-all",
-                        file.isDuplicate
-                          ? "border-amber-500/50 bg-amber-500/[0.06]"
-                          : "border-border bg-card"
-                      )}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-secondary font-mono text-[11px] font-bold text-primary">
-                          #{file.orderIndex}
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <Input
-                              value={file.title}
-                              onChange={(e) =>
-                                updateStagedTitle(file.tempId, e.target.value)
-                              }
-                              className="h-7 text-[13px] font-medium"
-                            />
-                            {file.isDuplicate && (
-                              <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
-                                <AlertTriangle className="h-3 w-3" /> Doublon
-                              </span>
-                            )}
+                <div className="space-y-2 max-h-[290px] overflow-y-auto pr-1">
+                  {stagedFiles.map((file) => {
+                    const isBusy = file.status === "reading" || file.status === "queued";
+                    const isErr = file.status === "error";
+                    return (
+                      <div
+                        key={file.tempId}
+                        className={cn(
+                          "rounded-[6px] border p-3 transition-all bg-white dark:bg-[#1A1917] space-y-2",
+                          isErr
+                            ? "border-rose-500/40 bg-rose-500/[0.03]"
+                            : file.isDuplicate
+                            ? "border-amber-500/45 bg-amber-500/[0.04]"
+                            : "border-border"
+                        )}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] bg-secondary font-mono text-[10.5px] font-bold text-foreground">
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C96442]" />
+                              ) : isErr ? (
+                                <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                              ) : (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                              )}
+                            </span>
+
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <Input
+                                  value={file.title}
+                                  onChange={(e) => updateStagedTitle(file.tempId, e.target.value)}
+                                  className="h-7 text-[12.5px] font-medium"
+                                />
+                                {file.isDuplicate && !isErr && (
+                                  <span className="inline-flex items-center gap-1 rounded-[4px] bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                                    <AlertTriangle className="h-2.5 w-2.5" /> Remplacera
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted-foreground font-mono">
+                                <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
+                                  <File className="h-3 w-3 shrink-0" />
+                                  {file.fileName}
+                                </span>
+                                <span>· {file.fileSizeKb} Ko</span>
+                                {file.status === "ready" && (
+                                  <>
+                                    <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                      · {file.wordCount.toLocaleString("fr-FR")} mots
+                                    </span>
+                                    {file.method && (
+                                      <span className="rounded bg-secondary px-1.5 py-[0.5px] text-[9.5px] text-foreground">
+                                        {METHOD_BADGE[file.method] || file.method}
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                                {isBusy && (
+                                  <span className="text-[#C96442]">· {file.stageLabel}</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
-                            <File className="h-3 w-3" />
-                            <span className="truncate">{file.fileName}</span>
-                            <span>• {file.fileSizeKb} Ko</span>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Input
+                              value={file.subject}
+                              onChange={(e) => updateStagedSubject(file.tempId, e.target.value)}
+                              className="h-7 w-28 text-[11.5px]"
+                            />
+                            {isErr && (
+                              <button
+                                type="button"
+                                onClick={() => void processSingleStagedItem(file)}
+                                className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-border bg-secondary px-2 font-mono text-[10.5px] font-semibold text-foreground hover:border-[#C96442] hover:text-[#C96442] cursor-pointer"
+                                title="Réessayer l'extraction de ce fichier"
+                              >
+                                <RotateCw className="h-3 w-3" />
+                                <span>Réessayer</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeStagedFile(file.tempId)}
+                              className="p-1.5 rounded-[4px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                              title="Retirer de la file"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Input
-                          value={file.subject}
-                          onChange={(e) =>
-                            updateStagedSubject(file.tempId, e.target.value)
-                          }
-                          className="h-7 w-32 text-[12px]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeStagedFile(file.tempId)}
-                          className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                          title="Retirer ce fichier avant l'enregistrement"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        {/* Barre de progression fine en cours de lecture */}
+                        {isBusy && (
+                          <div className="h-1 w-full rounded-[2px] bg-secondary overflow-hidden">
+                            <div
+                              className="h-full bg-[#C96442] transition-all duration-300"
+                              style={{ width: `${Math.max(8, file.progressPct)}%` }}
+                            />
+                          </div>
+                        )}
+
+                        {/* Cause exacte si erreur (jamais de message générique trompeur) */}
+                        {isErr && file.error && (
+                          <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug pl-8">
+                            {file.error}
+                          </p>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
           </div>
 
-          <DialogFooter className="pt-3 border-t border-border/70">
-            <Button variant="ghost" onClick={() => setIsUploadModalOpen(false)}>
-              Annuler
-            </Button>
-            <Button
-              onClick={handleConfirmSaveStagedCourses}
-              disabled={stagedFiles.length === 0}
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>
-                Enregistrer {stagedFiles.length > 0 ? `(${stagedFiles.length})` : ""} dans la Bibliothèque
-              </span>
-            </Button>
+          <DialogFooter className="px-6 py-3.5 border-t border-border/80 bg-white dark:bg-[#1A1917] flex items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-muted-foreground hidden sm:inline">
+              {readingCount > 0
+                ? `Extraction en cours (${readingCount} restant${readingCount > 1 ? "s" : ""})…`
+                : errorCount > 0
+                ? "Les fichiers en erreur ne seront pas enregistrés vides."
+                : "Prêt pour indexation haute capacité."}
+            </span>
+
+            <div className="flex items-center gap-2 ml-auto">
+              <Button variant="ghost" onClick={() => setIsUploadModalOpen(false)}>
+                Annuler
+              </Button>
+              <Button
+                onClick={handleConfirmSaveStagedCourses}
+                disabled={readyStaged.length === 0 || readingCount > 0 || isSavingBatch}
+              >
+                {isSavingBatch ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                <span>
+                  Enregistrer {readyStaged.length > 0 ? `(${readyStaged.length})` : ""} dans la Bibliothèque
+                </span>
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -38,6 +38,86 @@ const DEFAULT_OPENROUTER_SONNET_MODEL = "anthropic/claude-sonnet-4.6";
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 const DEFAULT_OPENROUTER_GEMINI_MODEL = "google/gemini-2.5-flash";
 
+export type ThinkingLevel = "NONE" | "LOW" | "MEDIUM";
+
+export function resolveDraftGeminiModel(provider: GeminiProviderKind): string {
+  if (provider === "gemini") {
+    return (
+      readEnv("GEMINI_FLASH_MODEL") ||
+      readEnv("EXAM_DRAFT_GEMINI_MODEL") ||
+      readEnv("GEMINI_REPAIR_MODEL") ||
+      DEFAULT_GEMINI_MODEL
+    );
+  }
+  return (
+    readEnv("OPENROUTER_GEMINI_MODEL") ||
+    readEnv("EXAM_DRAFT_MODEL") ||
+    readEnv("GEMINI_REPAIR_OPENROUTER_MODEL") ||
+    DEFAULT_OPENROUTER_GEMINI_MODEL
+  );
+}
+
+export function resolveCriticSonnetModel(provider: SonnetProviderKind): string {
+  if (provider === "anthropic") {
+    return (
+      readEnv("CLAUDE_SONNET_MODEL") ||
+      readEnv("EXAM_CRITIC_ANTHROPIC_MODEL") ||
+      readEnv("SONNET_MODEL") ||
+      DEFAULT_SONNET_MODEL
+    );
+  }
+  return (
+    readEnv("OPENROUTER_SONNET_MODEL") ||
+    readEnv("EXAM_CRITIC_MODEL") ||
+    readEnv("SONNET_OPENROUTER_MODEL") ||
+    DEFAULT_OPENROUTER_SONNET_MODEL
+  );
+}
+
+export function resolvePreprocessHaikuModel(provider: SonnetProviderKind): string {
+  if (provider === "anthropic") {
+    return readEnv("CLAUDE_HAIKU_MODEL") || resolveCriticSonnetModel("anthropic");
+  }
+  return readEnv("OPENROUTER_HAIKU_MODEL") || resolveCriticSonnetModel("openrouter");
+}
+
+/**
+ * Plafond de réflexion adapté à la génération du modèle Gemini :
+ * - Gemini 2.5 : `thinkingBudget` en jetons (0, 512 ou 1024) — évite la dérive jusqu'à 8192 jetons cachés.
+ * - Gemini 3.x / 4.x : `thinkingLevel` ("LOW" | "MEDIUM") — ne combine jamais les deux paramètres.
+ */
+export function buildGeminiThinkingConfig(
+  model: string,
+  level: ThinkingLevel = "LOW"
+): Record<string, unknown> {
+  const lower = String(model || "").toLowerCase();
+  if (/gemini-2\.5/.test(lower)) {
+    const budget = level === "NONE" ? 0 : level === "MEDIUM" ? 1024 : 512;
+    return { thinkingBudget: budget };
+  }
+  return { thinkingLevel: level === "MEDIUM" ? "MEDIUM" : "LOW" };
+}
+
+/**
+ * Plafond de raisonnement au format OpenRouter (compatible Gemini 2.5/3.x & modèles reasoning).
+ */
+export function buildOpenRouterReasoningConfig(
+  model: string,
+  level: ThinkingLevel = "LOW"
+): Record<string, unknown> | undefined {
+  const lower = String(model || "").toLowerCase();
+  if (!/gemini-2\.5|gemini-3|gemini-4|claude-3\.7|claude-sonnet-4|claude-sonnet-5/.test(lower)) {
+    return undefined;
+  }
+  if (level === "NONE") {
+    return { effort: "minimal", exclude: true };
+  }
+  if (/gemini-2\.5/.test(lower)) {
+    return { max_tokens: level === "MEDIUM" ? 1024 : 512, exclude: true };
+  }
+  return { effort: level === "MEDIUM" ? "medium" : "low", exclude: true };
+}
+
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const LOVABLE_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
@@ -186,8 +266,9 @@ export function getAiPoolSummary() {
     sonnetKeysCount: resolveSonnetKeyPool().length,
     geminiKeysCount: resolveGeminiRepairKeyPool().length,
     hasOpenAiFallback: Boolean(readEnv("OPENAI_API_KEY")),
-    sonnetModel: readEnv("SONNET_OPENROUTER_MODEL") || DEFAULT_OPENROUTER_SONNET_MODEL,
-    geminiModel: readEnv("GEMINI_REPAIR_OPENROUTER_MODEL") || DEFAULT_OPENROUTER_GEMINI_MODEL,
+    sonnetModel: resolveCriticSonnetModel("openrouter"),
+    geminiModel: resolveDraftGeminiModel("openrouter"),
+    ocrEngine: readEnv("EXAM_OCR_ENGINE") || "mistral-ocr",
   };
 }
 
@@ -254,13 +335,14 @@ async function invokeSingleSonnetKey(params: {
   systemPrompt: string;
   userContent: string | any[];
   cachedCoursePrefix?: string;
+  sessionId?: string;
   temperature: number;
   maxTokens: number;
   timeoutMs: number;
 }): Promise<{ text: string; model: string } | null> {
-  const { entry, systemPrompt, userContent, cachedCoursePrefix, temperature, maxTokens, timeoutMs } = params;
-  const anthropicModel = readEnv("SONNET_MODEL") || DEFAULT_SONNET_MODEL;
-  const openrouterModel = readEnv("SONNET_OPENROUTER_MODEL") || DEFAULT_OPENROUTER_SONNET_MODEL;
+  const { entry, systemPrompt, userContent, cachedCoursePrefix, sessionId, temperature, maxTokens, timeoutMs } = params;
+  const anthropicModel = resolveCriticSonnetModel("anthropic");
+  const openrouterModel = resolveCriticSonnetModel("openrouter");
   const activeModel = entry.provider === "anthropic" ? anthropicModel : openrouterModel;
 
   try {
@@ -279,8 +361,18 @@ async function invokeSingleSonnetKey(params: {
         headers["anthropic-beta"] = "prompt-caching-2024-07-31";
       }
 
+      const prefixAlreadyInUser =
+        Boolean(cachedCoursePrefix) &&
+        typeof userContent === "string" &&
+        userContent.includes(cachedCoursePrefix!.slice(0, Math.min(180, cachedCoursePrefix!.length)));
+
+      const strippedUserForCache =
+        useCache && prefixAlreadyInUser && typeof userContent === "string"
+          ? userContent.replace(cachedCoursePrefix!, "").trim() || "Génère le bloc demandé."
+          : userContent;
+
       const nonCachedContent =
-        !useCache && cachedCoursePrefix && typeof userContent === "string"
+        !useCache && cachedCoursePrefix && !prefixAlreadyInUser && typeof userContent === "string"
           ? `${cachedCoursePrefix}\n\n${userContent}`
           : userContent;
 
@@ -295,7 +387,7 @@ async function invokeSingleSonnetKey(params: {
                 role: "user",
                 content: [
                   { type: "text", text: cachedCoursePrefix, cache_control: { type: "ephemeral" } },
-                  { type: "text", text: userContent },
+                  { type: "text", text: strippedUserForCache },
                 ],
               },
             ],
@@ -333,12 +425,45 @@ async function invokeSingleSonnetKey(params: {
     }
 
     const messages: any[] = [];
-    if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
-    const fullUserContent =
-      cachedCoursePrefix && typeof userContent === "string"
-        ? `${cachedCoursePrefix}\n\n${userContent}`
-        : userContent;
-    messages.push({ role: "user", content: fullUserContent });
+    const useOpenRouterCache =
+      typeof cachedCoursePrefix === "string" &&
+      cachedCoursePrefix.length >= 1800 &&
+      typeof userContent === "string";
+
+    if (systemPrompt) {
+      messages.push(
+        useOpenRouterCache && systemPrompt.length >= 900
+          ? {
+              role: "system",
+              content: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
+            }
+          : { role: "system", content: systemPrompt }
+      );
+    }
+
+    const prefixAlreadyInOpenRouterUser =
+      Boolean(cachedCoursePrefix) &&
+      typeof userContent === "string" &&
+      userContent.includes(cachedCoursePrefix!.slice(0, Math.min(180, cachedCoursePrefix!.length)));
+
+    if (useOpenRouterCache) {
+      const dynamicTail = prefixAlreadyInOpenRouterUser
+        ? (userContent as string).replace(cachedCoursePrefix!, "").trim() || "Génère le bloc demandé."
+        : (userContent as string);
+      messages.push({
+        role: "user",
+        content: [
+          { type: "text", text: cachedCoursePrefix, cache_control: { type: "ephemeral" } },
+          { type: "text", text: dynamicTail },
+        ],
+      });
+    } else {
+      const fullUserContent =
+        cachedCoursePrefix && !prefixAlreadyInOpenRouterUser && typeof userContent === "string"
+          ? `${cachedCoursePrefix}\n\n${userContent}`
+          : userContent;
+      messages.push({ role: "user", content: fullUserContent });
+    }
 
     const resp = await fetchWithTimeout(
       OPENROUTER_URL,
@@ -349,6 +474,7 @@ async function invokeSingleSonnetKey(params: {
           model: openrouterModel,
           temperature,
           max_tokens: maxTokens,
+          ...(sessionId ? { user: sessionId } : {}),
           messages,
         }),
       },
@@ -375,25 +501,51 @@ async function invokeSingleGeminiKey(params: {
   entry: PoolKeyEntry<GeminiProviderKind>;
   systemPrompt: string;
   userContent: string | any[];
+  cachedCoursePrefix?: string;
+  sessionId?: string;
+  thinkingLevel?: ThinkingLevel;
+  responseJsonSchema?: Record<string, unknown>;
   temperature: number;
   maxTokens: number;
   expectJson: boolean;
   timeoutMs: number;
 }): Promise<{ text: string; model: string } | null> {
-  const { entry, systemPrompt, userContent, temperature, maxTokens, expectJson, timeoutMs } = params;
-  const geminiModel = readEnv("GEMINI_REPAIR_MODEL") || DEFAULT_GEMINI_MODEL;
-  const openrouterModel = readEnv("GEMINI_REPAIR_OPENROUTER_MODEL") || DEFAULT_OPENROUTER_GEMINI_MODEL;
+  const {
+    entry,
+    systemPrompt,
+    userContent,
+    cachedCoursePrefix,
+    sessionId,
+    thinkingLevel = "LOW",
+    responseJsonSchema,
+    temperature,
+    maxTokens,
+    expectJson,
+    timeoutMs,
+  } = params;
+  const geminiModel = resolveDraftGeminiModel("gemini");
+  const openrouterModel = resolveDraftGeminiModel("openrouter");
   const activeModel = entry.provider === "gemini" ? geminiModel : openrouterModel;
 
   try {
     if (entry.provider === "gemini") {
-      const parts = Array.isArray(userContent) ? userContent : [{ text: String(userContent || "") }];
+      const prefixAlreadyInUser =
+        Boolean(cachedCoursePrefix) &&
+        typeof userContent === "string" &&
+        userContent.includes(cachedCoursePrefix!.slice(0, Math.min(180, cachedCoursePrefix!.length)));
+      const parts = Array.isArray(userContent)
+        ? userContent
+        : cachedCoursePrefix && !prefixAlreadyInUser
+        ? [{ text: cachedCoursePrefix }, { text: String(userContent || "") }]
+        : [{ text: String(userContent || "") }];
       const bodyPayload: Record<string, unknown> = {
         contents: [{ role: "user", parts }],
         generationConfig: {
           temperature,
           maxOutputTokens: maxTokens,
+          thinkingConfig: buildGeminiThinkingConfig(geminiModel, thinkingLevel),
           ...(expectJson ? { responseMimeType: "application/json" } : {}),
+          ...(expectJson && responseJsonSchema ? { responseJsonSchema } : {}),
         },
       };
       if (systemPrompt) {
@@ -421,6 +573,7 @@ async function invokeSingleGeminiKey(params: {
       markKeySuccess("gemini", geminiModel, entry.key);
       const data = await resp.json();
       const text = (data?.candidates?.[0]?.content?.parts || [])
+        .filter((p: any) => !p?.thought)
         .map((p: any) => p?.text || "")
         .join("\n")
         .trim();
@@ -433,6 +586,48 @@ async function invokeSingleGeminiKey(params: {
         ? openRouterHeaders(entry.key)
         : { "Content-Type": "application/json", Authorization: `Bearer ${entry.key}` };
 
+    const useOpenRouterCache =
+      entry.provider === "openrouter" &&
+      typeof cachedCoursePrefix === "string" &&
+      cachedCoursePrefix.length >= 1800 &&
+      typeof userContent === "string";
+
+    const prefixAlreadyInUser =
+      Boolean(cachedCoursePrefix) &&
+      typeof userContent === "string" &&
+      userContent.includes(cachedCoursePrefix!.slice(0, Math.min(180, cachedCoursePrefix!.length)));
+
+    const messages: any[] = [];
+    if (systemPrompt) {
+      messages.push(
+        useOpenRouterCache && systemPrompt.length >= 900
+          ? {
+              role: "system",
+              content: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
+            }
+          : { role: "system", content: systemPrompt }
+      );
+    }
+    if (useOpenRouterCache) {
+      const dynamicTail = prefixAlreadyInUser
+        ? (userContent as string).replace(cachedCoursePrefix!, "").trim() || "Génère le bloc demandé."
+        : (userContent as string);
+      messages.push({
+        role: "user",
+        content: [
+          { type: "text", text: cachedCoursePrefix, cache_control: { type: "ephemeral" } },
+          { type: "text", text: dynamicTail },
+        ],
+      });
+    } else if (cachedCoursePrefix && !prefixAlreadyInUser && typeof userContent === "string") {
+      messages.push({ role: "user", content: `${cachedCoursePrefix}\n\n${userContent}` });
+    } else {
+      messages.push({ role: "user", content: userContent });
+    }
+
+    const reasoningCfg =
+      entry.provider === "openrouter" ? buildOpenRouterReasoningConfig(openrouterModel, thinkingLevel) : undefined;
+
     const resp = await fetchWithTimeout(
       url,
       {
@@ -442,11 +637,10 @@ async function invokeSingleGeminiKey(params: {
           model: openrouterModel,
           temperature,
           max_tokens: maxTokens,
+          ...(reasoningCfg ? { reasoning: reasoningCfg } : {}),
+          ...(entry.provider === "openrouter" && sessionId ? { user: sessionId } : {}),
           ...(expectJson ? { response_format: { type: "json_object" } } : {}),
-          messages: [
-            ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
-            { role: "user", content: userContent },
-          ],
+          messages,
         }),
       },
       timeoutMs
@@ -472,6 +666,7 @@ export async function callSonnet46Json<T = any>(params: {
   systemPrompt: string;
   userPrompt: string;
   cachedCoursePrefix?: string;
+  sessionId?: string;
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
@@ -480,8 +675,8 @@ export async function callSonnet46Json<T = any>(params: {
   const pool = resolveSonnetKeyPool();
   if (pool.length === 0) return null;
 
-  const anthropicModel = readEnv("SONNET_MODEL") || DEFAULT_SONNET_MODEL;
-  const openrouterModel = readEnv("SONNET_OPENROUTER_MODEL") || DEFAULT_OPENROUTER_SONNET_MODEL;
+  const anthropicModel = resolveCriticSonnetModel("anthropic");
+  const openrouterModel = resolveCriticSonnetModel("openrouter");
   const ordered = rotateOrder(pool, sonnetCursor, (e) => (e.provider === "anthropic" ? anthropicModel : openrouterModel));
   sonnetCursor = (sonnetCursor + 1) % pool.length;
 
@@ -491,19 +686,22 @@ export async function callSonnet46Json<T = any>(params: {
       systemPrompt: params.systemPrompt,
       userContent: params.userPrompt,
       cachedCoursePrefix: params.cachedCoursePrefix,
+      sessionId: params.sessionId,
       temperature: params.temperature ?? 0.35,
       maxTokens: Math.min(6144, Math.max(1024, params.maxTokens ?? 4096)),
-      timeoutMs: params.timeoutMs ?? 32000,
+      timeoutMs: params.timeoutMs ?? 28000,
     });
     if (!raw?.text) continue;
     const parsed = safeParseJsonObject(raw.text);
     if (!parsed) {
-      console.warn(`[sonnet-pool] JSON non parsable (extrait): ${raw.text.slice(0, 180)}`);
-      continue;
+      lastPoolError = `[sonnet/${raw.model}] Réponse JSON tronquée ou malformée.`;
+      console.warn(`[sonnet-pool] JSON non parsable (arrêt sans brûler les autres clés): ${raw.text.slice(0, 180)}`);
+      return null;
     }
     if (params.validate && !params.validate(parsed)) {
-      console.warn(`[sonnet-pool] JSON rejeté par validate()`);
-      continue;
+      lastPoolError = `[sonnet/${raw.model}] Schéma JSON rejeté par validate().`;
+      console.warn(`[sonnet-pool] JSON rejeté par validate() (arrêt sans brûler les autres clés)`);
+      return null;
     }
     return {
       data: parsed as T,
@@ -519,6 +717,10 @@ export async function callSonnet46Json<T = any>(params: {
 export async function callGemini25Json<T = any>(params: {
   systemPrompt: string;
   userPrompt: string;
+  cachedCoursePrefix?: string;
+  sessionId?: string;
+  thinkingLevel?: ThinkingLevel;
+  responseJsonSchema?: Record<string, unknown>;
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
@@ -527,8 +729,8 @@ export async function callGemini25Json<T = any>(params: {
   const pool = resolveGeminiRepairKeyPool();
   if (pool.length === 0) return null;
 
-  const geminiModel = readEnv("GEMINI_REPAIR_MODEL") || DEFAULT_GEMINI_MODEL;
-  const openrouterModel = readEnv("GEMINI_REPAIR_OPENROUTER_MODEL") || DEFAULT_OPENROUTER_GEMINI_MODEL;
+  const geminiModel = resolveDraftGeminiModel("gemini");
+  const openrouterModel = resolveDraftGeminiModel("openrouter");
   const ordered = rotateOrder(pool, geminiCursor, (e) => (e.provider === "gemini" ? geminiModel : openrouterModel));
   geminiCursor = (geminiCursor + 1) % pool.length;
 
@@ -537,6 +739,10 @@ export async function callGemini25Json<T = any>(params: {
       entry,
       systemPrompt: params.systemPrompt,
       userContent: params.userPrompt,
+      cachedCoursePrefix: params.cachedCoursePrefix,
+      sessionId: params.sessionId,
+      thinkingLevel: params.thinkingLevel ?? "LOW",
+      responseJsonSchema: params.responseJsonSchema,
       temperature: params.temperature ?? 0.1,
       maxTokens: Math.min(8192, Math.max(1024, params.maxTokens ?? 4096)),
       expectJson: true,
@@ -545,12 +751,14 @@ export async function callGemini25Json<T = any>(params: {
     if (!raw?.text) continue;
     const parsed = safeParseJsonObject(raw.text);
     if (!parsed) {
-      console.warn(`[gemini-pool] JSON non parsable (extrait): ${raw.text.slice(0, 180)}`);
-      continue;
+      lastPoolError = `[gemini/${raw.model}] Réponse JSON tronquée ou malformée.`;
+      console.warn(`[gemini-pool] JSON non parsable (arrêt sans brûler les autres clés): ${raw.text.slice(0, 180)}`);
+      return null;
     }
     if (params.validate && !params.validate(parsed)) {
-      console.warn(`[gemini-pool] JSON rejeté par validate()`);
-      continue;
+      lastPoolError = `[gemini/${raw.model}] Schéma JSON rejeté par validate().`;
+      console.warn(`[gemini-pool] JSON rejeté par validate() (arrêt sans brûler les autres clés)`);
+      return null;
     }
     return {
       data: parsed as T,
@@ -653,6 +861,7 @@ export async function callGemini25Vision(params: {
       entry,
       systemPrompt: "",
       userContent: content,
+      thinkingLevel: "NONE",
       temperature: 0.05,
       maxTokens: 6144,
       expectJson: false,
@@ -666,5 +875,130 @@ export async function callGemini25Vision(params: {
       };
     }
   }
+  return null;
+}
+
+/**
+ * OCR PDF dédié via Mistral OCR 3 :
+ * 1. API directe Mistral (`MISTRAL_API_KEY`) si configurée (`mistral-ocr-latest` / `mistral-ocr-2512`).
+ * 2. Zéro nouvelle clé : plugin OpenRouter `file-parser` (`engine: "mistral-ocr"`) via `OPENROUTER_API_KEY`.
+ */
+export async function callMistralPdfOcr(params: {
+  pdfBase64: string;
+  fileName?: string;
+  promptText: string;
+  timeoutMs?: number;
+}): Promise<{ extractedText: string; provider: string; model: string } | null> {
+  const cleanB64 = String(params.pdfBase64 || "").includes(",")
+    ? String(params.pdfBase64).split(",")[1]
+    : String(params.pdfBase64 || "").trim();
+  if (cleanB64.length < 100) return null;
+
+  const timeoutMs = params.timeoutMs ?? 28000;
+  const dataUri = `data:application/pdf;base64,${cleanB64}`;
+
+  // 1. Direct Mistral OCR REST si MISTRAL_API_KEY est configurée
+  const mistralKey = readEnv("MISTRAL_API_KEY");
+  if (mistralKey) {
+    const mistralOcrModel = readEnv("EXAM_MISTRAL_OCR_MODEL") || "mistral-ocr-latest";
+    try {
+      const resp = await fetchWithTimeout(
+        "https://api.mistral.ai/v1/ocr",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${mistralKey}`,
+          },
+          body: JSON.stringify({
+            model: mistralOcrModel,
+            document: {
+              type: "document_url",
+              document_url: dataUri,
+            },
+            include_image_base64: false,
+          }),
+        },
+        timeoutMs
+      );
+      if (resp.ok) {
+        const payload = await resp.json();
+        const pages = Array.isArray(payload?.pages) ? payload.pages : [];
+        const joined = pages
+          .map((p: any, idx: number) => `--- PAGE ${Number(p?.index ?? idx) + 1} ---\n${String(p?.markdown || "").trim()}`)
+          .filter((s: string) => s.length > 18)
+          .join("\n\n")
+          .trim();
+        if (joined.length > 20) {
+          return { extractedText: joined, provider: "mistral-direct-ocr", model: mistralOcrModel };
+        }
+      }
+    } catch (err: any) {
+      console.warn("[mistral-ocr:direct]", err?.message || err);
+    }
+  }
+
+  // 2. OpenRouter `file-parser` avec moteur `mistral-ocr` (fonctionne directement avec OPENROUTER_API_KEY)
+  const openRouterPool = resolveGeminiRepairKeyPool().filter((e) => e.provider === "openrouter");
+  if (openRouterPool.length === 0) return null;
+
+  const ocrEngine = readEnv("EXAM_OCR_ENGINE") || "mistral-ocr";
+  const openrouterModel = resolveDraftGeminiModel("openrouter");
+  for (const entry of openRouterPool) {
+    try {
+      const resp = await fetchWithTimeout(
+        OPENROUTER_URL,
+        {
+          method: "POST",
+          headers: openRouterHeaders(entry.key),
+          body: JSON.stringify({
+            model: openrouterModel,
+            temperature: 0.05,
+            max_tokens: 8192,
+            reasoning: buildOpenRouterReasoningConfig(openrouterModel, "NONE"),
+            plugins: [
+              {
+                id: "file-parser",
+                pdf: { engine: ocrEngine },
+              },
+            ],
+            messages: [
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "file",
+                    file: {
+                      filename: params.fileName || "document.pdf",
+                      file_data: dataUri,
+                    },
+                  },
+                  { type: "text", text: params.promptText },
+                ],
+              },
+            ],
+          }),
+        },
+        timeoutMs
+      );
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => "");
+        console.warn(`[mistral-ocr:openrouter#slot-${entry.slotIndex}] HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+        continue;
+      }
+      const data = await resp.json();
+      const text = String(data?.choices?.[0]?.message?.content || "").trim();
+      if (text.length > 20) {
+        return {
+          extractedText: text,
+          provider: `openrouter-${ocrEngine}`,
+          model: `${ocrEngine}+${openrouterModel}`,
+        };
+      }
+    } catch (err: any) {
+      console.warn(`[mistral-ocr:openrouter#slot-${entry.slotIndex}]`, err?.message || err);
+    }
+  }
+
   return null;
 }

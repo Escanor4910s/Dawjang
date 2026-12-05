@@ -19,6 +19,8 @@ function fisherYatesShuffle<T>(array: T[]): T[] {
 export interface RawQuestion {
   id?: string;
   type?: string;
+  archetype?: string;
+  format?: string;
   polarity?: "CHERCHER_VRAIES" | "CHERCHER_FAUSSES";
   question: string;
   choices: string[];
@@ -36,17 +38,23 @@ export interface RawQuestion {
     stepLabel?: string;
   };
   assertions?: string[];
+  groupageStatements?: unknown[];
+  groupStatements?: unknown[];
   jumelagePair?: {
     statement1: string;
     connector: string;
     statement2: string;
   };
+  jumelageData?: unknown;
+  jumelageStatements?: unknown;
   associationMatrix?: {
     leftTitle?: string;
     rightTitle?: string;
     leftItems: { num: number; text: string }[];
     rightItems: { code: string; text: string }[];
   };
+  matchingColumns?: unknown;
+  associationPairs?: unknown[];
 }
 
 export interface ShuffledQuestion extends RawQuestion {
@@ -58,31 +66,53 @@ export interface ShuffledQuestion extends RawQuestion {
  * Détecte si une question utilise un code de grille optique fixe (Groupage, Jumelage, Association)
  * où l'ordre des lettres A, B, C, D, E ne doit jamais être permuté.
  */
-function hasFixedOpticalGridChoices(q: RawQuestion): boolean {
+export function hasFixedOpticalGridChoices(q: RawQuestion): boolean {
   if (q.lockChoices) return true;
-  const t = (q.type || "").toLowerCase();
+  const kindTokens = [q.type, q.archetype, q.format]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map((v) => v.toLowerCase().trim());
+
+  const fixedKinds = new Set([
+    "groupage",
+    "jumelage",
+    "association",
+    "vrai-faux",
+    "vrai_faux",
+    "election_censure",
+  ]);
   if (
-    t === "groupage" ||
-    t === "jumelage" ||
-    t === "association" ||
-    t === "vrai-faux" ||
+    kindTokens.some((tok) => fixedKinds.has(tok) || /groupage|jumelage|association|vrai[-_]?faux/.test(tok)) ||
     Boolean(q.associationMatrix) ||
+    Boolean(q.matchingColumns) ||
+    (Array.isArray(q.associationPairs) && q.associationPairs.length > 0) ||
     Boolean(q.jumelagePair) ||
-    (Array.isArray(q.assertions) && q.assertions.length > 0)
+    Boolean(q.jumelageData) ||
+    Boolean(q.jumelageStatements) ||
+    (Array.isArray(q.assertions) && q.assertions.length > 0) ||
+    (Array.isArray(q.groupageStatements) && q.groupageStatements.length > 0) ||
+    (Array.isArray(q.groupStatements) && q.groupStatements.length > 0)
   ) {
     return true;
   }
 
-  // Détection par le contenu des choix
+  // Détection par le contenu des choix ou balise dans l'énoncé
+  const stemUpper = String(q.question || "").toUpperCase();
+  if (/\[(?:GROUPAGE|JUMELAGE|ASSOCIATION|CAUSE)/.test(stemUpper)) {
+    return true;
+  }
   const joined = (q.choices || []).join(" ").toLowerCase();
   if (
     joined.includes("1+2+3") ||
     joined.includes("1 + 2 + 3") ||
+    joined.includes("1, 2 et 3") ||
     joined.includes("vrai-vrai") ||
     joined.includes("vrai - vrai") ||
+    joined.includes("deux propositions sont vraies") ||
     joined.includes("appariement") ||
     joined.includes("1-a") ||
-    (q.choices?.length === 5 && q.choices[0].trim() === "A" && q.choices[1].trim() === "B")
+    (q.choices?.length === 5 &&
+      q.choices[0].trim().toUpperCase() === "A" &&
+      q.choices[1].trim().toUpperCase() === "B")
   ) {
     return true;
   }

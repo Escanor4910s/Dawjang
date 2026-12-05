@@ -121,9 +121,9 @@ function isQuoteGroundedInCourse(quote: string, looseSource: string, sourceWordS
   if (looseSource.includes(looseQ)) return true;
 
   const qWords = looseQ.split(" ").filter((w) => w.length >= 4);
-  if (qWords.length === 0) return looseQ.length >= 6 && looseSource.includes(looseQ);
+  if (qWords.length === 0) return looseSource.includes(looseQ);
   const hits = qWords.filter((w) => sourceWordSet.has(w)).length;
-  return hits >= Math.min(2, qWords.length) && hits / qWords.length >= 0.55;
+  return hits >= Math.min(2, qWords.length) && hits / qWords.length >= 0.65;
 }
 
 export function validateExamDraft(value: unknown, spec: ExamBlockSpec): string[] {
@@ -143,7 +143,13 @@ export function validateExamDraft(value: unknown, spec: ExamBlockSpec): string[]
     errors.push("Nombre de choix invalide dans le plan d’épreuve.");
   }
   if (!text(value.header)) errors.push("Titre du bloc absent.");
-  if (value.kind === "CAS_CLINIQUE" && !text(value.vignette)) errors.push("Énoncé du dossier absent.");
+  if (value.kind === "CAS_CLINIQUE") {
+    if (!text(value.vignette)) {
+      errors.push("Énoncé du dossier absent.");
+    } else if (value.vignette.trim().length < 20) {
+      errors.push("Énoncé du dossier trop court.");
+    }
+  }
   const seenStems = new Set<string>();
 
   value.items.forEach((item, index) => {
@@ -159,7 +165,16 @@ export function validateExamDraft(value: unknown, spec: ExamBlockSpec): string[]
     if (!text(item.stem) || !text(item.explanation)) fail("énoncé ou correction absent.");
     if (item.lead !== undefined && !text(item.lead)) fail("amorce invalide.");
     if (value.kind === "STANDALONE" && text(item.stem)) {
-      if (/\b(?:face\s+[àa]\s+cette\s+pr[ée]sentation|chez\s+ce\s+patient\s+ci-dessus|dans\s+ce\s+dossier\s+pr[ée]c[ée]dent)\b/i.test(item.stem)) {
+      const introducesPatient =
+        /\b(?:femme|homme|patient|patiente|enfant|nourrisson|sujet|jeune|gar[çc]on|fille)\s+(?:de|d['’]|[âa]g[ée]e?\s+de)\s+\d+/i.test(
+          item.stem
+        );
+      if (
+        !introducesPatient &&
+        /\b(?:face\s+[àa]\s+cette\s+pr[ée]sentation|chez\s+ce\s+patient\s+ci-dessus|dans\s+ce\s+dossier\s+pr[ée]c[ée]dent|chez\s+cette\s+patiente|chez\s+ce\s+patient|devant\s+ce\s+tableau\s+clinique)\b/i.test(
+          item.stem
+        )
+      ) {
         fail("référence à un dossier/patient inexistant dans une question indépendante.");
       }
     }
@@ -278,7 +293,7 @@ export function validateExamDraft(value: unknown, spec: ExamBlockSpec): string[]
         fail("identifiants de colonnes dupliqués.");
       }
       for (const option of options) {
-        const pairs = [...option.text.matchAll(/(\d+)\s*[-–→]\s*([A-Z])/g)];
+        const pairs = [...option.text.matchAll(/(\d+)\s*[-–—→=:.]\s*([A-Z])/g)];
         if (!sameSet(pairs.map((p) => p[1]), left) || pairs.some((p) => !right.includes(p[2]))) {
           fail(`appariement incomplet dans l’option ${option.letter}.`);
         }
@@ -327,12 +342,9 @@ export function validateExamReview(block: ExamDraftBlock, value: unknown, course
       return;
     }
 
-    // Exige au moins une citation ancrée dans le cours pour les options clés (et vérifie de manière tolérante à l'OCR)
-    const groundedCount = verdicts.filter((v) =>
-      isQuoteGroundedInCourse(v.sourceQuote as string, looseSource, sourceWordSet)
-    ).length;
-    if (groundedCount < Math.max(1, Math.ceil(verdicts.length * 0.5))) {
-      fail("citations insuffisamment ancrées dans le cours de référence.");
+    // Chaque verdict doit citer un passage réellement ancré dans le cours de référence (tolérant aux coquilles OCR)
+    if (verdicts.some((v) => !isQuoteGroundedInCourse(v.sourceQuote as string, looseSource, sourceWordSet))) {
+      fail("citation absente ou non ancrée dans le cours de référence.");
     }
 
     const inferredKey = verdicts

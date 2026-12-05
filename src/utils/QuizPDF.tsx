@@ -18,6 +18,7 @@ export interface QuizData {
   subject?: string;
   difficultyLabel?: string;
   formatLabel?: string;
+  durationMin?: number;
   authorName?: string;
   facultyName?: string;
   theme?: PdfThemeKey;
@@ -28,9 +29,11 @@ export interface QuizData {
     question: string;
     qcmType?: string;
     type?: string;
+    isClinicalCase?: boolean;
     groupageCodeHint?: string;
     clinicalCase?: string;
     clinicalCaseHeader?: string;
+    clinicalLead?: string;
     choices?: string[];
     options?: string[] | Array<{ id?: string; label?: string; text: string; isCorrect?: boolean }>;
     correct?: string[];
@@ -44,12 +47,137 @@ const QCM_TYPE_LABELS: Record<string, string> = {
   classique: "QCM À CHOIX MULTIPLES • TOUT OU RIEN",
   complement_multiple: "QCM À COMPLÉMENT MULTIPLE",
   censure: "QCM DE CENSURE • IDENTIFIER L'ERREUR",
-  groupage: "QCM PAR GROUPAGE • ASSERTIONS 1 À 5",
+  groupage: "QCM PAR GROUPAGE • ASSERTIONS 1 À 4",
   jumelage: "QCM DE JUMELAGE • CAUSE À EFFET",
   association: "QCM D'ASSOCIATION • APPARIEMENT CLINIQUE",
   cas_clinique: "CAS CLINIQUE • DOSSIER PROGRESSIF",
   qns: "QUESTION RÉDACTIONNELLE (QNS)",
 };
+
+const CLINICAL_SUBFORMAT_LABELS: Record<string, string> = {
+  election: "QCM D'ÉLECTION",
+  classique: "QCM À CHOIX MULTIPLES",
+  complement_multiple: "QCM À COMPLÉMENT MULTIPLE",
+  censure: "QCM DE CENSURE",
+  groupage: "QCM PAR GROUPAGE",
+  jumelage: "QCM DE JUMELAGE",
+  association: "QCM D'ASSOCIATION",
+  qns: "QUESTION RÉDACTIONNELLE (QNS)",
+};
+
+function inferSubFormatFromLegacyType(
+  rawType?: string,
+  groupageCodeHint?: string
+): string | undefined {
+  if (groupageCodeHint && groupageCodeHint.trim()) return "groupage";
+  const normalized = String(rawType || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (!normalized) return undefined;
+  if (/\bgroupage\b/.test(normalized)) return "groupage";
+  if (/\bcensure\b/.test(normalized)) return "censure";
+  if (/\belection\b/.test(normalized)) return "election";
+  if (/\bjumelage\b/.test(normalized)) return "jumelage";
+  if (/\bassociation\b/.test(normalized)) return "association";
+  if (/complement\s+multiple/.test(normalized)) return "complement_multiple";
+  if (/\bqns\b|redactionnel/.test(normalized)) return "qns";
+  return undefined;
+}
+
+function detectAssertionCountFromCodeHint(codeHint?: string): number {
+  if (!codeHint) return 0;
+  const digits = codeHint.match(/[1-6]/g);
+  if (!digits || digits.length === 0) return 0;
+  const maxDigit = Math.max(...digits.map((d) => Number(d)));
+  return maxDigit >= 4 && maxDigit <= 6 ? maxDigit : 0;
+}
+
+export function resolveQuestionTypeBadge(
+  q: QuizData["questions"][number],
+  numberedAssertionCount = 0,
+  effectiveCodeHint = ""
+): string {
+  const normalizedQcmType = String(q.qcmType || "").trim().toLowerCase();
+  const inClinicalCase = Boolean(
+    q.isClinicalCase ||
+      q.clinicalCase ||
+      q.clinicalCaseHeader ||
+      normalizedQcmType === "cas_clinique"
+  );
+
+  const effectiveType =
+    normalizedQcmType && normalizedQcmType !== "cas_clinique"
+      ? normalizedQcmType
+      : inferSubFormatFromLegacyType(q.type, effectiveCodeHint || q.groupageCodeHint) ||
+        normalizedQcmType;
+
+  const assertionCount =
+    numberedAssertionCount > 0
+      ? numberedAssertionCount
+      : detectAssertionCountFromCodeHint(effectiveCodeHint || q.groupageCodeHint);
+
+  if (inClinicalCase) {
+    if (effectiveType && effectiveType !== "cas_clinique") {
+      if (effectiveType === "groupage") {
+        return assertionCount > 0
+          ? `DOSSIER CLINIQUE • QCM PAR GROUPAGE (1 À ${assertionCount})`
+          : "DOSSIER CLINIQUE • QCM PAR GROUPAGE";
+      }
+      if (CLINICAL_SUBFORMAT_LABELS[effectiveType]) {
+        return `DOSSIER CLINIQUE • ${CLINICAL_SUBFORMAT_LABELS[effectiveType]}`;
+      }
+    }
+    if (q.type && !/^cas\s+clinique$/i.test(q.type.trim())) {
+      return sanitizePdfText(q.type);
+    }
+    return QCM_TYPE_LABELS.cas_clinique;
+  }
+
+  if (effectiveType === "groupage") {
+    return assertionCount > 0
+      ? `QCM PAR GROUPAGE • ASSERTIONS 1 À ${assertionCount}`
+      : "QCM PAR GROUPAGE";
+  }
+
+  return (
+    (effectiveType && QCM_TYPE_LABELS[effectiveType]) ||
+    (q.type && sanitizePdfText(q.type)) ||
+    "PROPOSITIONS A À E"
+  );
+}
+
+export function resolveOpticalGridHint(
+  questions: QuizData["questions"]
+): string {
+  const hasMultiAnswer = questions.some((q) => {
+    const qt = String(q.qcmType || "").trim().toLowerCase();
+    if (qt === "complement_multiple" || qt === "classique") return true;
+    const rawCorrect = Array.isArray(q.correct)
+      ? q.correct
+      : Array.isArray(q.correctAnswers)
+      ? q.correctAnswers
+      : [];
+    return rawCorrect.length > 1;
+  });
+  return hasMultiAnswer
+    ? "Noircissez la ou les cases correspondant à votre réponse (Lecture optique A–E)"
+    : "Noircissez l'unique case correspondant à votre réponse (Lecture optique A–E)";
+}
+
+export function estimateQuizDurationMin(quiz: Pick<QuizData, "durationMin" | "questions">): number {
+  if (typeof quiz.durationMin === "number" && Number.isFinite(quiz.durationMin) && quiz.durationMin > 0) {
+    return Math.round(quiz.durationMin);
+  }
+  const total = quiz.questions.length;
+  if (total === 0) return 5;
+  const inCaseCount = quiz.questions.filter((q) => {
+    const qt = String(q.qcmType || "").trim().toLowerCase();
+    return Boolean(q.isClinicalCase || q.clinicalCase || q.clinicalCaseHeader || qt === "cas_clinique");
+  }).length;
+  const minutesPerQuestion = inCaseCount / total >= 0.5 ? 2 : 1.5;
+  return Math.max(5, Math.round(total * minutesPerQuestion));
+}
 
 function normalizeQuestionOptions(q: QuizData["questions"][number]): QuizPdfOptionItem[] {
   const rawOpts = q.options || q.choices || [];
@@ -98,7 +226,7 @@ function normalizeQuestionOptions(q: QuizData["questions"][number]): QuizPdfOpti
  * - Jumelage (Première assertion / PARCE QUE / Seconde assertion)
  * - Association (Numéros à associer 1-3 & Propositions lettrées A-E)
  */
-function splitQuestionStemAndAssertions(rawQuestion: string): {
+export function splitQuestionStemAndAssertions(rawQuestion: string): {
   mainStem: string;
   assertions: string[];
   codeHint?: string;
@@ -185,6 +313,7 @@ export const QuizPDF = ({
   const palette = PDF_THEMES[activeThemeKey] || PDF_THEMES.dawjang;
   const bodyFont = activeFontMode === "serif" ? "Times-Roman" : "Helvetica";
   const bodyBold = activeFontMode === "serif" ? "Times-Bold" : "Helvetica-Bold";
+  const bodyItalic = activeFontMode === "serif" ? "Times-Italic" : "Helvetica-Oblique";
 
   const formattedDate = new Date().toLocaleDateString("fr-FR", {
     day: "2-digit",
@@ -467,6 +596,31 @@ export const QuizPDF = ({
       paddingVertical: 5.5,
       paddingHorizontal: 9,
     },
+    clinicalLeadBox: {
+      backgroundColor: palette.surface,
+      borderWidth: 0.6,
+      borderColor: palette.accentBorder,
+      borderLeftWidth: 2.5,
+      borderLeftColor: palette.accent,
+      borderRadius: 2,
+      paddingVertical: 4,
+      paddingHorizontal: 7,
+      marginBottom: 4.5,
+    },
+    clinicalLeadLabel: {
+      fontFamily: "Helvetica-Bold",
+      fontSize: 6.2,
+      color: palette.accent,
+      letterSpacing: 0.7,
+      textTransform: "uppercase",
+      marginBottom: 1.5,
+    },
+    clinicalLeadText: {
+      fontFamily: bodyItalic,
+      fontSize: 8.9,
+      color: palette.textMain,
+      lineHeight: 1.32,
+    },
     questionStemText: {
       fontFamily: bodyBold,
       fontSize: 9.6,
@@ -678,7 +832,8 @@ export const QuizPDF = ({
         const cleanFormat = sanitizePdfText(
           quiz.formatLabel || "Barème Docimologique Officiel (A-E)"
         );
-        const estimatedMin = Math.max(5, Math.round(quiz.questions.length * 1.5));
+        const estimatedMin = estimateQuizDurationMin(quiz);
+        const opticalHintText = resolveOpticalGridHint(quiz.questions);
 
         return (
           <Fragment key={quizIndex}>
@@ -751,7 +906,7 @@ export const QuizPDF = ({
                       FEUILLE DE COCHE RAPIDE (GRILLE OPTIQUE A - B - C - D - E)
                     </Text>
                     <Text style={styles.opticalHint}>
-                      Noircissez la ou les cases correspondant à votre réponse
+                      {opticalHintText}
                     </Text>
                   </View>
                   <View style={styles.opticalWrap}>
@@ -780,22 +935,24 @@ export const QuizPDF = ({
                   q.question
                 );
                 const effectiveCodeHint = sanitizePdfText(q.groupageCodeHint || codeHint || "");
+                const cleanClinicalLead = q.clinicalLead ? sanitizePdfText(q.clinicalLead) : "";
                 const numberedAssertionCount = assertions.filter((a) =>
                   /^[1-9]\s*[.)]/.test(a.trim())
                 ).length;
-                const typeBadge =
-                  q.qcmType === "groupage"
-                    ? numberedAssertionCount > 0
-                      ? `QCM PAR GROUPAGE • ASSERTIONS 1 À ${numberedAssertionCount}`
-                      : "QCM PAR GROUPAGE"
-                    : (q.qcmType && QCM_TYPE_LABELS[q.qcmType]) ||
-                      (q.type && sanitizePdfText(q.type)) ||
-                      "PROPOSITIONS A À E";
+                const typeBadge = resolveQuestionTypeBadge(
+                  q,
+                  numberedAssertionCount,
+                  effectiveCodeHint
+                );
 
                 return (
                   <Fragment key={qIndex}>
                     {q.clinicalCase && (
-                      <View style={styles.clinicalCaseBox} wrap={false}>
+                      <View
+                        style={styles.clinicalCaseBox}
+                        wrap={false}
+                        minPresenceAhead={140}
+                      >
                         <Text style={styles.clinicalCaseLabel}>
                           {sanitizePdfText(q.clinicalCaseHeader || "CAS CLINIQUE")}
                         </Text>
@@ -819,6 +976,17 @@ export const QuizPDF = ({
                       </View>
 
                       <View style={styles.questionBody}>
+                        {cleanClinicalLead ? (
+                          <View style={styles.clinicalLeadBox} wrap={false}>
+                            <Text style={styles.clinicalLeadLabel}>
+                              ÉVOLUTION CLINIQUE / DONNÉES COMPLÉMENTAIRES
+                            </Text>
+                            <Text style={styles.clinicalLeadText}>
+                              {cleanClinicalLead}
+                            </Text>
+                          </View>
+                        ) : null}
+
                         <Text style={styles.questionStemText} minPresenceAhead={28}>
                           {mainStem}
                         </Text>

@@ -202,8 +202,8 @@ export async function invokeWithRetry<T = any>(
           /* ignore */
         }
       }
-    } catch (invokeErr: any) {
-      lastErrorMsg = invokeErr?.message || lastErrorMsg;
+    } catch (invokeErr: unknown) {
+      lastErrorMsg = (invokeErr as { message?: string } | null)?.message || lastErrorMsg;
     }
 
     const shouldRetry =
@@ -214,12 +214,16 @@ export async function invokeWithRetry<T = any>(
     await new Promise((r) => setTimeout(r, baseDelay * Math.pow(2, attempt)));
   }
 
-  // ==========================================================================
-  // RELAIS DE SECOURS TRANSPARENT (MOR-CHAT / GEMINI 2.5 FLASH) POUR "generate-summary"
-  // ==========================================================================
-  if (fn === "generate-summary") {
+  // Ne JAMAIS contourner une erreur d'authentification, de plan ou de quota (401/403/429) vers mor-chat.
+  const isAuthOrQuotaError =
+    lastStatus === 401 ||
+    lastStatus === 403 ||
+    lastStatus === 429 ||
+    /\b40[13]\b|\b429\b|quota|limite|abonnement|authentif|upgradeRequired/i.test(lastErrorMsg);
+
+  if (fn === "generate-summary" && !isAuthOrQuotaError) {
     console.warn(
-      `[invokeWithRetry] L'Edge Function "generate-summary" a renvoyé (${lastStatus || 500}: ${lastErrorMsg}). Bascule transparente sur le moteur académique (mor-chat / Gemini)...`
+      `[invokeWithRetry] L'Edge Function "generate-summary" a renvoyé (${lastStatus || 500}: ${lastErrorMsg}). Bascule transparente sur le moteur de secours...`
     );
 
     try {

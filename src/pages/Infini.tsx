@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useFileReader } from "@/hooks/useFileReader";
-import { useGamification } from "@/hooks/useGamification";
+import { useGamification, recordStudyAction } from "@/hooks/useGamification";
 import { supabase } from "@/integrations/supabase/client";
 import { callGeminiAcademicEngine } from "@/lib/syncEngine";
 import { repairAndParseQuizJson } from "@/lib/jsonRepair";
@@ -856,12 +856,19 @@ export default function Infini() {
               totalCourseSections={totalCourseSections}
               questions={activeQuestions}
               onFinishSession={async (summary) => {
-                const earnedXp = Math.max(15, Math.round(summary.rawScore * 20));
-                if (addXP) await addXP(earnedXp);
+                const pct = Math.round((summary.rawScore / Math.max(1, summary.total)) * 100);
+                const result = recordStudyAction({
+                  type: "qcm_session_complete",
+                  scorePercent: pct,
+                  questionCount: summary.total,
+                  subjectKey: courseTitle || undefined,
+                  isInfiniteMode: true,
+                  notifyMilestone: true,
+                });
 
                 toast({
                   title: `Session terminée : ${summary.rawScore} / ${summary.total} pts`,
-                  description: `Immunité Docimologique : ${summary.immunityScore}% • +${earnedXp} XP !`,
+                  description: `Immunité Docimologique : ${summary.immunityScore}%${result.xpAwarded > 0 ? ` • +${result.xpAwarded} XP` : ""}`,
                 });
               }}
             />

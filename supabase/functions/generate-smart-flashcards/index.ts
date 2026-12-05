@@ -1,10 +1,9 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+import { requireAuth } from "../_shared/auth-guard.ts";
+import { validateFlashcardsInputs } from "../_shared/medical-input-guard.ts";
+import { consumeDailyQuota, getUserPlanInfo } from "../_shared/plan-utils.ts";
+import { fetchAiWithBreaker } from "../_shared/ai-circuit-breaker.ts";
 
 /**
  * Découpe le texte du cours en 5 segments égaux du début à la toute fin
@@ -112,25 +111,46 @@ Retourne UNIQUEMENT un JSON valide respectant cette structure :
 }`;
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  const auth = await requireAuth(req);
+  if (auth instanceof Response) return auth;
+  const { corsHeaders, user } = auth;
 
   try {
+    // B — Validation et assainissement des entrées (prompt injection + DoS)
+    const rawBody = await req.json();
+    const validated = validateFlashcardsInputs(rawBody);
+    if ("error" in validated) {
+      return new Response(
+        JSON.stringify({ error: validated.error }),
+        { status: validated.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
     const {
       content,
-      title = "Cours Universitaire",
-      count = 15,
-      objectives = [],
-      previousQuestions = [],
-      targetDifficulty = 2,
-    } = await req.json();
+      title,
+      count,
+      objectives,
+      previousQuestions,
+      targetDifficulty,
+    } = validated;
 
-    if (!content || content.trim().length < 20) {
-      return new Response(
-        JSON.stringify({ error: "Le contenu du cours est requis." }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    // D — Quota journalier (utilisateurs gratuits : 1 génération de flashcards/jour)
+    const planInfo = await getUserPlanInfo(req);
+    const userPlan = planInfo?.plan ?? "gratuit";
+    if (!planInfo?.isAdmin) {
+      const quota = await consumeDailyQuota(user.id, "summary", 1, userPlan);
+      if (!quota.allowed) {
+        return new Response(
+          JSON.stringify({
+            error: "Limite quotidienne atteinte.",
+            message: "Vous avez atteint votre limite de flashcards IA pour aujourd'hui. Passez à un abonnement Premium pour un accès illimité.",
+            remaining: quota.remaining,
+            limit: quota.limit,
+            upgradeRequired: true,
+          }),
+          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
     }
 
     const zonedContent = splitCourseIntoBalancedZones(content);
@@ -167,7 +187,7 @@ serve(async (req) => {
       ? "gpt-4o"
       : "gemini-2.5-pro";
 
-    const aiRes = await fetch(apiUrl, {
+    const aiRes = await fetchAiWithBreaker(apiUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -190,11 +210,8 @@ ${zonedContent}`,
           },
         ],
       }),
-    });
-
-    if (!aiRes.ok) {
-      throw new Error(`Erreur API IA (${aiRes.status}): ${await aiRes.text()}`);
-    }
+    }, { maxAttempts: 3, baseDelayMs: 1500 });
+    // fetchAiWithBreaker throw si !ok → pas besoin de if (!aiRes.ok)
 
     const data = await aiRes.json();
     const rawContent = data.choices?.[0]?.message?.content || '{"cards":[]}';

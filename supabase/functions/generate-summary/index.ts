@@ -20,6 +20,7 @@ import {
   type SynthesisConfig,
   type SynthesisDoctrine,
 } from "../_shared/synthesis-engine-v3.ts";
+import { validateSummaryInputs } from "../_shared/medical-input-guard.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -187,6 +188,12 @@ serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     userId = user.userId;
 
+    // B — Validation des entrées (prompt injection dans le titre, taille du contenu)
+    const inputValidation = validateSummaryInputs(body);
+    if ("error" in inputValidation) {
+      return json({ error: inputValidation.error }, inputValidation.status);
+    }
+
     const mode = MODE_ALIAS[String(body.mode ?? body.type ?? "objectives")] ?? "objectives";
     const ratio = DENSITY[String(body.density ?? "balanced")] ?? 0.35;
 
@@ -212,6 +219,10 @@ serve(async (req: Request) => {
       const svc = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
       const { data: c } = await svc.from("courses").select("id,user_id,title,content,file_path").eq("id", body.courseId).maybeSingle();
       if (!c || (c.user_id !== user.userId && !user.isAdmin)) return json({ error: "Cours introuvable" }, 404);
+      // P0-10: Validation de propriété du file_path pour prévenir l'IDOR via Storage
+      if (c.file_path && !c.file_path.startsWith(user.userId + "/") && !user.isAdmin) {
+        return json({ error: "Accès refusé au fichier." }, 403);
+      }
       text = c.content ?? ""; title = title || c.title;
       if (c.file_path && /\.pdf$/i.test(c.file_path)) {
         const { data: blob } = await svc.storage.from(BUCKET).download(c.file_path);

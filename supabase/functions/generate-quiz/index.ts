@@ -1,6 +1,16 @@
 import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
-import { aiEndpoint, hasAiKey } from "../_shared/llm.ts";
-import { getUserPlanInfo, checkExamAiActionAccess, consumeDailyQuota } from "../_shared/plan-utils.ts";
+import { aiEndpoint, callAI, hasAiKey } from "../_shared/llm.ts";
+import { getCorsHeaders } from "../_shared/auth-guard.ts";
+import { sanitizeUserString } from "../_shared/medical-input-guard.ts";
+import {
+  checkExamAiActionAccess,
+  checkPersistentAiRateLimit,
+  consumeDailyQuota,
+  finalizeAiUnits,
+  getUserPlanInfo,
+  logPersistentAiRequest,
+  reserveAiUnits,
+} from "../_shared/plan-utils.ts";
 import {
   cleanOptionPrefix,
   DYNAMIC_STEM_ANGLES,
@@ -13,12 +23,6 @@ import {
   type OptionLetter,
 } from "../_shared/examen-blanc-ai.ts";
 import { callGemini25Json, callSonnet46Json, getAiPoolSummary } from "../_shared/sonnet-pool.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
 
 const MAX_QUESTIONS_PER_BATCH = 10;
 const MAX_CONCURRENT_BATCHES = 2;
@@ -266,8 +270,9 @@ async function callMasterLLM(params: {
 }
 
 serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { status: 200, headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
@@ -323,6 +328,161 @@ serve(async (req) => {
         status: auditRes.error ? auditRes.status || 500 : 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    // Action dédiée pour ConstructeurQCM / dawiaQcmEngine (remplace le contournement via mor-chat)
+    if (body.action === "generate_qcm_raw") {
+      const systemPrompt = sanitizeUserString(body.systemPrompt || "", 20_000).trim();
+      const userPrompt = sanitizeUserString(body.userPrompt || "", 90_000).trim();
+      if (!userPrompt || userPrompt.length < 30) {
+        return new Response(JSON.stringify({ error: "Prompt de génération QCM insuffisant." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const engine = body.engine === "dawia2" ? "dawia2" : "dawia1";
+      const rawCount = Number(body.questionCount ?? 10);
+      const units = Math.max(1, Math.min(30, Number.isFinite(rawCount) ? Math.floor(rawCount) : 10));
+      const temperature = Math.max(0, Math.min(1, Number(body.temperature ?? 0.35)));
+      const requestId =
+        typeof body.requestId === "string" && body.requestId.trim().length >= 8
+          ? body.requestId.trim().slice(0, 80)
+          : crypto.randomUUID();
+      const feature = engine === "dawia2" ? "qcm_expert" : "qcm_std";
+
+      const withinRateLimit = await checkPersistentAiRateLimit(
+        userInfo.userId,
+        "generate-quiz",
+        userInfo.plan,
+        60,
+        45,
+      );
+      if (!withinRateLimit) {
+        return new Response(JSON.stringify({ error: "Trop de requêtes récentes. Patientez quelques minutes." }), {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const reservation = await reserveAiUnits({
+        userId: userInfo.userId,
+        requestId,
+        feature,
+        units,
+        plan: userInfo.plan,
+      });
+      if (!reservation.allowed) {
+        return new Response(
+          JSON.stringify({
+            error: "Quota QCM atteint.",
+            message: `Il vous reste ${reservation.remainingDay} QCM aujourd'hui (${reservation.remainingMonth} ce mois-ci).`,
+            remainingDay: reservation.remainingDay,
+            remainingMonth: reservation.remainingMonth,
+            upgradeRequired: userInfo.plan === "gratuit",
+          }),
+          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      try {
+        let replyText = "";
+        if (engine === "dawia2") {
+          const sonnetRes = await callSonnet46Json<unknown>({
+            systemPrompt: systemPrompt || "Tu es un professeur agrégé de médecine expert en docimologie.",
+            userPrompt,
+            temperature,
+            maxTokens: 8192,
+            timeoutMs: 36000,
+          });
+          if (sonnetRes?.data) {
+            replyText = JSON.stringify(sonnetRes.data);
+          }
+        }
+        if (!replyText) {
+          const geminiRes = await callGemini25Json<unknown>({
+            systemPrompt: systemPrompt || "Tu es un professeur agrégé de médecine expert en docimologie.",
+            userPrompt,
+            temperature,
+            maxTokens: 8192,
+            timeoutMs: 28000,
+          });
+          if (geminiRes?.data) {
+            replyText = JSON.stringify(geminiRes.data);
+          }
+        }
+        if (!replyText && hasAiKey()) {
+          const fallbackRes = await callAI({
+            messages: [
+              ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
+              { role: "user" as const, content: userPrompt },
+            ],
+            temperature,
+            max_tokens: 8192,
+          });
+          if (fallbackRes.ok) {
+            const payload = await fallbackRes.json();
+            replyText = String(payload?.choices?.[0]?.message?.content || "").trim();
+          }
+        }
+
+        if (!replyText) {
+          await finalizeAiUnits({
+            userId: userInfo.userId,
+            requestId,
+            status: "refunded",
+            plan: userInfo.plan,
+          });
+          await logPersistentAiRequest({
+            userId: userInfo.userId,
+            functionName: "generate-quiz",
+            inputChars: userPrompt.length,
+            status: 502,
+          });
+          return new Response(JSON.stringify({ error: "Le moteur IA n'a renvoyé aucune question." }), {
+            status: 502,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        await finalizeAiUnits({
+          userId: userInfo.userId,
+          requestId,
+          status: "committed",
+          actualUnits: units,
+          plan: userInfo.plan,
+        });
+        await logPersistentAiRequest({
+          userId: userInfo.userId,
+          functionName: "generate-quiz",
+          inputChars: userPrompt.length,
+          status: 200,
+        });
+
+        return new Response(
+          JSON.stringify({
+            reply: replyText,
+            engineUsed: engine,
+            remainingDay: reservation.remainingDay,
+            remainingMonth: reservation.remainingMonth,
+          }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      } catch (rawErr) {
+        await finalizeAiUnits({
+          userId: userInfo.userId,
+          requestId,
+          status: "refunded",
+          plan: userInfo.plan,
+        });
+        await logPersistentAiRequest({
+          userId: userInfo.userId,
+          functionName: "generate-quiz",
+          inputChars: userPrompt.length,
+          status: 500,
+        });
+        throw rawErr;
+      }
     }
 
     const anthropicKey = Deno.env.get("ANTHROPIC_API_KEY") || Deno.env.get("CLAUDE_API_KEY");

@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { useFileReader } from "@/hooks/useFileReader";
 import { useToast } from "@/hooks/use-toast";
+import { recordStudyAction } from "@/hooks/useGamification";
 import { DawJangLogo } from "@/components/DawJangLogo";
 import { generateSmartFlashcards } from "@/lib/flashcards/smartAiGenerator";
 import { getSavedCourses, type StoredCourse } from "@/pages/Library";
@@ -480,6 +481,12 @@ export const SmartFlashcardsPage: React.FC = () => {
   // Enregistre l'historique de la carte dans la Bibliothèque Smart (forme posée + nouveau palier de difficulté)
   const recordCardMemoryAndLog = useCallback(
     (finalStatus: "correct" | "partial" | "incorrect", movesTaken: number) => {
+      recordStudyAction({
+        type: "smart_flashcard_mastered",
+        correct: finalStatus !== "incorrect",
+        subjectKey: activeDeckEntry?.title,
+      });
+
       // 1. Journal de la session courante pour l'écran de Bilan
       setSessionLogs((prev) => {
         const filtered = prev.filter((l) => l.cardId !== currentCard.id);

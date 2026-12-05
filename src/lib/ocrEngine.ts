@@ -12,6 +12,7 @@ export interface OcrOptions {
   systemPrompt?: string;
   stripHandwrittenCorrections?: boolean;
   scale?: number;
+  localOnly?: boolean;
 }
 
 export const VISION_EXTRACTION_SYSTEM_PROMPT = `
@@ -42,13 +43,17 @@ export function cleanOcrText(raw: string): string {
 async function ocrWithVision(
   base64Data: string,
   mimeType: string,
-  systemPrompt?: string,
+  _systemPrompt?: string,
 ): Promise<string> {
-  const { data, error } = await supabase.functions.invoke("ocr-vision", {
-    body: { image: base64Data, mimeType, systemPrompt },
+  const { data, error } = await supabase.functions.invoke("dawjang-exam-ai", {
+    body: {
+      action: "vision_ocr_extract",
+      mode: "courses",
+      images: [{ pageNumber: 1, mimeType, data: base64Data }],
+    },
   });
   if (error) throw error;
-  const text = typeof data?.text === "string" ? data.text : "";
+  const text = String(data?.extractedText || data?.text || "");
   if (!text.trim()) throw new Error("La transcription Vision n'a détecté aucun texte.");
   return text;
 }
@@ -138,31 +143,39 @@ export async function ocrPdfDocument(
     if (workerMod?.default) pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
   }
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const version = (pdfjs as any).version || "5.4.149";
+  const cdnBase = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${version}`;
   const pdf = await pdfjs.getDocument({
     data: typedArray,
-    wasmUrl: origin ? `${origin}/pdfjs/wasm/` : "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.149/wasm/",
-    iccUrl: origin ? `${origin}/pdfjs/iccs/` : "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.149/iccs/",
-    standardFontDataUrl: origin ? `${origin}/pdfjs/standard_fonts/` : "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.149/standard_fonts/",
-    cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.149/cmaps/",
+    wasmUrl: `${cdnBase}/wasm/`,
+    iccUrl: `${cdnBase}/iccs/`,
+    standardFontDataUrl: `${cdnBase}/standard_fonts/`,
+    cMapUrl: `${cdnBase}/cmaps/`,
     cMapPacked: true,
+    useSystemFonts: true,
     isEvalSupported: true,
     verbosity: 0,
   } as any).promise;
 
-  if (!pdf.numPages) throw new Error("Le document PDF ne contient aucune page.");
+  const totalPages = pdf.numPages;
+  if (!totalPages) {
+    if (typeof (pdf as any).destroy === "function") {
+      await (pdf as any).destroy().catch(() => {});
+    }
+    throw new Error("Le document PDF ne contient aucune page.");
+  }
   let worker: Awaited<ReturnType<typeof createTesseractWorker>> | null = null;
   let usedVision = false;
   const pages: string[] = [];
-  const scale = options?.scale || 1.8;
+  const scale = options?.scale || (options?.localOnly ? 1.45 : 1.6);
 
   try {
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber++) {
       onProgress?.({
         page: pageNumber,
-        total: pdf.numPages,
-        stage: `Reconnaissance de la page ${pageNumber}/${pdf.numPages}...`,
-        pct: Math.round(((pageNumber - 0.5) / pdf.numPages) * 100),
+        total: totalPages,
+        stage: `Reconnaissance de la page ${pageNumber}/${totalPages}...`,
+        pct: Math.round(((pageNumber - 0.5) / totalPages) * 100),
       });
       const page = await pdf.getPage(pageNumber);
       const viewport = page.getViewport({ scale });
@@ -177,26 +190,37 @@ export async function ocrPdfDocument(
       await page.render({ canvas, canvasContext: ctx, viewport, intent: "print" }).promise;
 
       let pageText = "";
-      const base64 = canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
-      try {
-        pageText = await ocrWithVision(base64, "image/jpeg", options?.systemPrompt);
-        usedVision = true;
-      } catch (error) {
-        console.warn(`[OCR] Vision indisponible pour la page ${pageNumber}`, error);
+      if (!options?.localOnly) {
+        const base64 = canvas.toDataURL("image/jpeg", 0.72).split(",")[1];
+        try {
+          pageText = await ocrWithVision(base64, "image/jpeg", options?.systemPrompt);
+          usedVision = true;
+        } catch (error) {
+          console.warn(`[OCR] Vision indisponible pour la page ${pageNumber}`, error);
+        }
       }
       if (!pageText.trim()) {
         if (!worker) worker = await createTesseractWorker();
         pageText = (await worker.recognize(canvas)).data.text || "";
       }
+      canvas.width = 0;
+      canvas.height = 0;
       const cleaned = cleanOcrText(pageText);
       if (cleaned) pages.push(`--- Page ${pageNumber} (OCR) ---\n${cleaned}`);
     }
   } finally {
     if (worker) await worker.terminate();
+    if (typeof (pdf as any).destroy === "function") {
+      try {
+        await (pdf as any).destroy();
+      } catch {
+        // ignore cleanup error
+      }
+    }
   }
 
   const text = pages.join("\n\n").trim();
   if (!text) throw new Error("L'OCR n'a détecté aucun texte lisible dans ce document scanné.");
-  onProgress?.({ page: pdf.numPages, total: pdf.numPages, stage: "Reconnaissance OCR terminée", pct: 100 });
+  onProgress?.({ page: totalPages, total: totalPages, stage: "Reconnaissance OCR terminée", pct: 100 });
   return { text, usedVision };
 }

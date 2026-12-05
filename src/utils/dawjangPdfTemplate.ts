@@ -1,5 +1,6 @@
 // src/utils/dawjangPdfTemplate.ts
 import Showdown from "showdown";
+import DOMPurify from "dompurify";
 import { cleanForDawJangPdf } from "@/lib/coPilotSummaryEngine";
 
 export interface DawjangTemplateOptions {
@@ -70,6 +71,13 @@ export async function markdownToHtmlGfm(markdown: string): Promise<string> {
     .process(safeMarkdown);
 
   let rawHtml = processed.toString();
+
+  // P0-08 : Sanitisation XSS du HTML généré par remark-html (sanitize: false nécessaire pour GFM)
+  rawHtml = DOMPurify.sanitize(rawHtml, {
+    ADD_TAGS: ["table", "thead", "tbody", "tr", "th", "td", "colgroup", "col", "section", "blockquote"],
+    ADD_ATTR: ["class", "id", "style", "colspan", "rowspan"],
+    FORCE_BODY: true,
+  });
 
   // Pièges docimologiques
   rawHtml = rawHtml.replace(
@@ -810,6 +818,9 @@ export async function printDawjangPdf(
   content: string,
   options: DawjangTemplateOptions = {}
 ): Promise<void> {
+  // P0-08 : Sanitisation du titre avant injection dans le template HTML
+  const safeTitle = DOMPurify.sanitize(title || "", { ALLOWED_TAGS: [] });
+
   let synthesisHtml: string;
   try {
     synthesisHtml = await markdownToHtmlGfm(content);
@@ -817,7 +828,7 @@ export async function printDawjangPdf(
     synthesisHtml = formatMedicalHtmlForPdf(content);
   }
 
-  const fullHtml = generateDawjangHtmlFromHtml(title, synthesisHtml, options);
+  const fullHtml = generateDawjangHtmlFromHtml(safeTitle, synthesisHtml, options);
 
   const printWindow = window.open("", "_blank");
   if (!printWindow) {

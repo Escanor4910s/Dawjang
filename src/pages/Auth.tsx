@@ -1,7 +1,7 @@
 // src/pages/Auth.tsx
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { getErrorMessage } from "@/lib/errorUtils";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import {
   Mail,
@@ -211,7 +211,24 @@ const SHOWCASE_PROGRESS_ITEMS: LiveStudyShowcaseItem[] = [
 
 export default function Auth() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { toast } = useToast();
+
+  // Destination sécurisée post-authentification (ex: /auth?next=/tarifs&sku=taoiste_semester)
+  const postAuthTarget = useMemo(() => {
+    const rawNext = searchParams.get("next")?.trim() || "";
+    const sku = searchParams.get("sku")?.trim() || "";
+    const isSafeInternal =
+      rawNext.startsWith("/") &&
+      !rawNext.startsWith("//") &&
+      !rawNext.includes("\\") &&
+      !rawNext.startsWith("/auth");
+    const base = isSafeInternal ? rawNext : "/dashboard";
+    if (!sku) return base;
+    if (base.includes("sku=")) return base;
+    const sep = base.includes("?") ? "&" : "?";
+    return `${base}${sep}sku=${encodeURIComponent(sku)}`;
+  }, [searchParams]);
 
   // Modes de la colonne gauche (Avant-dernière version conservée à 100%)
   const [mode, setMode] = useState<AuthMode>("signin");
@@ -243,7 +260,7 @@ export default function Auth() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session) {
-        navigate("/dashboard", { replace: true });
+        navigate(postAuthTarget, { replace: true });
       }
     });
 
@@ -251,12 +268,12 @@ export default function Auth() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session) {
-        navigate("/dashboard", { replace: true });
+        navigate(postAuthTarget, { replace: true });
       }
     });
 
     return () => subscription.unsubscribe();
-  }, [navigate]);
+  }, [navigate, postAuthTarget]);
 
   // Rotation douce de la carte de progression en bas à droite toutes les 5.5s
   useEffect(() => {
@@ -310,7 +327,7 @@ export default function Auth() {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/dashboard`,
+          redirectTo: `${window.location.origin}${postAuthTarget}`,
         },
       });
       if (error) throw error;
@@ -362,7 +379,7 @@ export default function Auth() {
         title: "Connexion réussie",
         description: "Bienvenue dans votre Studio DawJang.",
       });
-      navigate("/dashboard", { replace: true });
+      navigate(postAuthTarget, { replace: true });
     } catch (err: unknown) {
       const msg =
         getErrorMessage(err, "") === "Invalid login credentials"
@@ -411,7 +428,7 @@ export default function Auth() {
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/dashboard`,
+          emailRedirectTo: `${window.location.origin}${postAuthTarget}`,
           data: {
             full_name: fullName.trim(),
             phone: phone.trim(),
@@ -432,7 +449,7 @@ export default function Auth() {
           title: "Compte DawJang créé avec succès",
           description: `Bienvenue ${fullName.trim()} (${studyLevel}).`,
         });
-        navigate("/dashboard", { replace: true });
+        navigate(postAuthTarget, { replace: true });
       } else {
         toast({
           title: "Vérifiez votre boîte e-mail",
@@ -462,7 +479,7 @@ export default function Auth() {
       const { error } = await supabase.auth.signInWithOtp({
         email: email.trim(),
         options: {
-          emailRedirectTo: `${window.location.origin}/dashboard`,
+          emailRedirectTo: `${window.location.origin}${postAuthTarget}`,
         },
       });
       if (error) throw error;

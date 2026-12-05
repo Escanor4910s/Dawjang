@@ -40,6 +40,18 @@ export interface QuizOption {
   rationale?: string;
 }
 
+export interface SourceAnchor {
+  pageOrSlide?: string;
+  exactQuote: string;
+}
+
+export type CognitiveErrorCause =
+  | 'notion_inconnue'
+  | 'enonce_mal_lu'
+  | 'hesitation_2'
+  | 'changement_avis'
+  | 'devine';
+
 export interface QuizQuestion {
   id: string;
   index: number;
@@ -54,6 +66,10 @@ export interface QuizQuestion {
   correctLetter: OptionLetter;
   globalExplanation: string;
   courseExcerpt?: string;
+  sourceAnchor?: SourceAnchor | null;
+  clinicalHint?: string | null;
+  pivotClues?: string[];
+  r2cUnacceptable?: boolean;
 }
 
 export interface CourseSourceItem {
@@ -72,6 +88,8 @@ export interface UserQuestionAnswerState {
   picked: OptionLetter | null;
   validated: boolean;
   isCorrect: boolean;
+  errorCause?: CognitiveErrorCause;
+  hintUsed?: boolean;
 }
 
 export interface QuizSeriesSession {
@@ -84,4 +102,6 @@ export interface QuizSeriesSession {
   cognitiveTier: CognitiveTier;
   questions: QuizQuestion[];
   userAnswers?: Record<string, UserQuestionAnswerState>;
+  examTimeLimitSec?: number | null;
+  isFacultyExamPreset?: boolean;
 }

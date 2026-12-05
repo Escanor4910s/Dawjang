@@ -6,7 +6,14 @@ function getActivePlan(plan: unknown, expiresAt: unknown): UserPlan {
   if (typeof expiresAt === "string" && new Date(expiresAt).getTime() <= Date.now()) {
     return "gratuit";
   }
-  return plan === "premium" || plan === "pro" ? plan : "gratuit";
+  const normalized = typeof plan === "string" ? plan.trim().toLowerCase() : "";
+  if (normalized === "napoleon" || normalized === "major" || normalized === "pro") {
+    return "pro";
+  }
+  if (normalized === "taoiste" || normalized === "premium") {
+    return "premium";
+  }
+  return "gratuit";
 }
 
 export interface PlanCheckResult {
@@ -180,6 +187,39 @@ export async function getUserPlanInfo(
   };
 }
 
+// Garde-fous légers en mémoire d'isolat : évitent les boucles infinies / abus sur comptes payants
+// et empêchent le double débit d'un même sous-bloc en cas de retry réseau côté client.
+const burstTracker = new Map<string, { count: number; resetAt: number }>();
+const recentChargedBlockIds = new Map<string, number>();
+
+function checkBurstSafetyCap(
+  userId: string,
+  plan: UserPlan,
+  bucket: string,
+  weight: number,
+  maxPerWindow: number,
+  windowMs: number,
+): boolean {
+  if (plan === "admin") return true;
+  const now = Date.now();
+  const key = `${userId}::${bucket}`;
+  const existing = burstTracker.get(key);
+  if (!existing || existing.resetAt <= now) {
+    burstTracker.set(key, { count: weight, resetAt: now + windowMs });
+    if (burstTracker.size > 1000) {
+      for (const [k, v] of burstTracker.entries()) {
+        if (v.resetAt <= now) burstTracker.delete(k);
+      }
+    }
+    return weight <= maxPerWindow;
+  }
+  if (existing.count + weight > maxPerWindow) {
+    return false;
+  }
+  existing.count += weight;
+  return true;
+}
+
 export async function checkExamAiActionAccess(
   user: { userId: string; plan: UserPlan },
   body: Record<string, unknown>,
@@ -189,26 +229,52 @@ export async function checkExamAiActionAccess(
     { status, headers: { ...corsHeaders, "Content-Type": "application/json" } },
   );
 
-  if (body.action === "vision_ocr_extract" || body.action === "audit_exam_annale") {
+  if (
+    body.action === "vision_ocr_extract" ||
+    body.action === "audit_exam_annale" ||
+    body.action === "extract_atomic_matrix"
+  ) {
     if (user.plan === "gratuit") {
       return jsonError("Cette fonction IA nécessite un abonnement Premium actif.", 403);
     }
     if (body.action === "vision_ocr_extract") {
+      const pdfBase64 = typeof body.pdfBase64 === "string" ? body.pdfBase64.trim() : "";
+      const hasPdfPayload = pdfBase64.length >= 100 && pdfBase64.length <= 11_000_000;
       const images = body.images;
-      if (
-        !Array.isArray(images) || images.length < 1 || images.length > 4 ||
-        images.some((image) => !image || typeof image.data !== "string" || image.data.length > 8_000_000)
-      ) {
-        return jsonError("Veuillez fournir entre 1 et 4 images de taille limitée.", 400);
+      const hasImagesPayload =
+        Array.isArray(images) &&
+        images.length >= 1 &&
+        images.length <= 4 &&
+        !images.some((image) => !image || typeof image.data !== "string" || image.data.length > 8_000_000);
+      if (!hasPdfPayload && !hasImagesPayload) {
+        return jsonError("Veuillez fournir entre 1 et 4 images ou un PDF scanné de taille limitée.", 400);
+      }
+      const weight = hasPdfPayload ? Math.min(20, Math.max(4, Number(body.pageCount || 6))) : images.length;
+      if (!checkBurstSafetyCap(user.userId, user.plan, "vision_ocr", weight, 160, 10 * 60_000)) {
+        return jsonError("Limite temporaire de reconnaissance optique atteinte. Réessayez dans quelques minutes.", 429);
+      }
+    } else if (body.action === "extract_atomic_matrix") {
+      const content = body.lessonContent || body.courseContent;
+      if (typeof content !== "string" || content.trim().length < 30 || content.length > 120_000) {
+        return jsonError("Le contenu du chapitre est invalide ou trop volumineux.", 400);
+      }
+      if (!checkBurstSafetyCap(user.userId, user.plan, "atomic_matrix", 1, 30, 10 * 60_000)) {
+        return jsonError("Limite temporaire d'indexation atteinte. Réessayez dans quelques minutes.", 429);
       }
     } else if (typeof body.examText !== "string" || body.examText.length > 120_000) {
       return jsonError("Le texte de l'épreuve est invalide ou trop volumineux.", 400);
+    } else if (!checkBurstSafetyCap(user.userId, user.plan, "audit_annale", 1, 30, 10 * 60_000)) {
+      return jsonError("Limite temporaire d'audit d'annales atteinte. Réessayez dans quelques minutes.", 429);
     }
   }
 
   if (body.action === "generate_examen_blanc_block") {
     const spec = body.blueprintSpec;
     const formats = spec && typeof spec === "object" && "formats" in spec ? spec.formats : null;
+    const specId =
+      spec && typeof spec === "object" && "id" in spec && typeof (spec as { id?: unknown }).id === "string"
+        ? (spec as { id: string }).id.trim()
+        : "";
     const content = body.lessonContent || body.courseContent;
     if (
       !Array.isArray(formats) || formats.length < 1 || formats.length > 45 ||
@@ -216,11 +282,229 @@ export async function checkExamAiActionAccess(
     ) {
       return jsonError("Le cours ou le nombre de questions est invalide.", 400);
     }
-    const quota = await consumeDailyQuota(user.userId, "qcm", formats.length, user.plan);
-    if (!quota.allowed) return jsonError("Limite quotidienne de QCM atteinte.", 429);
+
+    if (!checkBurstSafetyCap(user.userId, user.plan, "exam_gen", formats.length, 180, 15 * 60_000)) {
+      return jsonError("Limite temporaire de composition atteinte. Patientez quelques minutes avant de relancer.", 429);
+    }
+
+    // Idempotence : évite un double débit du quota gratuit lorsqu'un sous-bloc est relancé après timeout réseau
+    const now = Date.now();
+    const chargeKey = specId ? `${user.userId}::${specId}` : "";
+    const alreadyCharged = chargeKey ? (recentChargedBlockIds.get(chargeKey) || 0) > now : false;
+
+    if (!alreadyCharged) {
+      const quota = await consumeDailyQuota(user.userId, "qcm", formats.length, user.plan);
+      if (!quota.allowed) return jsonError("Limite quotidienne de QCM atteinte.", 429);
+      if (chargeKey) {
+        recentChargedBlockIds.set(chargeKey, now + 3 * 60_000);
+        if (recentChargedBlockIds.size > 500) {
+          for (const [k, exp] of recentChargedBlockIds.entries()) {
+            if (exp <= now) recentChargedBlockIds.delete(k);
+          }
+        }
+      }
+    }
   }
 
   return null;
+}
+
+export type AiLedgerFeature = "qcm_std" | "qcm_expert" | "ocr_pages" | "summary" | "mor_chat";
+
+export interface FairUseLimit {
+  daily: number;
+  monthly: number;
+}
+
+export const FAIR_USE_LIMITS: Record<Exclude<UserPlan, "admin">, Record<AiLedgerFeature, FairUseLimit>> = {
+  gratuit: {
+    qcm_std: { daily: 10, monthly: 60 },
+    qcm_expert: { daily: 5, monthly: 5 },
+    ocr_pages: { daily: 0, monthly: 0 },
+    summary: { daily: 1, monthly: 10 },
+    mor_chat: { daily: 0, monthly: 0 },
+  },
+  premium: {
+    qcm_std: { daily: 120, monthly: 2500 },
+    qcm_expert: { daily: 40, monthly: 300 },
+    ocr_pages: { daily: 80, monthly: 350 },
+    summary: { daily: 20, monthly: 200 },
+    mor_chat: { daily: 60, monthly: 1000 },
+  },
+  pro: {
+    qcm_std: { daily: 250, monthly: 5000 },
+    qcm_expert: { daily: 80, monthly: 650 },
+    ocr_pages: { daily: 200, monthly: 1000 },
+    summary: { daily: 40, monthly: 500 },
+    mor_chat: { daily: 150, monthly: 3000 },
+  },
+};
+
+export interface AiReservationResult {
+  allowed: boolean;
+  ledgerId?: string;
+  idempotent?: boolean;
+  remainingDay: number;
+  remainingMonth: number;
+  dailyLimit: number;
+  monthlyLimit: number;
+}
+
+/**
+ * Réserve atomiquement des unités IA dans public.ai_credit_ledger (Reserve -> Commit / Refund)
+ * avec plafonds fair-use journaliers ET mensuels (supprime le risque remaining: Infinity).
+ */
+export async function reserveAiUnits(params: {
+  userId: string;
+  requestId: string;
+  feature: AiLedgerFeature;
+  units: number;
+  plan: UserPlan;
+}): Promise<AiReservationResult> {
+  const safeUnits = Math.max(1, Math.min(100, Math.floor(params.units || 1)));
+  if (params.plan === "admin") {
+    return {
+      allowed: true,
+      remainingDay: 999999,
+      remainingMonth: 999999,
+      dailyLimit: 999999,
+      monthlyLimit: 999999,
+    };
+  }
+
+  const limits = FAIR_USE_LIMITS[params.plan]?.[params.feature] ?? FAIR_USE_LIMITS.gratuit[params.feature];
+  if (limits.daily <= 0 || limits.monthly <= 0) {
+    return {
+      allowed: false,
+      remainingDay: 0,
+      remainingMonth: 0,
+      dailyLimit: limits.daily,
+      monthlyLimit: limits.monthly,
+    };
+  }
+
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  );
+  const { data, error } = await supabase.rpc("reserve_ai_units", {
+    p_user_id: params.userId,
+    p_request_id: params.requestId,
+    p_feature: params.feature,
+    p_units: safeUnits,
+    p_daily_limit: limits.daily,
+    p_monthly_limit: limits.monthly,
+  });
+  if (error) {
+    console.error("[plan-utils] reserve_ai_units RPC error:", error);
+    throw new Error("Impossible de réserver le quota IA.");
+  }
+  const result = (data || {}) as {
+    allowed?: boolean;
+    ledger_id?: string;
+    idempotent?: boolean;
+    remaining_day?: number;
+    remaining_month?: number;
+  };
+  return {
+    allowed: result.allowed === true,
+    ledgerId: result.ledger_id,
+    idempotent: result.idempotent === true,
+    remainingDay: Math.max(0, result.remaining_day ?? 0),
+    remainingMonth: Math.max(0, result.remaining_month ?? 0),
+    dailyLimit: limits.daily,
+    monthlyLimit: limits.monthly,
+  };
+}
+
+/**
+ * Clôture une réservation IA ('committed' en cas de succès, 'refunded' en cas d'échec/timeout IA).
+ */
+export async function finalizeAiUnits(params: {
+  userId: string;
+  requestId: string;
+  status: "committed" | "refunded";
+  actualUnits?: number;
+  plan?: UserPlan;
+}): Promise<void> {
+  if (params.plan === "admin") return;
+  try {
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+    await supabase.rpc("finalize_ai_units", {
+      p_user_id: params.userId,
+      p_request_id: params.requestId,
+      p_new_status: params.status,
+      p_actual_units:
+        typeof params.actualUnits === "number" && params.actualUnits > 0
+          ? Math.floor(params.actualUnits)
+          : null,
+    });
+  } catch (err) {
+    console.error("[plan-utils] finalize_ai_units warning:", err);
+  }
+}
+
+/**
+ * Rate-limiting persistant PostgreSQL via public.check_ai_rate_limit (résiste aux cold starts).
+ */
+export async function checkPersistentAiRateLimit(
+  userId: string,
+  functionName: string,
+  plan: UserPlan,
+  windowMin = 60,
+  maxRequests = 40,
+): Promise<boolean> {
+  if (plan === "admin") return true;
+  try {
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+    const { data, error } = await supabase.rpc("check_ai_rate_limit", {
+      p_user_id: userId,
+      p_function: functionName,
+      p_window_min: windowMin,
+      p_max_requests: maxRequests,
+    });
+    if (error) {
+      console.error("[plan-utils] check_ai_rate_limit warning:", error);
+      return true;
+    }
+    return data !== false;
+  } catch (err) {
+    console.error("[plan-utils] check_ai_rate_limit exception:", err);
+    return true;
+  }
+}
+
+/**
+ * Enregistre un appel IA dans public.ai_request_log pour l'audit des coûts et le rate-limiting SQL.
+ */
+export async function logPersistentAiRequest(params: {
+  userId: string;
+  functionName: string;
+  inputChars?: number;
+  status?: number;
+  requestHash?: string | null;
+}): Promise<void> {
+  try {
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
+    await supabase.rpc("log_ai_request", {
+      p_user_id: params.userId,
+      p_function: params.functionName,
+      p_input_chars: Math.max(0, Math.floor(params.inputChars || 0)),
+      p_request_hash: params.requestHash ?? null,
+      p_status: params.status ?? 200,
+    });
+  } catch (err) {
+    console.error("[plan-utils] log_ai_request warning:", err);
+  }
 }
 
 export async function consumeDailyQuota(
@@ -230,7 +514,12 @@ export async function consumeDailyQuota(
   plan: UserPlan,
 ): Promise<{ allowed: boolean; remaining: number; limit: number }> {
   const limit = feature === "qcm" ? 5 : 1;
-  if (plan !== "gratuit") return { allowed: true, remaining: Infinity, limit: Infinity };
+  if (plan === "admin") return { allowed: true, remaining: 999999, limit: 999999 };
+  if (plan !== "gratuit") {
+    const fairFeature: AiLedgerFeature = feature === "qcm" ? "qcm_std" : "summary";
+    const limits = FAIR_USE_LIMITS[plan][fairFeature];
+    return { allowed: true, remaining: limits.daily, limit: limits.daily };
+  }
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,

@@ -62,13 +62,8 @@ import {
   resolveUserPlanBadge,
   syncUserProfileWithBackend,
 } from "@/components/UserAvatar";
-import {
-  getStoredQuestBadges,
-  BADGES_STORAGE_KEY,
-  MilitaryMedalEmblem,
-  renderBadgeIcon,
-  QuestBadgeItem,
-} from "@/components/gamification/BadgeDisplay";
+import { PrestigeRewardsModal } from "@/components/gamification/BadgeDisplay";
+import { useGamification } from "@/hooks/useGamification";
 import {
   DawJangDragonIcon,
   DawJangWordmark,
@@ -188,8 +183,13 @@ export default function Settings() {
     useState<SettingsSectionId>("profile");
   const [profile, setProfile] =
     useState<StudentProfileSN>(getSavedStudentProfile);
+  const {
+    stats: liveGamificationStats,
+    unlockedBadges,
+    totalBadgesCount,
+    refetch: refetchGamification,
+  } = useGamification();
   const [stats, setStats] = useState<UserStatsState>(getStoredUserStats);
-  const [badges, setBadges] = useState<QuestBadgeItem[]>(getStoredQuestBadges);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(
     localStorage.getItem(STUDENT_AVATAR_STORAGE_KEY)
   );
@@ -337,33 +337,6 @@ export default function Settings() {
       title: "Photo retirée",
       description: "Vos initiales sont utilisées par défaut.",
     });
-  };
-
-  // Épingler / Désépingler une médaille militaire sur la Carte de Prestige
-  const togglePinMedalOnCard = (badgeId: string) => {
-    const target = badges.find((b) => b.id === badgeId);
-    if (!target || !target.unlocked) return;
-
-    const currentlyPinnedCount = badges.filter(
-      (b) => b.unlocked && b.pinnedOnCard !== false
-    ).length;
-
-    const isCurrentlyPinned = target.pinnedOnCard !== false;
-    if (!isCurrentlyPinned && currentlyPinnedCount >= 8) {
-      toast({
-        title: "Ruban complet (8 médailles maximum)",
-        description:
-          "Retirez une médaille de la carte pour en épingler une nouvelle.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    const updated = badges.map((b) =>
-      b.id === badgeId ? { ...b, pinnedOnCard: !isCurrentlyPinned } : b
-    );
-    setBadges(updated);
-    localStorage.setItem(BADGES_STORAGE_KEY, JSON.stringify(updated));
   };
 
   const handleSaveAll = async (e?: React.FormEvent) => {
@@ -603,7 +576,7 @@ export default function Settings() {
       setProfile(restoredProfile);
       setAvatarUrl(restoredProfile.avatarUrl || null);
       setStats(getStoredUserStats());
-      setBadges(getStoredQuestBadges());
+      refetchGamification();
       computeStorageMetrics();
       setLocalDataDialogOpen(false);
 
@@ -632,9 +605,8 @@ export default function Settings() {
       .substring(0, 2)
       .toUpperCase() || "DJ";
 
-  const unlockedBadges = badges.filter((b) => b.unlocked);
-  const pinnedMedals = unlockedBadges.filter((b) => b.pinnedOnCard !== false);
-  const planBadge = resolveUserPlanBadge(stats);
+  const displayStats = liveGamificationStats || stats;
+  const planBadge = resolveUserPlanBadge(displayStats);
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-20">
@@ -662,14 +634,14 @@ export default function Settings() {
             variant="outline"
             onClick={() => {
               setStats(getStoredUserStats());
-              setBadges(getStoredQuestBadges());
+              refetchGamification();
               setRewardsModalOpen(true);
             }}
             className="border-primary/35 text-foreground hover:border-primary"
           >
             <Trophy className="h-4 w-4 text-primary" />
             <span>
-              Voir mes récompenses ({unlockedBadges.length}/{badges.length})
+              Voir mes récompenses ({unlockedBadges.length}/{totalBadgesCount})
             </span>
           </Button>
 
@@ -707,7 +679,7 @@ export default function Settings() {
                   </div>
                 )}
                 <span className="absolute -top-1.5 -right-2 rounded-full bg-secondary border border-border px-1.5 py-[1px] font-mono text-[8.5px] font-bold text-foreground shadow-sm">
-                  LV.{stats.level}
+                  LV.{displayStats.level}
                 </span>
               </div>
 
@@ -1645,190 +1617,12 @@ export default function Settings() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={rewardsModalOpen} onOpenChange={setRewardsModalOpen}>
-        <DialogContent className="sm:max-w-[680px] max-h-[88vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="font-serif text-2xl font-normal">
-              Passeport de Prestige DawJang & Décorations
-            </DialogTitle>
-            <DialogDescription>
-              Seules les médailles représentatives (sans texte) sont gravées sur votre carte, comme les décorations militaires. Cliquez sur une médaille débloquée ci-dessous pour l'épingler ou la retirer.
-            </DialogDescription>
-          </DialogHeader>
-
-          {/* CARTE DE PRESTIGE DAWJANG NOIRE & OR */}
-          <div className="relative overflow-hidden rounded-[24px] border border-white/15 bg-gradient-to-br from-[#191817] via-[#242220] to-[#11100F] text-white p-6 sm:p-8 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.5)] select-none">
-            <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-primary/25 blur-3xl" />
-            <div className="pointer-events-none absolute -bottom-20 -left-20 h-56 w-56 rounded-full bg-amber-500/15 blur-3xl" />
-
-            <div className="relative z-10 flex flex-col justify-between gap-7">
-              {/* Ligne supérieure : Photo uploadée + Dragon DawJang + LV. */}
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  {avatarUrl ? (
-                    <img
-                      src={avatarUrl}
-                      alt={profile.fullName}
-                      className="h-14 w-14 rounded-2xl object-cover border border-white/25 shadow-md"
-                    />
-                  ) : (
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/20 bg-white/10 backdrop-blur-md text-lg font-bold tracking-wider">
-                      {initials}
-                    </div>
-                  )}
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <DawJangDragonIcon className="h-4 w-4 text-primary" />
-                      <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/65">
-                        DAWJANG PRESTIGE PASS
-                      </span>
-                    </div>
-                    <h3 className="text-xl font-semibold tracking-tight text-white mt-0.5">
-                      {profile.fullName}
-                    </h3>
-                    <span className="text-[12px] text-white/70">
-                      {formatFullStudyLevel(profile.studyLevel)} • {profile.university.split("—")[0]}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <div className="flex items-center justify-end gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-primary/50 bg-primary/25 px-3 py-1 font-mono text-sm font-bold text-white shadow-sm">
-                      <Sparkles className="h-3.5 w-3.5 text-primary" />
-                      LV. {stats.level}
-                    </span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center px-2 py-1 rounded-xl font-mono text-[10px] font-bold uppercase shadow-sm",
-                        planBadge.colorClass.replace("ring-2 ring-background", "")
-                      )}
-                    >
-                      {planBadge.label}
-                    </span>
-                  </div>
-                  <span className="block font-mono text-[11px] text-white/65 mt-1">
-                    {stats.rankTitle}
-                  </span>
-                </div>
-              </div>
-
-              {/* RUBAN DE DÉCORATIONS MILITAIRES : UNIQUEMENT LES MÉDAILLES, ZÉRO TEXTE */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-white/55">
-                  <span>
-                    Décorations arborées ({pinnedMedals.length} / {badges.length})
-                  </span>
-                  <span>
-                    {(Number(stats.xp ?? 0) || 0).toLocaleString("fr-FR")} /{" "}
-                    {(Number(stats.nextLevelXp ?? 1) || 1).toLocaleString("fr-FR")} XP
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 pt-1 min-h-[50px]">
-                  {pinnedMedals.map((medal) => (
-                    <MilitaryMedalEmblem
-                      key={medal.id}
-                      badge={medal}
-                      size="md"
-                      onClick={() => togglePinMedalOnCard(medal.id)}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Pied de la carte DawJang */}
-              <div className="pt-4 border-t border-white/10 flex items-center justify-between font-mono text-[11px] text-white/55">
-                <span>MATRICULE : DJG-2026-LV{stats.level}-{planBadge.label}</span>
-                <span className="text-white/85 font-semibold">
-                  {unlockedBadges.length} / {badges.length} MÉDAILLES DÉBLOQUÉES
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* SÉLECTEUR DE MÉDAILLES À ÉPINGLER SUR LA CARTE */}
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <h4 className="text-[13.5px] font-semibold text-foreground">
-                Choisir les médailles à épingler sur ma carte ({pinnedMedals.length}/8)
-              </h4>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                30 médailles de 500 à 1 000 000 XP
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {badges.map((b) => {
-                const isPinned = b.unlocked && b.pinnedOnCard !== false;
-                return (
-                  <div
-                    key={b.id}
-                    onClick={() => b.unlocked && togglePinMedalOnCard(b.id)}
-                    className={cn(
-                      "rounded-xl border p-3 flex items-center justify-between gap-3 transition-all",
-                      b.unlocked
-                        ? isPinned
-                          ? "cursor-pointer border-primary bg-primary/[0.06] shadow-sm"
-                          : "cursor-pointer border-border bg-card hover:border-primary/40"
-                        : "border-border/60 bg-secondary/25 opacity-55"
-                    )}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={cn(
-                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border",
-                          b.unlocked
-                            ? "border-primary/35 bg-primary/15 text-primary"
-                            : "border-border bg-background text-muted-foreground"
-                        )}
-                      >
-                        {b.unlocked ? (
-                          renderBadgeIcon(b.iconKey, "h-4 w-4")
-                        ) : (
-                          <Lock className="h-3.5 w-3.5" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[13px] font-semibold text-foreground truncate">
-                            {b.title}
-                          </span>
-                          <span className="font-mono text-[10px] text-primary shrink-0">
-                            {b.xpRequired.toLocaleString("fr-FR")} XP
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground truncate">
-                          {b.questDescription}
-                        </p>
-                      </div>
-                    </div>
-
-                    {b.unlocked && (
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold shrink-0",
-                          isPinned
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-secondary text-muted-foreground"
-                        )}
-                      >
-                        {isPinned ? (
-                          <>
-                            <Check className="h-3 w-3" /> Épinglée
-                          </>
-                        ) : (
-                          "Épingler"
-                        )}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <PrestigeRewardsModal
+        open={rewardsModalOpen}
+        onOpenChange={setRewardsModalOpen}
+        profile={profile}
+        avatarUrl={avatarUrl}
+      />
     </div>
   );
 }

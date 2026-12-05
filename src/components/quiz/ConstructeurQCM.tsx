@@ -4,21 +4,35 @@ import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   QuestionArchetype,
   CognitiveTier,
+  CognitiveErrorCause,
   OptionLetter,
   QuizQuestion,
   QuizSeriesSession,
   CourseSourceItem,
   UserQuestionAnswerState,
 } from "@/types/quiz";
+import {
+  COGNITIVE_ERROR_CAUSES,
+  deduplicateQuestionsSemantically,
+  downloadAnkiCsv,
+  getDueFsrs6QcmCards,
+  loadFsrs6QcmQueue,
+  recordQcmFsrs6Outcome,
+  type QcmFsrs6Card,
+} from "@/lib/qcmPedagogyEngine";
 import { supabase } from "@/integrations/supabase/client";
 import {
   sanitizeAndValidateQuestions,
   buildUniversalDocimologicalBatchPrompt,
-  DocimologicalFormat,
+  getCourseGenerationMemory,
+  recordCourseGenerationMemory,
+  type DocimologicalFormat,
+  type NormalizedQcmQuestion,
 } from "@/lib/annalesMimicryEngine";
 import { callDawiaEngine } from "@/lib/dawiaQcmEngine";
 import { repairAndParseQuizJson } from "@/lib/jsonRepair";
-import { getSavedCourses } from "@/pages/Library";
+import { COURSES_STORAGE_KEY, getSavedCourses, type StoredCourse } from "@/pages/Library";
+import { useFileReader } from "@/hooks/useFileReader";
 import { filterOutTombstoned } from "@/lib/syncEngine";
 import { notify } from "@/lib/notificationHub";
 import {
@@ -27,12 +41,39 @@ import {
   List,
   Check,
   BookOpen,
-  Clock,
   X,
-  Layers,
-  Sparkles,
   MoreHorizontal,
+  SlidersHorizontal,
+  GraduationCap,
+  PenTool,
+  ChevronDown,
+  Keyboard,
+  ListChecks,
+  Trash2,
+  Plus,
+  Lightbulb,
+  Quote,
+  AlertTriangle,
+  Timer,
+  RotateCcw,
+  Sparkles,
 } from "lucide-react";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerTrigger,
+} from "@/components/ui/drawer";
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command";
 
 const LETTERS: OptionLetter[] = ["A", "B", "C", "D", "E"];
 const STORAGE_SERIES_KEY = "dawjang_qcm_series_v2";
@@ -298,59 +339,47 @@ function getClinicalExcerpt(content: string, maxChars = 135): string {
   return cleaned.slice(0, maxChars).trim() + "...";
 }
 
-async function extractTextFromUploadedFile(file: File): Promise<string> {
-  const name = file.name.toLowerCase();
-  if (name.endsWith(".txt") || name.endsWith(".md") || name.endsWith(".csv")) {
-    return await file.text();
+const FIXED_OPTICAL_ARCHETYPES = new Set<QuestionArchetype>([
+  "groupage",
+  "jumelage",
+  "association",
+  "election_censure",
+]);
+
+/**
+ * Découpe le polycopié complet en fenêtres équilibrées pour les lots > 10 QCM
+ * afin d'exploiter tout le support au-delà de 24 000 caractères sans troncature.
+ */
+function sliceCourseWindow(
+  content: string,
+  batchIndex: number,
+  totalBatches: number,
+  windowSize = 24000
+): string {
+  const text = (content || "").trim();
+  if (text.length <= windowSize || totalBatches <= 1) {
+    return text.slice(0, windowSize);
   }
-  if (name.endsWith(".pdf")) {
-    try {
-      const pdfjsLib = (window as any).pdfjsLib;
-      if (pdfjsLib) {
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        let fullText = "";
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const page = await pdf.getPage(i);
-          const content = await page.getTextContent();
-          const pageText = content.items.map((it: any) => it.str).join(" ");
-          fullText += `\n--- Page ${i} ---\n` + pageText;
-        }
-        if (fullText.trim().length > 50) return fullText.trim();
-      }
-    } catch {
-      // Fallback binaire
-    }
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    const rawLatin = new TextDecoder("latin1").decode(bytes);
-    const textChunks: string[] = [];
-    const regex = /\(([^()\\]{3,})\)/g;
-    let match;
-    while ((match = regex.exec(rawLatin)) !== null) {
-      const cleaned = match[1].replace(/[^\x20-\x7E\xC0-\xFF]/g, " ").trim();
-      if (cleaned.length > 3 && !/^[0-9\s.]+$/.test(cleaned)) {
-        textChunks.push(cleaned);
-      }
-    }
-    const joined = textChunks.join(" ").replace(/\s+/g, " ").trim();
-    if (joined.length > 100) return joined;
-  }
-  return await file.text();
+  const maxStart = Math.max(0, text.length - windowSize);
+  const start = Math.round((maxStart * batchIndex) / Math.max(1, totalBatches - 1));
+  return text.slice(start, start + windowSize);
 }
 
 /**
- * Loi d'Équisme : garantit l'absence de suites monotones (jamais 3 fois la même lettre consécutive)
+ * Anti-suite monotone : interdit 3 lettres identiques consécutives sur les formats permutables,
+ * tout en VERROUILLANT strictement les grilles optiques fixes (Groupage, Jumelage, Association).
  */
 function enforceEquismeOnQuestions(questions: QuizQuestion[]): QuizQuestion[] {
   const copy: QuizQuestion[] = JSON.parse(JSON.stringify(questions));
   for (let i = 2; i < copy.length; i++) {
+    const q = copy[i];
+    if (FIXED_OPTICAL_ARCHETYPES.has(q.archetype)) continue;
     const prev2 = copy[i - 2].correctLetter;
     const prev1 = copy[i - 1].correctLetter;
-    const curr = copy[i].correctLetter;
-    if (curr === prev1 && curr === prev2) {
-      const q = copy[i];
+    const curr = q.correctLetter;
+    if (curr === prev1 && curr === prev2 && q.options.length >= 3) {
       const currentIdx = LETTERS.indexOf(curr);
+      if (currentIdx < 0 || currentIdx >= q.options.length) continue;
       const targetIdx = (currentIdx + 2) % q.options.length;
       const tempText = q.options[currentIdx].text;
       const tempRat = q.options[currentIdx].rationale;
@@ -362,6 +391,76 @@ function enforceEquismeOnQuestions(questions: QuizQuestion[]): QuizQuestion[] {
     }
   }
   return copy;
+}
+
+function mapNormalizedToQuizQuestions(
+  validated: NormalizedQcmQuestion[],
+  idPrefix: string,
+  startIndex: number,
+  selectedFormats: QuestionArchetype[],
+  tier: CognitiveTier,
+  fallbackConcept: string
+): QuizQuestion[] {
+  return validated.map((vq, idx) => {
+    const opts = vq.options.map((o, oi) => ({
+      letter: (o.letter || LETTERS[oi]) as OptionLetter,
+      text: o.text,
+      rationale: o.detailedWhy,
+    }));
+    const correctOpt = vq.options.find((o) => o.isCorrectSelection) || vq.options[0];
+    return {
+      id: `${idPrefix}_q_${startIndex + idx + 1}`,
+      index: startIndex + idx + 1,
+      archetype: selectedFormats[(startIndex + idx) % selectedFormats.length] || "complement_multiple",
+      cognitiveTier: tier,
+      stem: vq.stem,
+      conceptTag: vq.subject || fallbackConcept,
+      options: opts,
+      correctLetter: (correctOpt?.letter || "B") as OptionLetter,
+      globalExplanation:
+        vq.globalSynthesis ||
+        vq.options.map((o) => `${o.letter} : ${o.detailedWhy || ""}`).join(" "),
+      sourceAnchor: vq.sourceAnchor ?? null,
+      clinicalHint: vq.clinicalHint ?? null,
+      pivotClues: vq.pivotClues,
+      r2cUnacceptable: Boolean(vq.r2cUnacceptable),
+    };
+  });
+}
+
+function renderStemWithPivots(
+  stem: string,
+  pivotClues: string[] | undefined,
+  enabled: boolean
+): React.ReactNode {
+  if (!enabled || !pivotClues || pivotClues.length === 0) return stem;
+  const escaped = pivotClues
+    .map((c) => c.trim())
+    .filter((c) => c.length >= 3)
+    .sort((a, b) => b.length - a.length)
+    .map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (escaped.length === 0) return stem;
+  const regex = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = stem.split(regex);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={idx}
+        className="px-1 py-0.5 rounded bg-amber-500/20 text-foreground font-semibold"
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 const CONSTRUCTEUR_SCOPED_CSS = `
@@ -468,12 +567,42 @@ export const ConstructeurQCM: React.FC = () => {
   const [biblioLayout, setBiblioLayout] = useState<"mosaic" | "list">("mosaic");
   const [selectedBiblioSubject, setSelectedBiblioSubject] = useState<string>("Tous");
 
-  // Paramètres de génération
+  // Paramètres de génération & Divulgation progressive (Options •••)
   const [selectedStyle, setSelectedStyle] = useState<"professeurs" | "ia_progressif">("professeurs");
   const [selectedFormats, setSelectedFormats] = useState<QuestionArchetype[]>(["complement_multiple"]);
   const [questionCount, setQuestionCount] = useState<number>(10);
   const [infiniteMode, setInfiniteMode] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [isAppendingInfinite, setIsAppendingInfinite] = useState<boolean>(false);
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState<boolean>(false);
+  const [activeExpander, setActiveExpander] = useState<"formats" | "annales" | "manual" | null>("formats");
+  const [annaleFiles, setAnnaleFiles] = useState<{ id: string; name: string; excerpt: string }[]>([]);
+  const [manualStem, setManualStem] = useState<string>("");
+  const [manualOptions, setManualOptions] = useState<[string, string, string, string, string]>([
+    "",
+    "",
+    "",
+    "",
+    "",
+  ]);
+  const [manualCorrect, setManualCorrect] = useState<OptionLetter>("A");
+  const [manualExplanation, setManualExplanation] = useState<string>("");
+  const { readFile } = useFileReader();
+
+  // Passation : raccourcis clavier, rayure de distracteurs, palette Cmd+K et Bottom Sheet mobile
+  const [focusedQuestionIndex, setFocusedQuestionIndex] = useState<number>(0);
+  const [struckOptions, setStruckOptions] = useState<Record<string, OptionLetter[]>>({});
+  const [hoveredOption, setHoveredOption] = useState<{ qId: string; letter: OptionLetter } | null>(null);
+  const [commandOpen, setCommandOpen] = useState<boolean>(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(false);
+
+  // Sprint 4 — Accélération Pédagogique 2026 : FSRS-6, Indice (I), Mots-clés pivots, Épreuve Faculté 45/60
+  const [fsrsQueue, setFsrsQueue] = useState<QcmFsrs6Card[]>(() => loadFsrs6QcmQueue());
+  const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
+  const [showPivotClues, setShowPivotClues] = useState<boolean>(true);
+  const [facultyExamPreset, setFacultyExamPreset] = useState<boolean>(false);
+  const [examSecondsLeft, setExamSecondsLeft] = useState<number | null>(null);
+  const dueFsrsCards = useMemo(() => getDueFsrs6QcmCards(fsrsQueue), [fsrsQueue]);
 
   // Librairie (Mosaïque / Alignement + Menu •••)
   const [libraryViewMode, setLibraryViewMode] = useState<"mosaic" | "alignment">("mosaic");
@@ -515,6 +644,7 @@ export const ConstructeurQCM: React.FC = () => {
   const [widgetExpanded, setWidgetExpanded] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const annaleInputRef = useRef<HTMLInputElement | null>(null);
   const widgetRootRef = useRef<HTMLDivElement | null>(null);
 
   const triggerToast = (msg: string) => {
@@ -529,6 +659,78 @@ export const ConstructeurQCM: React.FC = () => {
       // ignore
     }
   }, [seriesList]);
+
+  // Hydratation cloud depuis Supabase (user_quizzes via qcm-session) pour unifier /qcm et /quiz-library
+  useEffect(() => {
+    let cancelled = false;
+    async function hydrateCloudSeries() {
+      try {
+        const { data: authData } = await supabase.auth.getUser();
+        if (!authData?.user || cancelled) return;
+        const { data, error } = await supabase.functions.invoke("qcm-session", {
+          body: { action: "getQuizzes" },
+        });
+        if (error || !Array.isArray(data) || cancelled) return;
+        const remoteSeries: QuizSeriesSession[] = [];
+        for (const row of data) {
+          const payload = row?.quiz as Partial<QuizSeriesSession> | undefined;
+          if (!payload || !Array.isArray(payload.questions) || payload.questions.length === 0) continue;
+          const validQuestions = payload.questions.filter(
+            (q) => q && typeof q.stem === "string" && Array.isArray(q.options) && q.options.length >= 2
+          );
+          if (validQuestions.length === 0) continue;
+          remoteSeries.push({
+            id: String(row.id || payload.id || `cloud_${Date.now()}`),
+            courseRootTitle: String(payload.courseRootTitle || row.title || "Série QCM"),
+            seriesNumber: Number(payload.seriesNumber) || 1,
+            displayTitle: String(payload.displayTitle || row.title || "Série cloud"),
+            createdAt: String(
+              payload.createdAt ||
+                (row.created_at ? new Date(row.created_at).toLocaleDateString("fr-FR") : "")
+            ),
+            archetypes: Array.isArray(payload.archetypes) ? payload.archetypes : ["complement_multiple"],
+            cognitiveTier: payload.cognitiveTier || "mecanismes",
+            questions: validQuestions,
+            userAnswers: payload.userAnswers || {},
+          });
+        }
+        if (remoteSeries.length > 0 && !cancelled) {
+          setSeriesList((prev) => {
+            const byId = new Map<string, QuizSeriesSession>();
+            for (const s of prev) byId.set(s.id, s);
+            for (const rs of remoteSeries) {
+              if (!byId.has(rs.id)) byId.set(rs.id, rs);
+            }
+            return Array.from(byId.values());
+          });
+        }
+      } catch {
+        // Mode hors-ligne : localStorage reste la source active
+      }
+    }
+    hydrateCloudSeries();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const persistSeriesToCloud = async (series: QuizSeriesSession, subject?: string) => {
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData?.user) return;
+      await supabase.functions.invoke("qcm-session", {
+        body: {
+          action: "saveQuiz",
+          quizId: series.id,
+          title: `${series.displayTitle} — ${series.courseRootTitle}`,
+          subject: subject || series.courseRootTitle,
+          quizData: series,
+        },
+      });
+    } catch {
+      // Sauvegarde locale déjà persistée
+    }
+  };
 
   // Chargement exhaustif des cours depuis la Bibliothèque (LocalStorage + Supabase) sans collision
   useEffect(() => {
@@ -712,25 +914,82 @@ export const ConstructeurQCM: React.FC = () => {
     return { total, found, missed, answered, pct };
   };
 
-  // Upload d'un fichier local dans le Studio (Sélection directe comme source du QCM, sans "Voir le cours")
+  // Upload d'un fichier local via useFileReader (PDF, DOCX, PPTX, ODT, RTF, OCR hybride) + persistance localStorage & Supabase
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await extractTextFromUploadedFile(file);
+      triggerToast(`Lecture de ${file.name} en cours…`);
+      const readRes = await readFile(file, { mode: "courses" });
+      if (!readRes.success || !readRes.content || readRes.content.trim().length < 30) {
+        triggerToast(readRes.error || `Impossible de lire le fichier ${file.name}`);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      }
+
+      const text = readRes.content.trim();
+      const cleanTitle = file.name.replace(/\.[^/.]+$/, "");
+      const detectedSubject = detectSpecialtyFromText(file.name, text);
+      const localId = `upload_${Date.now()}`;
       const newCourse: CourseSourceItem = {
-        id: `upload_${Date.now()}`,
-        title: file.name.replace(/\.[^/.]+$/, ""),
+        id: localId,
+        title: cleanTitle,
         cleanRootName: extractCleanRootName(file.name),
         content: text,
         sourceType: "upload",
         wordCount: Math.max(1, text.split(/\s+/).filter(Boolean).length),
-        subject: detectSpecialtyFromText(file.name, text),
+        subject: detectedSubject,
         updatedAt: "Aujourd'hui",
       };
+
       setLibraryCourses((prev) => [newCourse, ...prev]);
       setSelectedCourseId(newCourse.id);
-      triggerToast(`Fichier importé et sélectionné : ${newCourse.title}`);
+
+      // Persistance locale dans la bibliothèque pour survivre au rafraîchissement
+      try {
+        const existing = getSavedCourses();
+        const stored: StoredCourse = {
+          id: newCourse.id,
+          code: detectedSubject.slice(0, 4).toUpperCase(),
+          title: newCourse.title,
+          content: newCourse.content,
+          subject: detectedSubject,
+          wordCount: newCourse.wordCount,
+          updatedAt: new Date().toISOString(),
+          fileName: file.name,
+        };
+        const merged = [stored, ...existing.filter((c) => c.id !== stored.id)].slice(0, 60);
+        localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // Quota localStorage plein
+      }
+
+      // Persistance cloud Supabase courses (si connecté)
+      try {
+        const { data: authData } = await supabase.auth.getUser();
+        if (authData?.user) {
+          const { data: inserted } = await supabase
+            .from("courses")
+            .insert({
+              user_id: authData.user.id,
+              title: newCourse.title,
+              content: newCourse.content.slice(0, 250000),
+            })
+            .select("id")
+            .single();
+          if (inserted?.id) {
+            const remoteId = String(inserted.id);
+            setLibraryCourses((prev) =>
+              prev.map((c) => (c.id === localId ? { ...c, id: remoteId } : c))
+            );
+            setSelectedCourseId((curr) => (curr === localId ? remoteId : curr));
+          }
+        }
+      } catch {
+        // Mode hors-ligne
+      }
+
+      triggerToast(`Fichier importé et enregistré : ${newCourse.title}`);
     } catch {
       triggerToast(`Impossible de lire le fichier ${file.name}`);
     }
@@ -746,14 +1005,117 @@ export const ConstructeurQCM: React.FC = () => {
     });
   };
 
-  // Génération d'une nouvelle série de QCM
+  // Import d'annales pour calibrer le style du professeur (Options ••• → Calibrer sur une annale)
+  const handleAnnaleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      try {
+        const res = await readFile(file, { mode: "annales" });
+        if (res.success && res.content && res.content.trim().length > 20) {
+          setAnnaleFiles((prev) => [
+            ...prev,
+            {
+              id: `annale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name,
+              excerpt: res.content.trim().slice(0, 2800),
+            },
+          ]);
+          triggerToast(`Annale calibrée : ${file.name}`);
+        } else {
+          triggerToast(res.error || `Impossible d'extraire l'annale ${file.name}`);
+        }
+      } catch {
+        triggerToast(`Erreur de lecture sur ${file.name}`);
+      }
+    }
+    if (annaleInputRef.current) annaleInputRef.current.value = "";
+  };
+
+  // Création manuelle d'une question (Options ••• → Créer manuellement)
+  const handleAddManualQuestion = () => {
+    const cleanStem = manualStem.trim();
+    const cleanedOpts = manualOptions.map((o) => o.trim());
+    if (cleanStem.length < 10 || cleanedOpts.filter(Boolean).length < 2) {
+      triggerToast("Renseignez un énoncé (≥ 10 caractères) et au moins 2 propositions.");
+      return;
+    }
+
+    const newQ: QuizQuestion = {
+      id: `manual_${Date.now()}`,
+      index: 1,
+      archetype: "complement_multiple",
+      cognitiveTier: selectedStyle === "professeurs" ? "discernement" : "mecanismes",
+      conceptTag: selectedCourse?.subject || "Création manuelle",
+      stem: cleanStem,
+      options: LETTERS.map((letter, idx) => ({
+        letter,
+        text: cleanedOpts[idx] || `Proposition ${letter}`,
+        rationale:
+          letter === manualCorrect
+            ? manualExplanation.trim() || "Proposition exacte."
+            : "Proposition inexacte.",
+      })),
+      correctLetter: manualCorrect,
+      globalExplanation:
+        manualExplanation.trim() ||
+        `La réponse exacte est la proposition ${manualCorrect}.`,
+    };
+
+    const nextNum = seriesList.length + 1;
+    const manualSeriesId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `serie_manual_${Date.now()}`;
+
+    const manualSeries: QuizSeriesSession = {
+      id: manualSeriesId,
+      courseRootTitle: selectedCourse?.title || "Série personnalisée",
+      seriesNumber: nextNum,
+      displayTitle: `Série ${nextNum}`,
+      createdAt: formatMinuteTimestamp(),
+      archetypes: ["complement_multiple"],
+      cognitiveTier: newQ.cognitiveTier,
+      questions: [newQ],
+      userAnswers: {},
+    };
+
+    setSeriesList((prev) => [manualSeries, ...prev]);
+    setActiveSeriesId(manualSeries.id);
+    setExamMode(false);
+    setActiveStage("reading");
+    setManualStem("");
+    setManualOptions(["", "", "", "", ""]);
+    setManualCorrect("A");
+    setManualExplanation("");
+    void persistSeriesToCloud(manualSeries, selectedCourse?.subject);
+    triggerToast("Question manuelle ajoutée — passation prête.");
+  };
+
+  // Rayure de distracteurs (clic droit ou touche X)
+  const handleToggleStrike = (questionId: string, letter: OptionLetter) => {
+    setStruckOptions((prev) => {
+      const current = prev[questionId] || [];
+      const exists = current.includes(letter);
+      return {
+        ...prev,
+        [questionId]: exists ? current.filter((l) => l !== letter) : [...current, letter],
+      };
+    });
+  };
+
+  // Génération par lots (max 10 QCM/lot) avec fenêtre glissante sur tout le cours, mémoire anti-répétition & synchro cloud
   const handleGenerateSeries = async () => {
     if (!selectedCourse || isGenerating) return;
     setIsGenerating(true);
 
     const nextNum = seriesList.length + 1;
-    const newSeriesId = `serie_${Date.now()}`;
+    const newSeriesId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `serie_${Date.now()}`;
     const tier: CognitiveTier = selectedStyle === "professeurs" ? "discernement" : "mecanismes";
+    const engine = selectedStyle === "professeurs" ? "dawia2" : "dawia1";
 
     try {
       const formatMap: Record<QuestionArchetype, DocimologicalFormat> = {
@@ -765,84 +1127,142 @@ export const ConstructeurQCM: React.FC = () => {
         association: "association",
       };
       const scheduledFormats = selectedFormats.map((f) => formatMap[f] || "election");
+      const BATCH_SIZE = 10;
+      const totalBatches = Math.max(1, Math.ceil(questionCount / BATCH_SIZE));
 
-      let collectedRaw: any[] = [];
-      try {
-        const systemPrompt = `Tu es un Professeur Agrégé de Médecine. Génère ${questionCount} QCM docimologiques rigoureux sur le cours "${selectedCourse.title}" en respectant la Loi d'Équisme.`;
-        const batchPrompt = buildUniversalDocimologicalBatchPrompt({
-          courseTitle: selectedCourse.cleanRootName,
-          courseChunk: selectedCourse.content.slice(0, 24000),
-          batchFormats: scheduledFormats,
-          batchStartIndex: 0,
-          difficulty: tier,
-          sessionNumber: nextNum,
-          pastStems: [],
-        });
-        const dawiaRaw = await callDawiaEngine("dawia2", systemPrompt, batchPrompt, 0.3);
-        if (dawiaRaw) {
-          const parsed = repairAndParseQuizJson(dawiaRaw);
-          const arr = Array.isArray(parsed) ? parsed : parsed?.questions || [];
-          if (Array.isArray(arr) && arr.length > 0) collectedRaw = arr;
+      // Mémoire anti-répétition persistée (plus de pastStems: [] codé en dur)
+      const courseMemory = getCourseGenerationMemory(selectedCourse.cleanRootName);
+      const accumulatedPastStems = [...courseMemory.pastStems];
+      let accumulatedQuestions: QuizQuestion[] = [];
+      const accumulatedValidated: NormalizedQcmQuestion[] = [];
+      let seriesInserted = false;
+
+      for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
+        const batchStartIndex = batchIdx * BATCH_SIZE;
+        const batchTargetCount = Math.min(BATCH_SIZE, questionCount - batchStartIndex);
+        const courseWindow = sliceCourseWindow(selectedCourse.content, batchIdx, totalBatches, 24000);
+
+        let batchRaw: Record<string, unknown>[] = [];
+        try {
+          const annaleCalibrationDirective =
+            annaleFiles.length > 0
+              ? `\n\nCALIBRAGE ANNALES FACULTÉ (${annaleFiles.length} sujet(s)) — Imite fidèlement le style rédactionnel, le niveau de précision et les tournures de ces annales :\n${annaleFiles
+                  .map((a) => `[${a.name}]\n${a.excerpt.slice(0, 1200)}`)
+                  .join("\n---\n")}`
+              : "";
+          const systemPrompt = `Tu es un Professeur Agrégé de Médecine. Génère exactement ${batchTargetCount} QCM médicaux rigoureux sur le cours "${selectedCourse.title}" conformes aux règles NBME.${annaleCalibrationDirective}`;
+          const batchPrompt = buildUniversalDocimologicalBatchPrompt({
+            courseTitle: selectedCourse.cleanRootName,
+            courseChunk: courseWindow,
+            batchFormats: Array.from(
+              { length: batchTargetCount },
+              (_, k) => scheduledFormats[(batchStartIndex + k) % scheduledFormats.length]
+            ),
+            batchStartIndex,
+            difficulty: tier,
+            sessionNumber: nextNum,
+            pastStems: accumulatedPastStems.slice(-50),
+          });
+          const dawiaRaw = await callDawiaEngine(engine, systemPrompt, batchPrompt, 0.3);
+          if (dawiaRaw) {
+            const parsed = repairAndParseQuizJson(dawiaRaw);
+            const arr = Array.isArray(parsed) ? parsed : parsed?.questions || [];
+            if (Array.isArray(arr) && arr.length > 0) batchRaw = arr as Record<string, unknown>[];
+          }
+        } catch (err) {
+          if (batchIdx === 0 && err instanceof Error && /quota|authentif|abonnement/i.test(err.message)) {
+            triggerToast(err.message);
+            return;
+          }
         }
-      } catch {
-        // Fallback déterministe local via sanitizeAndValidateQuestions
+
+        const validatedBatch = sanitizeAndValidateQuestions(
+          batchRaw,
+          selectedCourse.cleanRootName,
+          {
+            expectedCount: batchTargetCount,
+            selectedFormats: scheduledFormats,
+            courseText: courseWindow,
+            difficulty: tier,
+            sessionNumber: nextNum + batchIdx,
+          }
+        );
+        accumulatedValidated.push(...validatedBatch);
+
+        const mappedBatchRaw = mapNormalizedToQuizQuestions(
+          validatedBatch,
+          newSeriesId,
+          accumulatedQuestions.length,
+          selectedFormats,
+          tier,
+          selectedCourse.cleanRootName
+        );
+        const mappedBatch = deduplicateQuestionsSemantically(
+          mappedBatchRaw,
+          accumulatedQuestions.map((q) => q.stem),
+          0.74
+        );
+
+        for (const q of mappedBatch) {
+          accumulatedPastStems.push(q.stem);
+        }
+
+        accumulatedQuestions = enforceEquismeOnQuestions([
+          ...accumulatedQuestions,
+          ...mappedBatch,
+        ]);
+
+        const snapshotSeries: QuizSeriesSession = {
+          id: newSeriesId,
+          courseRootTitle: selectedCourse.title,
+          seriesNumber: nextNum,
+          displayTitle: facultyExamPreset ? `Épreuve Faculté ${nextNum}` : `Série ${nextNum}`,
+          createdAt: formatMinuteTimestamp(),
+          archetypes: selectedFormats,
+          cognitiveTier: tier,
+          questions: accumulatedQuestions,
+          userAnswers: {},
+          examTimeLimitSec: facultyExamPreset ? 3600 : null,
+          isFacultyExamPreset: facultyExamPreset,
+        };
+
+        if (!seriesInserted) {
+          seriesInserted = true;
+          setSeriesList((prev) => [snapshotSeries, ...prev]);
+          setActiveSeriesId(snapshotSeries.id);
+          setExamMode(facultyExamPreset);
+          if (facultyExamPreset) setExamSecondsLeft(3600);
+          setActiveStage("reading");
+        } else {
+          setSeriesList((prev) =>
+            prev.map((s) =>
+              s.id === snapshotSeries.id ? { ...s, questions: accumulatedQuestions } : s
+            )
+          );
+        }
       }
 
-      const validated = sanitizeAndValidateQuestions(
-        collectedRaw,
-        selectedCourse.cleanRootName,
-        {
-          expectedCount: questionCount,
-          selectedFormats: scheduledFormats,
-          courseText: selectedCourse.content,
-          difficulty: tier,
-          sessionNumber: nextNum,
-        }
-      );
-
-      const builtQuestions: QuizQuestion[] = validated.map((vq, idx) => {
-        const opts = vq.options.map((o, oi) => ({
-          letter: (o.letter || LETTERS[oi]) as OptionLetter,
-          text: o.text,
-          rationale: o.detailedWhy,
-        }));
-        const correctOpt = vq.options.find((o) => o.isCorrectSelection) || vq.options[0];
-        return {
-          id: `${newSeriesId}_q_${idx + 1}`,
-          index: idx + 1,
-          archetype: selectedFormats[idx % selectedFormats.length] || "complement_multiple",
+      if (accumulatedQuestions.length > 0) {
+        recordCourseGenerationMemory(
+          selectedCourse.cleanRootName,
+          accumulatedValidated
+        );
+        const finalSeries: QuizSeriesSession = {
+          id: newSeriesId,
+          courseRootTitle: selectedCourse.title,
+          seriesNumber: nextNum,
+          displayTitle: `Série ${nextNum}`,
+          createdAt: formatMinuteTimestamp(),
+          archetypes: selectedFormats,
           cognitiveTier: tier,
-          stem: vq.stem,
-          conceptTag: vq.subject || selectedCourse.cleanRootName,
-          options: opts,
-          correctLetter: (correctOpt?.letter || "B") as OptionLetter,
-          globalExplanation:
-            vq.globalSynthesis ||
-            vq.options.map((o) => `${o.letter} : ${o.detailedWhy || ""}`).join(" "),
+          questions: accumulatedQuestions,
+          userAnswers: {},
         };
-      });
-
-      const finalQuestions = enforceEquismeOnQuestions(
-        builtQuestions.length > 0 ? builtQuestions : INITIAL_DEMO_QUESTIONS
-      );
-
-      const newSeries: QuizSeriesSession = {
-        id: newSeriesId,
-        courseRootTitle: selectedCourse.title,
-        seriesNumber: nextNum,
-        displayTitle: `Série ${nextNum}`,
-        createdAt: formatMinuteTimestamp(),
-        archetypes: selectedFormats,
-        cognitiveTier: tier,
-        questions: finalQuestions,
-        userAnswers: {},
-      };
-
-      setSeriesList((prev) => [newSeries, ...prev]);
-      setActiveSeriesId(newSeries.id);
-      setExamMode(false);
-      setActiveStage("reading");
-      triggerToast(`${newSeries.displayTitle} générée (${newSeries.createdAt})`);
+        void persistSeriesToCloud(finalSeries, selectedCourse.subject);
+        triggerToast(
+          `${finalSeries.displayTitle} générée (${accumulatedQuestions.length} QCM • ${finalSeries.createdAt})`
+        );
+      }
     } finally {
       setIsGenerating(false);
     }
@@ -931,12 +1351,47 @@ export const ConstructeurQCM: React.FC = () => {
     );
   };
 
+  const syncFsrsCardToCloud = async (card: QcmFsrs6Card) => {
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData?.user) return;
+      await supabase
+        .from("qcm_fsrs_reviews" as never)
+        .upsert(
+          {
+            user_id: authData.user.id,
+            question_fingerprint: card.fingerprint,
+            series_id: card.seriesId,
+            course_title: card.courseTitle,
+            stem: card.stem,
+            correct_letter: card.correctLetter,
+            global_explanation: card.globalExplanation,
+            question_snapshot: card.questionSnapshot,
+            stability: card.stability,
+            difficulty: card.difficulty,
+            decay: card.decay,
+            due_at: new Date(card.dueAt).toISOString(),
+            last_review_at: new Date(card.lastReviewAt).toISOString(),
+            reps: card.reps,
+            lapses: card.lapses,
+            last_error_cause: card.lastErrorCause || null,
+            updated_at: new Date().toISOString(),
+          } as never,
+          { onConflict: "user_id,question_fingerprint" } as never
+        );
+    } catch {
+      // Sauvegarde locale FSRS-6 déjà persistée
+    }
+  };
+
   const handleValidateQuestion = (question: QuizQuestion) => {
     if (!activeSeries) return;
     const currentAns = activeSeries.userAnswers?.[question.id];
     if (!currentAns?.picked) return;
 
     const isCorrect = currentAns.picked === question.correctLetter;
+    const hintUsed = Boolean(revealedHints[question.id]);
+
     setSeriesList((prev) =>
       prev.map((s) =>
         s.id === activeSeries.id
@@ -948,12 +1403,89 @@ export const ConstructeurQCM: React.FC = () => {
                   picked: currentAns.picked,
                   validated: true,
                   isCorrect,
+                  hintUsed,
                 },
               },
             }
           : s
       )
     );
+
+    // Planification FSRS-6 automatique si la question est ratée ou résolue avec indice
+    if (!isCorrect || hintUsed) {
+      const { card, allCards } = recordQcmFsrs6Outcome({
+        seriesId: activeSeries.id,
+        courseTitle: activeSeries.courseRootTitle,
+        question,
+        isCorrect,
+        hintUsed,
+      });
+      setFsrsQueue(allCards);
+      void syncFsrsCardToCloud(card);
+    }
+  };
+
+  const handleLogErrorCause = (question: QuizQuestion, cause: CognitiveErrorCause) => {
+    if (!activeSeries) return;
+    const currentAns = activeSeries.userAnswers?.[question.id];
+    setSeriesList((prev) =>
+      prev.map((s) =>
+        s.id === activeSeries.id
+          ? {
+              ...s,
+              userAnswers: {
+                ...(s.userAnswers || {}),
+                [question.id]: {
+                  picked: currentAns?.picked ?? null,
+                  validated: true,
+                  isCorrect: Boolean(currentAns?.isCorrect),
+                  hintUsed: currentAns?.hintUsed,
+                  errorCause: cause,
+                },
+              },
+            }
+          : s
+      )
+    );
+    const { card, allCards } = recordQcmFsrs6Outcome({
+      seriesId: activeSeries.id,
+      courseTitle: activeSeries.courseRootTitle,
+      question,
+      isCorrect: Boolean(currentAns?.isCorrect),
+      hintUsed: currentAns?.hintUsed,
+      errorCause: cause,
+    });
+    setFsrsQueue(allCards);
+    void syncFsrsCardToCloud(card);
+    triggerToast("Cause enregistrée — question planifiée dans FSRS-6.");
+  };
+
+  const handleStartFsrsReviewSession = () => {
+    if (dueFsrsCards.length === 0) {
+      triggerToast("Aucun QCM en attente de révision FSRS-6 aujourd'hui.");
+      return;
+    }
+    const reviewQuestions = dueFsrsCards.slice(0, 20).map((c, idx) => ({
+      ...c.questionSnapshot,
+      id: `fsrs_${c.fingerprint}_${idx}`,
+      index: idx + 1,
+    }));
+    const reviewSeries: QuizSeriesSession = {
+      id: `fsrs_review_${Date.now()}`,
+      courseRootTitle: "Révision ciblée FSRS-6 (QCM ratés & hésitations)",
+      seriesNumber: seriesList.length + 1,
+      displayTitle: `Rattrapage FSRS-6 (${reviewQuestions.length})`,
+      createdAt: formatMinuteTimestamp(),
+      archetypes: ["complement_multiple"],
+      cognitiveTier: "discernement",
+      questions: reviewQuestions,
+      userAnswers: {},
+    };
+    setSeriesList((prev) => [reviewSeries, ...prev]);
+    setActiveSeriesId(reviewSeries.id);
+    setExamMode(false);
+    setExamSecondsLeft(null);
+    setActiveStage("reading");
   };
 
   const handleRetryQuestion = (questionId: string) => {
@@ -997,22 +1529,250 @@ export const ConstructeurQCM: React.FC = () => {
     triggerToast("Série complétée — consultez votre avancement dans le panneau latéral.");
   };
 
-  const handleAppendInfiniteQuestions = () => {
-    if (!activeSeries) return;
-    const startIdx = activeSeries.questions.length;
-    const added: QuizQuestion[] = INITIAL_DEMO_QUESTIONS.map((baseQ, i) => ({
-      ...JSON.parse(JSON.stringify(baseQ)),
-      id: `${activeSeries.id}_inf_${Date.now()}_${i}`,
-      index: startIdx + i + 1,
-    }));
-    const merged = enforceEquismeOnQuestions([...activeSeries.questions, ...added]);
-    setSeriesList((prev) =>
-      prev.map((s) => (s.id === activeSeries.id ? { ...s, questions: merged } : s))
-    );
-    triggerToast("+ 5 nouvelles questions ajoutées en Mode Infini.");
+  // Vrai Mode Infini : appelle le serveur sur la tranche suivante du cours avec exclusions des énoncés déjà posés
+  const handleAppendInfiniteQuestions = async () => {
+    if (!activeSeries || isAppendingInfinite) return;
+    const sourceCourse =
+      libraryCourses.find(
+        (c) =>
+          c.title.toLowerCase() === activeSeries.courseRootTitle.toLowerCase() ||
+          c.cleanRootName.toLowerCase() === activeSeries.courseRootTitle.toLowerCase()
+      ) || selectedCourse;
+
+    if (!sourceCourse || !sourceCourse.content || sourceCourse.content.trim().length < 30) {
+      triggerToast("Sélectionnez d'abord un cours source pour générer de nouvelles questions.");
+      return;
+    }
+
+    setIsAppendingInfinite(true);
+    try {
+      const startIdx = activeSeries.questions.length;
+      const batchCount = 5;
+      const formatMap: Record<QuestionArchetype, DocimologicalFormat> = {
+        complement_multiple: "election",
+        censure: "censure",
+        election_censure: "choix_multiple",
+        groupage: "groupage",
+        jumelage: "jumelage",
+        association: "association",
+      };
+      const formats = activeSeries.archetypes?.length ? activeSeries.archetypes : selectedFormats;
+      const scheduledFormats = formats.map((f) => formatMap[f] || "election");
+      const batchFormats = Array.from(
+        { length: batchCount },
+        (_, k) => scheduledFormats[(startIdx + k) % scheduledFormats.length]
+      );
+
+      const courseMem = getCourseGenerationMemory(sourceCourse.cleanRootName);
+      const pastStems = Array.from(
+        new Set([...courseMem.pastStems, ...activeSeries.questions.map((q) => q.stem)])
+      ).slice(-60);
+
+      const sliceIdx = Math.floor(startIdx / batchCount);
+      const totalSlices = Math.max(2, Math.ceil(sourceCourse.content.length / 18000));
+      const courseWindow = sliceCourseWindow(
+        sourceCourse.content,
+        sliceIdx % totalSlices,
+        totalSlices,
+        24000
+      );
+
+      let rawAdded: Record<string, unknown>[] = [];
+      try {
+        const systemPrompt = `Tu es un Professeur Agrégé de Médecine. Génère exactement ${batchCount} nouveaux QCM inédits sur "${sourceCourse.title}" sans répéter aucun énoncé existant.`;
+        const prompt = buildUniversalDocimologicalBatchPrompt({
+          courseTitle: sourceCourse.cleanRootName,
+          courseChunk: courseWindow,
+          batchFormats,
+          batchStartIndex: startIdx,
+          difficulty: activeSeries.cognitiveTier || "mecanismes",
+          sessionNumber: activeSeries.seriesNumber + sliceIdx + 1,
+          pastStems,
+        });
+        const engine = activeSeries.cognitiveTier === "discernement" ? "dawia2" : "dawia1";
+        const reply = await callDawiaEngine(engine, systemPrompt, prompt, 0.35);
+        if (reply) {
+          const parsed = repairAndParseQuizJson(reply);
+          const arr = Array.isArray(parsed) ? parsed : parsed?.questions || [];
+          if (Array.isArray(arr) && arr.length > 0) rawAdded = arr as Record<string, unknown>[];
+        }
+      } catch (err) {
+        if (err instanceof Error && /quota|authentif|abonnement/i.test(err.message)) {
+          triggerToast(err.message);
+          return;
+        }
+      }
+
+      const validated = sanitizeAndValidateQuestions(rawAdded, sourceCourse.cleanRootName, {
+        expectedCount: batchCount,
+        selectedFormats: scheduledFormats,
+        courseText: courseWindow,
+        difficulty: activeSeries.cognitiveTier || "mecanismes",
+        sessionNumber: activeSeries.seriesNumber + sliceIdx + 1,
+      });
+
+      const addedRaw = mapNormalizedToQuizQuestions(
+        validated,
+        `${activeSeries.id}_inf_${Date.now()}`,
+        startIdx,
+        formats,
+        activeSeries.cognitiveTier || "mecanismes",
+        sourceCourse.cleanRootName
+      );
+      const added = deduplicateQuestionsSemantically(
+        addedRaw,
+        activeSeries.questions.map((q) => q.stem),
+        0.74
+      );
+
+      if (added.length === 0) {
+        triggerToast("Impossible de générer de nouvelles questions sur ce cours.");
+        return;
+      }
+
+      recordCourseGenerationMemory(
+        sourceCourse.cleanRootName,
+        validated
+      );
+
+      const merged = enforceEquismeOnQuestions([...activeSeries.questions, ...added]);
+      const updatedSeries: QuizSeriesSession = { ...activeSeries, questions: merged };
+      setSeriesList((prev) =>
+        prev.map((s) => (s.id === activeSeries.id ? updatedSeries : s))
+      );
+      void persistSeriesToCloud(updatedSeries, sourceCourse.subject);
+      triggerToast(`+ ${added.length} nouvelles questions inédites ajoutées.`);
+    } finally {
+      setIsAppendingInfinite(false);
+    }
   };
 
   const activeStats = computeSeriesStats(activeSeries);
+
+  // Raccourcis clavier complets (Cmd/Ctrl+K, A-E / 1-5, Entrée, X, J/K / flèches)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((open) => !open);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping || commandOpen || activeStage !== "reading" || !activeSeries) return;
+
+      const questions = activeSeries.questions;
+      if (questions.length === 0) return;
+      const safeIdx = Math.max(0, Math.min(focusedQuestionIndex, questions.length - 1));
+      const focusedQ = questions[safeIdx];
+      if (!focusedQ) return;
+
+      const key = e.key.toLowerCase();
+      const letterIdxMap: Record<string, number> = {
+        a: 0,
+        b: 1,
+        c: 2,
+        d: 3,
+        e: 4,
+        "1": 0,
+        "2": 1,
+        "3": 2,
+        "4": 3,
+        "5": 4,
+      };
+
+      if (key in letterIdxMap) {
+        const opt = focusedQ.options[letterIdxMap[key]];
+        if (opt) {
+          e.preventDefault();
+          handlePickOption(focusedQ.id, opt.letter);
+        }
+        return;
+      }
+
+      if (key === "enter") {
+        e.preventDefault();
+        const ans = activeSeries.userAnswers?.[focusedQ.id];
+        if (!examMode && ans?.picked && !ans.validated) {
+          handleValidateQuestion(focusedQ);
+        } else if (safeIdx < questions.length - 1) {
+          const nextIdx = safeIdx + 1;
+          setFocusedQuestionIndex(nextIdx);
+          document
+            .getElementById(`card-${questions[nextIdx].id}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+
+      if (key === "j" || key === "arrowdown") {
+        if (safeIdx < questions.length - 1) {
+          e.preventDefault();
+          const nextIdx = safeIdx + 1;
+          setFocusedQuestionIndex(nextIdx);
+          document
+            .getElementById(`card-${questions[nextIdx].id}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+
+      if (key === "k" || key === "arrowup") {
+        if (safeIdx > 0) {
+          e.preventDefault();
+          const prevIdx = safeIdx - 1;
+          setFocusedQuestionIndex(prevIdx);
+          document
+            .getElementById(`card-${questions[prevIdx].id}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+
+      if (key === "x") {
+        e.preventDefault();
+        const ans = activeSeries.userAnswers?.[focusedQ.id];
+        const targetLetter =
+          (hoveredOption?.qId === focusedQ.id ? hoveredOption.letter : null) ||
+          ans?.picked ||
+          focusedQ.options[0]?.letter;
+        if (targetLetter) {
+          handleToggleStrike(focusedQ.id, targetLetter);
+        }
+        return;
+      }
+
+      if (key === "i") {
+        e.preventDefault();
+        setRevealedHints((prev) => ({ ...prev, [focusedQ.id]: !prev[focusedQ.id] }));
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStage, activeSeries, focusedQuestionIndex, hoveredOption, commandOpen, examMode]);
+
+  // Compte à rebours Épreuve Faculté (60 min) en mode examen chronométré
+  useEffect(() => {
+    if (activeStage !== "reading" || !examMode || examSecondsLeft === null) return;
+    if (examSecondsLeft <= 0) {
+      handleFinishSeries();
+      setExamSecondsLeft(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setExamSecondsLeft((prev) => (prev !== null && prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStage, examMode, examSecondsLeft]);
 
   const filteredSeries = useMemo(() => {
     const q = librarySearch.toLowerCase().trim();
@@ -1098,6 +1858,19 @@ export const ConstructeurQCM: React.FC = () => {
               type="button"
               onClick={() => {
                 setOpenDropdownSeriesId(null);
+                downloadAnkiCsv(series);
+                triggerToast(`Export Anki (.csv) téléchargé pour ${series.displayTitle}.`);
+              }}
+              className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-foreground hover:bg-secondary/90 flex items-center gap-2.5 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+              <span>Exporter pour Anki (.csv)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenDropdownSeriesId(null);
                 handleDownloadSeries(series);
               }}
               className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-foreground hover:bg-secondary/90 flex items-center gap-2.5 transition-colors"
@@ -1142,65 +1915,79 @@ export const ConstructeurQCM: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-background text-foreground relative">
       <style>{CONSTRUCTEUR_SCOPED_CSS}</style>
 
-      {/* EN-TÊTE DU CONSTRUCTEUR DE QCM (SANS "VOIR LE COURS" NI SIDEBAR FACTICE) */}
-      <header className="sticky top-0 z-20 bg-background/88 backdrop-blur-xl border-b border-border/80">
-        <div className="max-w-5xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+      {/* EN-TÊTE QUIET CHROME : 3 VUES CALMES (Créer · Mes séries · Passation) */}
+      <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-xl border-b border-border/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <h1 className="text-[17px] sm:text-[19px] font-semibold tracking-[-0.022em] text-foreground truncate">
               Constructeur de QCM
             </h1>
-            <span className="text-muted-foreground/40 text-sm">/</span>
-            <span className="text-xs font-medium text-muted-foreground truncate">
+            <span className="text-muted-foreground/40 text-sm hidden sm:inline">/</span>
+            <span className="text-[13px] font-medium text-muted-foreground truncate hidden sm:inline">
               {activeStage === "studio"
-                ? "Studio"
+                ? "Créer"
                 : activeStage === "library"
-                ? "Librairie"
-                : "Session de QCM"}
+                ? "Mes séries"
+                : "Passation"}
             </span>
           </div>
 
-          {/* Commutateur 3 volets : Studio | Librairie | Série active */}
-          <nav aria-label="Navigation Constructeur de QCM" className="inline-flex items-center p-1 rounded-xl bg-secondary/90 border border-border/80 shrink-0">
-            <button
-              type="button"
-              onClick={() => setActiveStage("studio")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
-                activeStage === "studio"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+          <div className="flex items-center gap-2 shrink-0">
+            <nav
+              aria-label="Navigation Constructeur de QCM"
+              className="inline-flex items-center p-1 rounded-xl bg-secondary/90 border border-border/80 shrink-0"
             >
-              <span>Studio</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveStage("studio")}
+                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-[13px] font-medium transition-all flex items-center gap-1.5 ${
+                  activeStage === "studio"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <span>Créer</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveStage("library")}
+                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-[13px] font-medium transition-all flex items-center gap-1.5 ${
+                  activeStage === "library"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <span>Mes séries</span>
+                <span className="font-mono-metric text-xs px-1.5 py-0.2 rounded-md bg-background/90 text-foreground font-semibold">
+                  {seriesList.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveStage("reading")}
+                className={`px-3 sm:px-3.5 py-1.5 rounded-lg text-[13px] font-medium transition-all flex items-center gap-1.5 ${
+                  activeStage === "reading"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                <span>Passation</span>
+              </button>
+            </nav>
 
             <button
               type="button"
-              onClick={() => setActiveStage("library")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
-                activeStage === "library"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+              onClick={() => setCommandOpen(true)}
+              title="Palette rapide (⌘K ou Ctrl+K)"
+              className="hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl border border-border/80 bg-card/80 hover:bg-secondary text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
             >
-              <span>Librairie</span>
-              <span className="font-mono-metric text-[10px] px-1.5 py-0.2 rounded-md bg-background/90 text-foreground font-semibold">
-                {seriesList.length}
-              </span>
+              <Keyboard className="w-3.5 h-3.5" />
+              <span className="font-mono-metric">⌘K</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveStage("reading")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 ${
-                activeStage === "reading"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-              <span>{activeSeries?.displayTitle || "Lecture"}</span>
-            </button>
-          </nav>
+          </div>
         </div>
       </header>
 
@@ -1253,7 +2040,7 @@ export const ConstructeurQCM: React.FC = () => {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".pdf,.doc,.docx,.txt,.md"
+                      accept=".pdf,.doc,.docx,.pptx,.ppt,.odt,.rtf,.txt,.md"
                       onChange={handleFileUpload}
                       className="hidden"
                     />
@@ -1534,40 +2321,16 @@ export const ConstructeurQCM: React.FC = () => {
                 )}
               </div>
 
-              {/* 2. Approche docimologique */}
+              {/* 2. Niveau d'exigence (Intention pédagogique sans jargon) */}
               <div className="p-6 sm:p-7 space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-foreground">Approche docimologique</h2>
-                  <span className="text-[11px] text-muted-foreground">
-                    Couverture intégrale de la leçon • Loi d'Équisme
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[14px] font-semibold text-foreground">Niveau d'exigence</h2>
+                  <span className="text-[13px] text-muted-foreground">
+                    Couverture complète du support sélectionné
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStyle("professeurs")}
-                    className={`text-left p-4 rounded-xl border transition-all ${
-                      selectedStyle === "professeurs"
-                        ? "border-foreground bg-secondary/45"
-                        : "border-border bg-background/40 hover:bg-secondary/30"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-semibold text-foreground">
-                        Style des Professeurs (Expert)
-                      </span>
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          selectedStyle === "professeurs" ? "bg-primary" : "bg-border"
-                        }`}
-                      />
-                    </div>
-                    <p className="text-[11.5px] text-muted-foreground leading-relaxed">
-                      Calqué sur les exigences des annales de la faculté : seuils biologiques précis, pièges cliniques et restrictions.
-                    </p>
-                  </button>
-
                   <button
                     type="button"
                     onClick={() => setSelectedStyle("ia_progressif")}
@@ -1578,8 +2341,8 @@ export const ConstructeurQCM: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-semibold text-foreground">
-                        Progression graduelle
+                      <span className="text-[13.5px] font-semibold text-foreground">
+                        Entraînement
                       </span>
                       <span
                         className={`w-2 h-2 rounded-full ${
@@ -1587,110 +2350,432 @@ export const ConstructeurQCM: React.FC = () => {
                         }`}
                       />
                     </div>
-                    <p className="text-[11.5px] text-muted-foreground leading-relaxed">
-                      Balaye méthodiquement chaque chapitre du cours avec une montée progressive de la sélectivité clinique.
+                    <p className="text-[13px] text-muted-foreground leading-relaxed">
+                      Progression guidée sur chaque partie du cours pour consolider les mécanismes essentiels.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStyle("professeurs")}
+                    className={`text-left p-4 rounded-xl border transition-all ${
+                      selectedStyle === "professeurs"
+                        ? "border-foreground bg-secondary/45"
+                        : "border-border bg-background/40 hover:bg-secondary/30"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[13.5px] font-semibold text-foreground">
+                        Niveau Concours
+                      </span>
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          selectedStyle === "professeurs" ? "bg-primary" : "bg-border"
+                        }`}
+                      />
+                    </div>
+                    <p className="text-[13px] text-muted-foreground leading-relaxed">
+                      Exigence faculté : seuils biologiques précis, vignettes cliniques et pièges sélectifs.
                     </p>
                   </button>
                 </div>
               </div>
 
-              {/* 3. Formats de QCM */}
-              <div className="p-6 sm:p-7 space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-foreground">Format des questions</h2>
+              {/* 3. Divulgation progressive : Options avancées ••• (Formats, Annales, Manuel) */}
+              <div className="p-6 sm:p-7 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-[14px] font-semibold text-foreground">Options avancées</h2>
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-secondary text-muted-foreground font-medium">
+                        {selectedFormats.length} format{selectedFormats.length > 1 ? "s" : ""}
+                      </span>
+                      {annaleFiles.length > 0 && (
+                        <span className="text-xs px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium">
+                          {annaleFiles.length} annale{annaleFiles.length > 1 ? "s" : ""}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[13px] text-muted-foreground">
+                      Formats d'examen, calibrage sur une annale ou rédaction manuelle d'une question
+                    </p>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setSelectedFormats(QCM_FORMAT_CATALOG.map((f) => f.id))}
-                    className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline underline-offset-2"
+                    onClick={() => setShowAdvancedOptions((v) => !v)}
+                    aria-expanded={showAdvancedOptions}
+                    className="h-9 px-3.5 rounded-xl border border-border bg-card hover:bg-secondary text-[13px] font-medium text-foreground inline-flex items-center gap-2 transition-colors"
                   >
-                    Activer les 6 formats
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span>{showAdvancedOptions ? "Masquer les options" : "Options •••"}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-muted-foreground transition-transform ${
+                        showAdvancedOptions ? "rotate-180" : ""
+                      }`}
+                    />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {QCM_FORMAT_CATALOG.map((f) => {
-                    const checked = selectedFormats.includes(f.id);
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => handleToggleFormat(f.id)}
-                        className={`text-left p-3 rounded-xl border transition-all ${
-                          checked
-                            ? "border-foreground bg-secondary/45"
-                            : "border-border bg-background/40 hover:bg-secondary/20"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-semibold text-foreground">{f.name}</span>
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              checked ? "bg-primary" : "bg-border"
-                            }`}
-                          />
-                        </div>
-                        <div className="text-[10.5px] text-muted-foreground mt-0.5 truncate">
-                          {f.rule}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 4. Quantité & Lancement */}
-              <div className="px-6 sm:px-7 py-4 bg-secondary/35 rounded-b-2xl flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-6">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-xs font-medium text-foreground">Nombre de QCM :</span>
-                    <div className="inline-flex items-center h-8 rounded-lg bg-card border border-border overflow-hidden">
+                {showAdvancedOptions && (
+                  <div className="rounded-xl border border-border/80 divide-y divide-border/80 bg-background/40 overflow-hidden">
+                    {/* Expander Row 1 : Formats d'examen */}
+                    <div>
                       <button
                         type="button"
-                        onClick={() => setQuestionCount((c) => Math.max(5, c - 5))}
-                        className="w-7 h-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary text-xs font-mono-metric"
-                      >
-                        −
-                      </button>
-                      <input
-                        type="number"
-                        min={5}
-                        max={50}
-                        value={questionCount}
-                        onChange={(e) =>
-                          setQuestionCount(Math.max(5, Math.min(50, Number(e.target.value) || 10)))
+                        onClick={() =>
+                          setActiveExpander((curr) => (curr === "formats" ? null : "formats"))
                         }
-                        className="w-10 h-full text-center bg-transparent font-mono-metric text-xs font-semibold text-foreground focus:outline-none border-x border-border/60"
-                      />
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-secondary/40 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ListChecks className="w-4 h-4 text-primary shrink-0" />
+                          <div>
+                            <div className="text-[13.5px] font-semibold text-foreground">
+                              Formats d'examen
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              Élection, Censure, Groupage, Jumelage, Association
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform ${
+                            activeExpander === "formats" ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {activeExpander === "formats" && (
+                        <div className="px-4 pb-4 pt-1 space-y-3">
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedFormats(QCM_FORMAT_CATALOG.map((f) => f.id))}
+                              className="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-2"
+                            >
+                              Activer les 6 formats
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            {QCM_FORMAT_CATALOG.map((f) => {
+                              const checked = selectedFormats.includes(f.id);
+                              return (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => handleToggleFormat(f.id)}
+                                  className={`text-left p-3 rounded-xl border transition-all ${
+                                    checked
+                                      ? "border-foreground bg-secondary/45"
+                                      : "border-border bg-card/60 hover:bg-secondary/20"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="text-[13px] font-semibold text-foreground">
+                                      {f.name}
+                                    </span>
+                                    <span
+                                      className={`w-2 h-2 rounded-full ${
+                                        checked ? "bg-primary" : "bg-border"
+                                      }`}
+                                    />
+                                  </div>
+                                  <div className="text-xs text-muted-foreground mt-0.5 truncate">
+                                    {f.rule}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Expander Row 2 : Calibrer sur une annale */}
+                    <div>
                       <button
                         type="button"
-                        onClick={() => setQuestionCount((c) => Math.min(50, c + 5))}
-                        className="w-7 h-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary text-xs font-mono-metric"
+                        onClick={() =>
+                          setActiveExpander((curr) => (curr === "annales" ? null : "annales"))
+                        }
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-secondary/40 transition-colors"
                       >
-                        +
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <GraduationCap className="w-4 h-4 text-primary shrink-0" />
+                          <div>
+                            <div className="text-[13.5px] font-semibold text-foreground">
+                              Calibrer sur une annale
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              Imite le style et la sélectivité d'un sujet de votre faculté
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform ${
+                            activeExpander === "annales" ? "rotate-180" : ""
+                          }`}
+                        />
                       </button>
+
+                      {activeExpander === "annales" && (
+                        <div className="px-4 pb-4 pt-1 space-y-3">
+                          <input
+                            ref={annaleInputRef}
+                            type="file"
+                            multiple
+                            accept=".pdf,.doc,.docx,.txt,.md"
+                            onChange={handleAnnaleUpload}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => annaleInputRef.current?.click()}
+                            className="w-full rounded-xl border border-dashed border-border hover:border-primary/60 bg-card/70 hover:bg-secondary/40 px-4 py-4 text-center transition-colors"
+                          >
+                            <div className="text-[13px] font-semibold text-foreground">
+                              Importer une ou plusieurs annales (PDF, DOCX, TXT)
+                            </div>
+                            <div className="text-xs text-muted-foreground mt-0.5">
+                              Les questions générées reprendront les formulations et exigences du sujet.
+                            </div>
+                          </button>
+
+                          {annaleFiles.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {annaleFiles.map((a) => (
+                                <span
+                                  key={a.id}
+                                  className="inline-flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-lg bg-card border border-border text-xs font-medium text-foreground"
+                                >
+                                  <span className="truncate max-w-[200px]">{a.name}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAnnaleFiles((prev) => prev.filter((item) => item.id !== a.id))
+                                    }
+                                    className="text-muted-foreground hover:text-rose-500 transition-colors"
+                                    title={`Retirer ${a.name}`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Expander Row 3 : Créer manuellement */}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveExpander((curr) => (curr === "manual" ? null : "manual"))
+                        }
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-secondary/40 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <PenTool className="w-4 h-4 text-primary shrink-0" />
+                          <div>
+                            <div className="text-[13.5px] font-semibold text-foreground">
+                              Créer manuellement
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              Rédigez votre propre QCM avec propositions A–E et correction
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform ${
+                            activeExpander === "manual" ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {activeExpander === "manual" && (
+                        <div className="px-4 pb-4 pt-2 space-y-3">
+                          <textarea
+                            rows={2}
+                            value={manualStem}
+                            onChange={(e) => setManualStem(e.target.value)}
+                            placeholder="Énoncé clinique ou question..."
+                            className="w-full rounded-xl bg-card border border-border p-3 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-foreground/50"
+                          />
+
+                          <div className="space-y-2">
+                            {LETTERS.map((letter, idx) => (
+                              <div key={letter} className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setManualCorrect(letter)}
+                                  title={`Définir ${letter} comme bonne réponse`}
+                                  className={`h-8 w-8 rounded-lg border font-mono-metric text-xs font-semibold shrink-0 transition-colors ${
+                                    manualCorrect === letter
+                                      ? "bg-emerald-600 text-white border-emerald-600"
+                                      : "bg-card text-foreground border-border hover:bg-secondary"
+                                  }`}
+                                >
+                                  {letter}
+                                </button>
+                                <input
+                                  type="text"
+                                  value={manualOptions[idx]}
+                                  onChange={(e) => {
+                                    const next = [...manualOptions] as [
+                                      string,
+                                      string,
+                                      string,
+                                      string,
+                                      string,
+                                    ];
+                                    next[idx] = e.target.value;
+                                    setManualOptions(next);
+                                  }}
+                                  placeholder={`Proposition ${letter}${
+                                    manualCorrect === letter ? " (bonne réponse)" : ""
+                                  }`}
+                                  className="flex-1 h-9 px-3 rounded-lg bg-card border border-border text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-foreground/50"
+                                />
+                              </div>
+                            ))}
+                          </div>
+
+                          <input
+                            type="text"
+                            value={manualExplanation}
+                            onChange={(e) => setManualExplanation(e.target.value)}
+                            placeholder="Justification / référence du cours (optionnel)"
+                            className="w-full h-9 px-3 rounded-lg bg-card border border-border text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-foreground/50"
+                          />
+
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={handleAddManualQuestion}
+                              className="h-9 px-4 rounded-xl bg-foreground text-background text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Créer et ouvrir en passation</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
+                )}
+              </div>
 
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-muted-foreground hover:text-foreground select-none">
-                    <input
-                      type="checkbox"
-                      checked={infiniteMode}
-                      onChange={(e) => setInfiniteMode(e.target.checked)}
-                      className="rounded border-border text-primary focus:ring-0"
-                    />
-                    <span>Mode infini</span>
-                  </label>
+              {/* 4. Quantité, Gabarit Épreuve Faculté 45/60 & Lancement */}
+              <div className="px-6 sm:px-7 py-4 bg-secondary/35 rounded-b-2xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[13px] font-medium text-foreground">Nombre de QCM :</span>
+                      <div className="inline-flex items-center h-9 rounded-lg bg-card border border-border overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFacultyExamPreset(false);
+                            setQuestionCount((c) => Math.max(5, c - 5));
+                          }}
+                          className="w-8 h-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary text-xs font-mono-metric"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={5}
+                          max={50}
+                          value={questionCount}
+                          onChange={(e) => {
+                            setFacultyExamPreset(false);
+                            setQuestionCount(Math.max(5, Math.min(50, Number(e.target.value) || 10)));
+                          }}
+                          className="w-11 h-full text-center bg-transparent font-mono-metric text-xs font-semibold text-foreground focus:outline-none border-x border-border/60"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFacultyExamPreset(false);
+                            setQuestionCount((c) => Math.min(50, c + 5));
+                          }}
+                          className="w-8 h-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary text-xs font-mono-metric"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !facultyExamPreset;
+                        setFacultyExamPreset(next);
+                        if (next) {
+                          setQuestionCount(45);
+                          setSelectedStyle("professeurs");
+                        } else {
+                          setQuestionCount(10);
+                        }
+                      }}
+                      className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                        facultyExamPreset
+                          ? "bg-primary/12 border-primary text-primary font-semibold"
+                          : "bg-card border-border text-muted-foreground hover:text-foreground hover:bg-secondary/60"
+                      }`}
+                    >
+                      <Timer className="w-3.5 h-3.5" />
+                      <span>Épreuve Faculté · 45 QCM / 60 min</span>
+                    </button>
+
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-[13px] text-muted-foreground hover:text-foreground select-none">
+                      <input
+                        type="checkbox"
+                        checked={infiniteMode}
+                        onChange={(e) => setInfiniteMode(e.target.checked)}
+                        className="rounded border-border text-primary focus:ring-0"
+                      />
+                      <span>Mode infini</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={handleGenerateSeries}
+                    className="h-9 px-4 rounded-xl bg-foreground text-background hover:opacity-90 text-[13px] font-medium transition-all flex items-center gap-2 shadow-sm"
+                  >
+                    <span>
+                      {isGenerating
+                        ? "Génération en cours..."
+                        : facultyExamPreset
+                        ? "Lancer l'Épreuve Faculté"
+                        : "Générer la série"}
+                    </span>
+                    <span>→</span>
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={isGenerating}
-                  onClick={handleGenerateSeries}
-                  className="h-9 px-4 rounded-xl bg-foreground text-background hover:opacity-90 text-xs font-medium transition-all flex items-center gap-2 shadow-sm"
-                >
-                  <span>{isGenerating ? "Génération en cours..." : "Générer la série"}</span>
-                  <span>→</span>
-                </button>
+                {dueFsrsCards.length > 0 && (
+                  <div className="pt-2.5 border-t border-border/70 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <RotateCcw className="w-3.5 h-3.5 text-primary" />
+                      <span>
+                        <strong className="text-foreground">{dueFsrsCards.length} QCM</strong> planifié{dueFsrsCards.length > 1 ? "s" : ""} dans votre file de révision espacée FSRS-6
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleStartFsrsReviewSession}
+                      className="h-8 px-3 rounded-lg border border-primary/35 bg-primary/10 text-primary hover:bg-primary/15 text-xs font-semibold transition-colors"
+                    >
+                      Réviser maintenant (FSRS-6) →
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </section>
@@ -1790,8 +2875,8 @@ export const ConstructeurQCM: React.FC = () => {
                           <h3 className="text-[14.5px] font-semibold text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
                             {s.courseRootTitle}
                           </h3>
-                          <p className="text-xs text-muted-foreground">
-                            {s.questions.length} questions docimologiques
+                          <p className="text-[13px] text-muted-foreground">
+                            {s.questions.length} questions
                           </p>
                         </div>
                       </div>
@@ -1916,10 +3001,10 @@ export const ConstructeurQCM: React.FC = () => {
         )}
 
         {/* ================================================================= */}
-        {/* VOLET 3 : LECTURE EN DÉFILEMENT (Zéro bouton "Voir le cours")     */}
+        {/* VOLET 3 : PASSATION CENTRÉE (Quiet Chrome + Clavier + Rayure)     */}
         {/* ================================================================= */}
         {activeStage === "reading" && activeSeries && (
-          <section className="space-y-5 max-w-3xl mx-auto relative">
+          <section className="space-y-5 max-w-[700px] mx-auto relative pb-16 md:pb-4">
             <div className="craft-surface rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-secondary border border-border flex items-center justify-center font-mono-metric text-xs font-semibold text-foreground shrink-0">
@@ -1931,32 +3016,69 @@ export const ConstructeurQCM: React.FC = () => {
                       {activeSeries.courseRootTitle}
                     </h2>
                     <span
-                      className={`font-mono-metric text-[10px] px-2 py-0.5 rounded-md font-medium ${
+                      className={`font-mono-metric text-xs px-2 py-0.5 rounded-md font-medium ${
                         examMode
                           ? "bg-primary/15 text-primary font-semibold"
                           : "bg-secondary text-muted-foreground"
                       }`}
                     >
-                      {examMode ? "Mode examen" : "Lecture"}
+                      {examMode ? "Mode examen" : "Entraînement"}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5 font-mono-metric">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 font-mono-metric flex-wrap">
                     <span>{activeSeries.displayTitle}</span>
                     <span>•</span>
-                    <span>{formatSeriesDate(activeSeries.createdAt)}</span>
-                    <span>•</span>
                     <span>{activeSeries.questions.length} questions</span>
+                    <span className="hidden sm:inline">•</span>
+                    <span className="hidden sm:inline font-sans">
+                      A–E choisir · Entrée valider · I indice · X rayer
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setExamMode((m) => !m)}
-                className="h-8 px-3.5 rounded-xl border border-border bg-background hover:bg-secondary text-xs font-medium text-foreground transition-colors"
-              >
-                {examMode ? "Passer en mode Lecture" : "Activer le Mode examen"}
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {examMode && examSecondsLeft !== null && (
+                  <span
+                    className={`h-9 px-3 rounded-xl border font-mono-metric text-xs font-semibold inline-flex items-center gap-1.5 ${
+                      examSecondsLeft <= 300
+                        ? "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300"
+                        : "border-border bg-secondary/70 text-foreground"
+                    }`}
+                  >
+                    <Timer className="w-3.5 h-3.5" />
+                    <span>{formatCountdown(examSecondsLeft)}</span>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowPivotClues((v) => !v)}
+                  className={`h-9 px-3 rounded-xl border text-xs font-medium transition-colors ${
+                    showPivotClues
+                      ? "border-amber-500/40 bg-amber-500/10 text-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Mots-clés pivots
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextMode = !examMode;
+                    setExamMode(nextMode);
+                    if (nextMode && activeSeries.examTimeLimitSec) {
+                      setExamSecondsLeft(activeSeries.examTimeLimitSec);
+                    } else if (!nextMode) {
+                      setExamSecondsLeft(null);
+                    }
+                  }}
+                  className="h-9 px-3.5 rounded-xl border border-border bg-background hover:bg-secondary text-xs font-medium text-foreground transition-colors"
+                >
+                  {examMode ? "Passer en entraînement" : "Mode examen"}
+                </button>
+              </div>
             </div>
 
             <div className="space-y-4">
@@ -1967,16 +3089,21 @@ export const ConstructeurQCM: React.FC = () => {
                   validated: false,
                   isCorrect: false,
                 };
+                const isFocused = idx === focusedQuestionIndex;
+                const struckList = struckOptions[q.id] || [];
 
                 return (
                   <article
                     key={q.id}
                     id={`card-${q.id}`}
-                    className="craft-surface rounded-2xl p-6 sm:p-7 transition-all"
+                    onClick={() => setFocusedQuestionIndex(idx)}
+                    className={`craft-surface rounded-2xl p-6 sm:p-7 transition-all ${
+                      isFocused ? "ring-1 ring-primary/35" : ""
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 mb-4 border-b border-border/70">
                       <div className="flex items-center gap-2.5">
-                        <span className="font-mono-metric text-xs font-semibold text-foreground">
+                        <span className="font-mono-metric text-[13px] font-semibold text-foreground">
                           Question {idx + 1}{" "}
                           <span className="text-muted-foreground font-normal">
                             / {activeSeries.questions.length}
@@ -1985,43 +3112,78 @@ export const ConstructeurQCM: React.FC = () => {
                         {q.conceptTag && (
                           <>
                             <span className="text-muted-foreground/30">•</span>
-                            <span className="text-xs text-muted-foreground">{q.conceptTag}</span>
+                            <span className="text-[13px] text-muted-foreground">{q.conceptTag}</span>
                           </>
                         )}
                       </div>
 
                       {ans.validated ? (
                         ans.isCorrect ? (
-                          <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-medium">
+                          <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-medium">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             <span>Réponse trouvée</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25 font-medium">
+                          <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25 font-medium">
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                             <span>Réponse faussée</span>
                           </span>
                         )
                       ) : ans.picked ? (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full bg-secondary text-foreground font-medium">
+                        <span className="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-secondary text-foreground font-medium">
                           <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                           <span>Proposition {ans.picked} retenue</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                           <span className="w-1.5 h-1.5 rounded-full bg-border" />
                           <span>En attente</span>
                         </span>
                       )}
                     </div>
 
-                    <h3 className="text-[15px] sm:text-[16px] font-medium text-foreground leading-relaxed mb-4">
-                      {q.stem}
+                    <h3 className="text-[16px] sm:text-[17px] font-medium text-foreground leading-[1.6] mb-3">
+                      {renderStemWithPivots(q.stem, q.pivotClues, showPivotClues && ans.validated)}
                     </h3>
+
+                    {!ans.validated && (q.clinicalHint || !examMode) && (
+                      <div className="mb-4 flex flex-col gap-2">
+                        {q.clinicalHint && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRevealedHints((prev) => ({ ...prev, [q.id]: !prev[q.id] }));
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground px-2.5 py-1 rounded-lg border border-border/80 bg-secondary/40 hover:bg-secondary transition-colors"
+                            >
+                              <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+                              <span>{revealedHints[q.id] ? "Masquer l'indice" : "Indice (I)"}</span>
+                            </button>
+                            {q.r2cUnacceptable && (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>Point critique R2C</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {revealedHints[q.id] && q.clinicalHint && (
+                          <div className="rounded-xl border border-amber-500/25 bg-amber-500/8 px-3.5 py-2.5 text-[13px] text-foreground leading-relaxed">
+                            <strong className="font-semibold text-amber-700 dark:text-amber-300">
+                              Indice clinique :{" "}
+                            </strong>
+                            {q.clinicalHint}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="space-y-2.5">
                       {q.options.map((opt) => {
                         const isPicked = ans.picked === opt.letter;
+                        const isStruck = struckList.includes(opt.letter);
                         let rowClass = "qcm-option-card border-border/85 bg-background/45";
                         let badgeClass = "border-border bg-card text-foreground";
 
@@ -2045,15 +3207,30 @@ export const ConstructeurQCM: React.FC = () => {
                           <button
                             key={opt.letter}
                             type="button"
-                            onClick={() => handlePickOption(q.id, opt.letter)}
-                            className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3.5 ${rowClass}`}
+                            onClick={() => {
+                              setFocusedQuestionIndex(idx);
+                              handlePickOption(q.id, opt.letter);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              handleToggleStrike(q.id, opt.letter);
+                            }}
+                            onMouseEnter={() => setHoveredOption({ qId: q.id, letter: opt.letter })}
+                            onMouseLeave={() => setHoveredOption(null)}
+                            className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3.5 ${rowClass} ${
+                              isStruck && !ans.validated ? "opacity-55" : ""
+                            }`}
                           >
                             <span
                               className={`w-7 h-7 rounded-lg border font-mono-metric text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 transition-colors ${badgeClass}`}
                             >
                               {opt.letter}
                             </span>
-                            <span className="text-[13.5px] text-foreground leading-relaxed">
+                            <span
+                              className={`text-[14px] sm:text-[15px] text-foreground leading-relaxed flex-1 ${
+                                isStruck && !ans.validated ? "line-through text-muted-foreground" : ""
+                              }`}
+                            >
                               {opt.text}
                             </span>
                           </button>
@@ -2063,28 +3240,82 @@ export const ConstructeurQCM: React.FC = () => {
 
                     {ans.validated && (
                       <div
-                        className={`mt-4 p-4 rounded-xl border space-y-1.5 ${
+                        className={`mt-4 p-4 rounded-xl border space-y-3 ${
                           ans.isCorrect
                             ? "border-emerald-500/30 bg-emerald-500/5"
                             : "border-rose-500/30 bg-rose-500/5"
                         }`}
                       >
-                        <div
-                          className={`flex items-center justify-between text-xs font-semibold ${
-                            ans.isCorrect
-                              ? "text-emerald-700 dark:text-emerald-300"
-                              : "text-rose-700 dark:text-rose-300"
-                          }`}
-                        >
-                          <span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`text-[13px] font-semibold ${
+                              ans.isCorrect
+                                ? "text-emerald-700 dark:text-emerald-300"
+                                : "text-rose-700 dark:text-rose-300"
+                            }`}
+                          >
                             {ans.isCorrect
                               ? `Proposition exacte (${q.correctLetter})`
                               : `Correction — La proposition exacte est ${q.correctLetter}`}
                           </span>
+                          {q.r2cUnacceptable && !ans.isCorrect && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-rose-600 text-white">
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>R2C · Erreur Inacceptable</span>
+                            </span>
+                          )}
                         </div>
-                        <p className="text-xs text-foreground/90 leading-relaxed">
+
+                        <p className="text-[13px] text-foreground/90 leading-relaxed">
                           {q.globalExplanation}
                         </p>
+
+                        {/* Citation vérifiable tirée du cours source */}
+                        {q.sourceAnchor?.exactQuote && (
+                          <div className="rounded-lg border border-border/80 bg-card/85 px-3.5 py-2.5 space-y-1">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                              <Quote className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Source du cours
+                                {q.sourceAnchor.pageOrSlide ? ` · ${q.sourceAnchor.pageOrSlide}` : ""}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground italic leading-relaxed">
+                              « {q.sourceAnchor.exactQuote} »
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Journal cognitif d'erreurs en 1 clic (planifie FSRS-6) */}
+                        {!ans.isCorrect && (
+                          <div className="pt-2.5 border-t border-rose-500/20 space-y-2">
+                            <div className="text-xs font-medium text-muted-foreground">
+                              Pourquoi cette erreur ? (enregistré dans le journal cognitif & FSRS-6)
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {COGNITIVE_ERROR_CAUSES.map((cause) => {
+                                const selected = ans.errorCause === cause.id;
+                                return (
+                                  <button
+                                    key={cause.id}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleLogErrorCause(q, cause.id);
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                                      selected
+                                        ? "bg-foreground text-background border-foreground"
+                                        : "bg-card/80 text-foreground border-border hover:bg-secondary"
+                                    }`}
+                                  >
+                                    {cause.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -2164,10 +3395,11 @@ export const ConstructeurQCM: React.FC = () => {
               <div className="flex items-center gap-2.5 self-end sm:self-center shrink-0">
                 <button
                   type="button"
+                  disabled={isAppendingInfinite}
                   onClick={handleAppendInfiniteQuestions}
-                  className="h-9 px-3.5 rounded-xl border border-border bg-background hover:bg-secondary text-xs font-medium text-foreground transition-colors"
+                  className="h-9 px-3.5 rounded-xl border border-border bg-background hover:bg-secondary disabled:opacity-50 text-xs font-medium text-foreground transition-colors"
                 >
-                  + 5 questions
+                  {isAppendingInfinite ? "Génération…" : "+ 5 questions"}
                 </button>
                 <button
                   type="button"
@@ -2183,13 +3415,14 @@ export const ConstructeurQCM: React.FC = () => {
       </main>
 
       {/* =================================================================== */}
-      {/* WIDGET FLÈCHE RÉTRACTABLE TEMPS RÉEL (‹) & MATRICE D'AVANCEMENT     */}
+      {/* WIDGET FLÈCHE DESKTOP (hidden md:block) & BOTTOM SHEET MOBILE (vaul) */}
       {/* =================================================================== */}
       {activeStage === "reading" && activeSeries && (
-        <div
-          ref={widgetRootRef}
-          className="fixed right-0 top-1/2 -translate-y-1/2 z-40 select-none"
-        >
+        <>
+          <div
+            ref={widgetRootRef}
+            className="hidden md:block fixed right-0 top-1/2 -translate-y-1/2 z-40 select-none"
+          >
           {!widgetExpanded ? (
             <button
               type="button"
@@ -2339,8 +3572,155 @@ export const ConstructeurQCM: React.FC = () => {
               </div>
             </aside>
           )}
-        </div>
+          </div>
+
+          {/* BOTTOM SHEET MOBILE (vaul Drawer) — Zéro chevauchement des propositions */}
+          <div className="md:hidden fixed bottom-4 right-4 z-40">
+            <Drawer open={mobileSheetOpen} onOpenChange={setMobileSheetOpen}>
+              <DrawerTrigger asChild>
+                <button
+                  type="button"
+                  className="h-11 px-4 rounded-full bg-foreground text-background shadow-lg flex items-center gap-2 text-xs font-semibold"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span>
+                    Progression {activeStats.answered}/{activeStats.total}
+                  </span>
+                </button>
+              </DrawerTrigger>
+              <DrawerContent className="px-5 pb-8">
+                <DrawerHeader className="px-0 text-left">
+                  <DrawerTitle className="text-base font-semibold">
+                    {activeSeries.displayTitle} · {activeStats.answered}/{activeStats.total} ({activeStats.pct}%)
+                  </DrawerTitle>
+                </DrawerHeader>
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-center">
+                      <div className="text-xs text-muted-foreground">Trouvées</div>
+                      <strong className="font-mono-metric text-base text-emerald-700 dark:text-emerald-300">
+                        {activeStats.found}
+                      </strong>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-center">
+                      <div className="text-xs text-muted-foreground">Faussées</div>
+                      <strong className="font-mono-metric text-base text-rose-700 dark:text-rose-300">
+                        {activeStats.missed}
+                      </strong>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-secondary border border-border text-center">
+                      <div className="text-xs text-muted-foreground">Restantes</div>
+                      <strong className="font-mono-metric text-base text-foreground">
+                        {Math.max(0, activeStats.total - activeStats.answered)}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-5 gap-2 max-h-56 overflow-y-auto">
+                    {activeSeries.questions.map((q, idx) => {
+                      const a = activeSeries.userAnswers?.[q.id];
+                      let tileCls = "bg-secondary text-foreground border-border";
+                      if (a?.validated) {
+                        tileCls = a.isCorrect
+                          ? "bg-emerald-600 text-white border-emerald-600 font-semibold"
+                          : "bg-rose-600 text-white border-rose-600 font-semibold";
+                      } else if (a?.picked) {
+                        tileCls = "bg-primary/15 text-primary border-primary/40 font-semibold";
+                      }
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => {
+                            setFocusedQuestionIndex(idx);
+                            setMobileSheetOpen(false);
+                            setTimeout(() => {
+                              document
+                                .getElementById(`card-${q.id}`)
+                                ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                            }, 180);
+                          }}
+                          className={`h-10 rounded-xl border font-mono-metric text-xs flex items-center justify-center ${tileCls}`}
+                        >
+                          {idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </DrawerContent>
+            </Drawer>
+          </div>
+        </>
       )}
+
+      {/* PALETTE DE COMMANDES RAPIDE (⌘K / Ctrl+K via cmdk) */}
+      <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
+        <CommandInput placeholder="Aller à une vue, une question ou une action..." />
+        <CommandList>
+          <CommandEmpty>Aucun résultat trouvé.</CommandEmpty>
+          <CommandGroup heading="Navigation">
+            <CommandItem
+              onSelect={() => {
+                setActiveStage("studio");
+                setCommandOpen(false);
+              }}
+            >
+              Créer une nouvelle série de QCM
+            </CommandItem>
+            <CommandItem
+              onSelect={() => {
+                setActiveStage("library");
+                setCommandOpen(false);
+              }}
+            >
+              Ouvrir Mes séries ({seriesList.length})
+            </CommandItem>
+            {activeSeries && (
+              <CommandItem
+                onSelect={() => {
+                  setActiveStage("reading");
+                  setCommandOpen(false);
+                }}
+              >
+                Reprendre la passation ({activeSeries.displayTitle})
+              </CommandItem>
+            )}
+            <CommandItem
+              onSelect={() => {
+                setExamMode((m) => !m);
+                setCommandOpen(false);
+              }}
+            >
+              {examMode ? "Désactiver le Mode examen" : "Activer le Mode examen"}
+            </CommandItem>
+          </CommandGroup>
+
+          {activeSeries && activeSeries.questions.length > 0 && (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading={`Questions de ${activeSeries.displayTitle}`}>
+                {activeSeries.questions.map((q, idx) => (
+                  <CommandItem
+                    key={q.id}
+                    onSelect={() => {
+                      setActiveStage("reading");
+                      setFocusedQuestionIndex(idx);
+                      setCommandOpen(false);
+                      setTimeout(() => {
+                        document
+                          .getElementById(`card-${q.id}`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      }, 100);
+                    }}
+                  >
+                    Q{idx + 1} — {q.stem.slice(0, 72)}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </>
+          )}
+        </CommandList>
+      </CommandDialog>
     </div>
   );
 };

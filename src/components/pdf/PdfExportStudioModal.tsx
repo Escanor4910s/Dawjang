@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from "react";
+import DOMPurify from "dompurify";
 import {
   Dialog,
   DialogContent,
@@ -263,11 +264,18 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
             })
             .join("");
 
+    // P0-08 : Sanitisation XSS avant injection dans document.write()
+    const safeTitle = DOMPurify.sanitize(title || "", { ALLOWED_TAGS: [] });
+    const safeBodyHtml = DOMPurify.sanitize(bodyHtml, {
+      ADD_TAGS: ["table", "thead", "tbody", "tr", "th", "td", "section", "blockquote"],
+      ADD_ATTR: ["class", "id", "style", "colspan", "rowspan"],
+    });
+
     printWin.document.write(`<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${safeTitle}</title>
   <style>
     @page { size: A4; margin: 16mm 15mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -400,7 +408,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
     </div>
   </div>
   ${tocHtml}
-  <div>${bodyHtml}</div>
+  <div>${safeBodyHtml}</div>
   ${revisionHtml}
   <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
 </body>

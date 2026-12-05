@@ -9,6 +9,7 @@ export interface ObservedExamQuestion {
   caseKey?: string;
   stem: string;
   sourceTitle: string;
+  year?: number;
   lessonId?: string;
   optionTexts?: string[];
   vignetteWords?: number;
@@ -55,6 +56,32 @@ interface Shape {
   optionCount: number;
   inCase: boolean;
   count: number;
+  weight: number;
+}
+
+const TRANSVERSAL_CHAPTER_REGEX =
+  /\b(?:introduction|g[ée]n[ée]ralit[ée]s?|approche|auto[- ]?anticorps|immunolog\w*|corticoth[ée]rapie|pharmacolog\w*|physiopatholog\w*|m[ée]thodolog\w*|bases?|principes?)\b/i;
+
+export function isTransversalChapterTitle(title: string): boolean {
+  return TRANSVERSAL_CHAPTER_REGEX.test(String(title || ""));
+}
+
+export function extractExamYear(value?: string | number | null): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 2000 && value <= 2099) {
+    return value;
+  }
+  const raw = String(value || "");
+  const matches = [...raw.matchAll(/(?<!\d)(20[12]\d)(?!\d)/g)].map((m) => Number(m[1]));
+  if (!matches.length) return undefined;
+  return Math.max(...matches);
+}
+
+function recencyWeightForYear(qYear: number | undefined, maxYear: number | null): number {
+  if (maxYear === null || qYear === undefined) return 1;
+  const diff = maxYear - qYear;
+  if (diff <= 2) return 3;
+  if (diff <= 4) return 1.5;
+  return 0.5;
 }
 
 export function apportionExamCounts(weights: number[], total: number): number[] {
@@ -91,30 +118,36 @@ function balancedChunks<T>(values: T[], maxSize: number): T[][] {
   return sizes.map((size) => values.slice(cursor, (cursor += size)));
 }
 
-function casesComeFirst(questions: ObservedExamQuestion[]): boolean {
+function casesComeFirst(questions: ObservedExamQuestion[], maxYear: number | null): boolean {
   const bySource = new Map<string, ObservedExamQuestion[]>();
   for (const question of questions) bySource.set(question.sourceTitle, [...(bySource.get(question.sourceTitle) || []), question]);
-  const sums = { case: 0, caseCount: 0, standalone: 0, standaloneCount: 0 };
-  for (const group of bySource.values()) {
+  const mixedGroups = [...bySource.values()].filter(
+    (group) => group.some((q) => q.inCase) && group.some((q) => !q.inCase)
+  );
+  const groups = mixedGroups.length > 0 ? mixedGroups : [...bySource.values()];
+  const sums = { case: 0, caseWeight: 0, standalone: 0, standaloneWeight: 0 };
+  for (const group of groups) {
     group.forEach((question, index) => {
       const position = group.length > 1 ? index / (group.length - 1) : 0;
-      if (question.inCase) { sums.case += position; sums.caseCount++; } else { sums.standalone += position; sums.standaloneCount++; }
+      const w = recencyWeightForYear(extractExamYear(question.year) ?? extractExamYear(question.sourceTitle), maxYear);
+      if (question.inCase) { sums.case += position * w; sums.caseWeight += w; } else { sums.standalone += position * w; sums.standaloneWeight += w; }
     });
   }
-  return !sums.caseCount || !sums.standaloneCount || sums.case / sums.caseCount <= sums.standalone / sums.standaloneCount;
+  return !sums.caseWeight || !sums.standaloneWeight || sums.case / sums.caseWeight <= sums.standalone / sums.standaloneWeight;
 }
 
 const describeQuestion = (question: ObservedExamQuestion) => `n° ${question.number}${question.sourceTitle ? ` de « ${question.sourceTitle} »` : ""}`;
 
 export function createExamDesign(params: {
   lessonIds: string[];
+  lessonTitles?: Record<string, string>;
   questions: ObservedExamQuestion[];
   referenceQuestionCount: number;
   hasAnnales: boolean;
   preserveRareFormats?: boolean;
   rareFormatMinQuotas?: Partial<Record<ExamItemFormat, number>>;
 }): ExamDesign {
-  const { lessonIds, questions, referenceQuestionCount, hasAnnales, preserveRareFormats = false, rareFormatMinQuotas } = params;
+  const { lessonIds, lessonTitles, questions, referenceQuestionCount, hasAnnales, preserveRareFormats = false, rareFormatMinQuotas } = params;
   if (!lessonIds.length) throw new Error("Sélectionnez au moins un chapitre.");
   if (lessonIds.length > MAX_EXAM_QUESTIONS) throw new Error("Une session couvre au maximum 45 chapitres et 45 questions.");
   const warnings: string[] = [];
@@ -133,26 +166,125 @@ export function createExamDesign(params: {
   if (lessonIds.length > reference) warnings.push(`Le nombre de questions passe de ${reference} à ${totalQuestions} pour couvrir chaque chapitre sélectionné.`);
   if (!hasAnnales) warnings.push("Sans annale : profil d’entraînement de base (questions à réponse unique, 5 choix), non présenté comme le style d’un enseignant.");
 
+  // Pondération de récence généralisable (active dès que le corpus couvre ≥ 2 années distinctes)
+  const resolvedYears = usable.map((q) => extractExamYear(q.year) ?? extractExamYear(q.sourceTitle));
+  const distinctYears = new Set(resolvedYears.filter((y): y is number => y !== undefined));
+  const hasRecencySpan = distinctYears.size >= 2;
+  const maxYear = hasRecencySpan ? Math.max(...distinctYears) : null;
+
+  // Règle d'extinction (sunset OMR) des formats obsolètes : si COMPLEMENT_MULTIPLE est absent
+  // des sessions récentes (≥ 2 sessions et ≥ 35 QCM récents, ou ≤ 1 bruit résiduel sur ≥ 60 QCM récents
+  // avec 0 occurrence la dernière année), on le retire proprement (0 slot) au profit du format OMR à choix unique.
+  let retireComplementMultiple = false;
+  if (hasRecencySpan && maxYear !== null && usable.some((q) => q.format === "COMPLEMENT_MULTIPLE")) {
+    const sessionMap = new Map<string, { year: number; total: number; cmCount: number }>();
+    usable.forEach((q, idx) => {
+      const y = resolvedYears[idx];
+      if (y === undefined) return;
+      const key = q.sourceTitle || `session_${y}`;
+      const prev = sessionMap.get(key) || { year: y, total: 0, cmCount: 0 };
+      prev.year = Math.max(prev.year, y);
+      prev.total++;
+      if (q.format === "COMPLEMENT_MULTIPLE") prev.cmCount++;
+      sessionMap.set(key, prev);
+    });
+    const datedSessions = [...sessionMap.values()].sort((a, b) => b.year - a.year || b.total - a.total);
+    const newestWindow: Array<{ year: number; total: number; cmCount: number }> = [];
+    let newestTotal = 0;
+    for (const sess of datedSessions) {
+      newestWindow.push(sess);
+      newestTotal += sess.total;
+      if (newestWindow.length >= 2 && newestTotal >= 35) break;
+    }
+    const newestCm = newestWindow.reduce((sum, s) => sum + s.cmCount, 0);
+    const strictZeroRecent = newestWindow.length >= 2 && newestTotal >= 35 && newestCm === 0;
+
+    const recent3Yr = datedSessions.filter((s) => s.year >= maxYear - 3);
+    const recent3YrTotal = recent3Yr.reduce((sum, s) => sum + s.total, 0);
+    const recent3YrCm = recent3Yr.reduce((sum, s) => sum + s.cmCount, 0);
+    const latestYearCm = datedSessions.filter((s) => s.year === maxYear).reduce((sum, s) => sum + s.cmCount, 0);
+    const negligibleRecentNoise =
+      recent3Yr.length >= 3 &&
+      recent3YrTotal >= 60 &&
+      latestYearCm === 0 &&
+      recent3YrCm <= 1 &&
+      recent3YrCm / recent3YrTotal < 0.015;
+
+    if (strictZeroRecent || negligibleRecentNoise) {
+      retireComplementMultiple = true;
+      warnings.push(
+        "Format obsolète retiré : le complément multiple n’apparaît plus dans les sessions récentes (format OMR à choix unique A–E retenu)."
+      );
+    }
+  }
+
+  const activeUsable = retireComplementMultiple
+    ? usable.filter((q) => q.format !== "COMPLEMENT_MULTIPLE")
+    : usable;
+
+  // Unification symétrique OMR à 5 choix (A–E) : lorsque ≥ 85 % (pondéré par récence)
+  // des questions ÉLECTION/CENSURE observées ont 5 options, on unifie toutes les ÉLECTION/CENSURE planifiées à 5 options.
+  let ecTotalWeight = 0;
+  let ecFiveWeight = 0;
+  for (const question of activeUsable) {
+    if (question.format !== "ELECTION" && question.format !== "CENSURE") continue;
+    const w = recencyWeightForYear(extractExamYear(question.year) ?? extractExamYear(question.sourceTitle), maxYear);
+    ecTotalWeight += w;
+    if (plannedOptionCount(question) === 5) ecFiveWeight += w;
+  }
+  const unifyElectionCensureToFive = ecTotalWeight > 0 && ecFiveWeight / ecTotalWeight >= 0.85;
+
   const shapeMap = new Map<string, Shape>();
-  for (const question of usable) {
-    const optionCount = plannedOptionCount(question)!;
+  for (const question of activeUsable) {
+    const rawOptCount = plannedOptionCount(question)!;
+    const optionCount =
+      unifyElectionCensureToFive && (question.format === "ELECTION" || question.format === "CENSURE")
+        ? 5
+        : rawOptCount;
+    const w = recencyWeightForYear(extractExamYear(question.year) ?? extractExamYear(question.sourceTitle), maxYear);
     const key = `${question.format}:${optionCount}:${question.inCase}`;
     const shape = shapeMap.get(key);
-    if (shape) shape.count++;
-    else shapeMap.set(key, { format: question.format as ExamItemFormat, optionCount, inCase: question.inCase, count: 1 });
+    if (shape) {
+      shape.count++;
+      shape.weight += w;
+    } else {
+      shapeMap.set(key, {
+        format: question.format as ExamItemFormat,
+        optionCount,
+        inCase: question.inCase,
+        count: 1,
+        weight: w,
+      });
+    }
   }
-  if (!shapeMap.size) shapeMap.set("default", { format: "ELECTION", optionCount: 5, inCase: false, count: 1 });
-  const shapes = [...shapeMap.values()].sort((a, b) => b.count - a.count);
-  const counts = apportionExamCounts(shapes.map((shape) => shape.count), totalQuestions);
+  if (!shapeMap.size) shapeMap.set("default", { format: "ELECTION", optionCount: 5, inCase: false, count: 1, weight: 1 });
+  const shapes = [...shapeMap.values()].sort((a, b) => b.weight - a.weight || b.count - a.count);
+  const counts = apportionExamCounts(shapes.map((shape) => shape.weight), totalQuestions);
   if (preserveRareFormats && totalQuestions >= 4) {
     const protectedFormats = new Set<ExamItemFormat>();
     const rescuedLabels: string[] = [];
+    const totalUsable = activeUsable.length;
     const uniqueFormats: ExamItemFormat[] = [];
     for (const shape of shapes) {
       if (!uniqueFormats.includes(shape.format)) uniqueFormats.push(shape.format);
     }
     for (const fmt of uniqueFormats) {
+      if (retireComplementMultiple && fmt === "COMPLEMENT_MULTIPLE") continue;
       const explicitQuota = rareFormatMinQuotas?.[fmt];
+      const obsFmtTotal = shapes.reduce((sum, sh) => (sh.format === fmt ? sum + sh.count : sum), 0);
+      // Garde-fou anti-bruit : un unique item isolé sur un corpus >= 40 QCM (ou < 2 % avec 1 seule occurrence)
+      // relève généralement d'un bruit de parseur et ne doit pas polluer l'examen avec un format fantôme.
+      const isSingleItemNoise =
+        obsFmtTotal <= 1 &&
+        totalUsable >= 40 &&
+        !(explicitQuota !== undefined && explicitQuota >= 2);
+      const isSubTwoPercentNoise =
+        totalUsable >= 50 &&
+        obsFmtTotal / totalUsable < 0.02 &&
+        obsFmtTotal < 2 &&
+        !(explicitQuota !== undefined && explicitQuota >= 2);
+      if (isSingleItemNoise || isSubTwoPercentNoise) continue;
+
       const currentTotal = shapes.reduce((sum, sh, i) => (sh.format === fmt ? sum + counts[i] : sum), 0);
       const targetMin = explicitQuota && explicitQuota > 0
         ? Math.min(explicitQuota, Math.max(1, Math.floor(totalQuestions * 0.35)))
@@ -178,7 +310,6 @@ export function createExamDesign(params: {
       }
       if (added > 0) {
         const finalFmtTotal = shapes.reduce((sum, sh, i) => (sh.format === fmt ? sum + counts[i] : sum), 0);
-        const obsFmtTotal = shapes.reduce((sum, sh) => (sh.format === fmt ? sum + sh.count : sum), 0);
         rescuedLabels.push(`${EXAM_FORMAT_NAMES[fmt]} (×${obsFmtTotal} observé, quota ${finalFmtTotal} inclus)`);
       }
     }
@@ -196,30 +327,130 @@ export function createExamDesign(params: {
   const caseSequence = interleave(weighted.filter((entry) => entry.shape.inCase));
   const standaloneSequence = interleave(weighted.filter((entry) => !entry.shape.inCase));
 
-  const observedCases = usable.filter((q) => q.inCase);
-  const caseKeys = new Set(observedCases.map((q) => q.caseKey || `${q.sourceTitle}#dossier`));
-  const dossierSize = observedCases.length ? Math.min(MAX_BLOCK_QUESTIONS, Math.max(1, Math.round(observedCases.length / caseKeys.size))) : null;
-
-  const remaining = apportionExamCounts(lessonIds.map(() => 1), totalQuestions);
-  const lessonDossiers: Shape[][][] = lessonIds.map(() => []);
-  let cursor = 0;
-  let splitDossiers = false;
-  for (const dossier of balancedChunks(caseSequence, dossierSize || 1)) {
-    let left = dossier.length;
-    while (left > 0) {
-      const target = remaining.reduce((best, value, index) => (value > remaining[best] ? index : best), 0);
-      const take = Math.min(left, remaining[target]);
-      if (take < left) splitDossiers = true;
-      lessonDossiers[target].push(caseSequence.slice(cursor, cursor + take));
-      cursor += take;
-      left -= take;
-      remaining[target] -= take;
+  const observedCases = activeUsable.filter((q) => q.inCase);
+  const caseMetaByKey = new Map<string, { size: number; weight: number }>();
+  for (const q of observedCases) {
+    const key = q.caseKey || `${q.sourceTitle}#dossier`;
+    const w = recencyWeightForYear(extractExamYear(q.year) ?? extractExamYear(q.sourceTitle), maxYear);
+    const prev = caseMetaByKey.get(key);
+    if (prev) {
+      prev.size++;
+      prev.weight = Math.max(prev.weight, w);
+    } else {
+      caseMetaByKey.set(key, { size: 1, weight: w });
     }
+  }
+  const allCaseMeta = [...caseMetaByKey.values()];
+  const multiQuestionMeta = allCaseMeta.filter((entry) => entry.size >= 2);
+  const effectiveCaseMeta = multiQuestionMeta.length > 0 ? multiQuestionMeta : allCaseMeta;
+  let dossierSize: number | null = null;
+  if (effectiveCaseMeta.length > 0) {
+    const sortedMeta = [...effectiveCaseMeta].sort((a, b) => a.size - b.size);
+    const totalCaseWeight = sortedMeta.reduce((sum, entry) => sum + entry.weight, 0);
+    let accWeight = 0;
+    let weightedMedian = sortedMeta[0].size;
+    for (const entry of sortedMeta) {
+      accWeight += entry.weight;
+      if (accWeight >= totalCaseWeight / 2) {
+        weightedMedian = entry.size;
+        break;
+      }
+    }
+    const weightedMean = Math.round(
+      sortedMeta.reduce((sum, entry) => sum + entry.size * entry.weight, 0) / Math.max(1e-6, totalCaseWeight)
+    );
+    dossierSize = Math.min(MAX_BLOCK_QUESTIONS, Math.max(1, Math.max(weightedMedian, weightedMean)));
+  }
+
+  // Routage intelligent chapitres → blocs (pathologies cliniques en priorité dans CAS_CLINIQUE,
+  // chapitres transversaux / fondamentaux préférentiellement en STANDALONE pour éviter les dossiers "caméléons").
+  const pathologyIndices: number[] = [];
+  const transversalIndices: number[] = [];
+  lessonIds.forEach((lessonId, idx) => {
+    const title = lessonTitles?.[lessonId] || "";
+    if (title && isTransversalChapterTitle(title)) transversalIndices.push(idx);
+    else pathologyIndices.push(idx);
+  });
+  const transversalSet = new Set(transversalIndices);
+
+  const lessonDossiers: Shape[][][] = lessonIds.map(() => []);
+  const lessonStandalone: Shape[][] = lessonIds.map(() => []);
+  let splitDossiers = false;
+
+  if (caseSequence.length === 0) {
+    const standaloneQuotas = apportionExamCounts(lessonIds.map(() => 1), standaloneSequence.length);
+    let sCursor = 0;
+    standaloneQuotas.forEach((count, idx) => {
+      lessonStandalone[idx] = standaloneSequence.slice(sCursor, (sCursor += count));
+    });
+  } else {
+    const targetChunkSize = Math.min(MAX_BLOCK_QUESTIONS, Math.max(1, dossierSize || 1));
+    const canKeepAllTransversalStandalone =
+      pathologyIndices.length > 0 && standaloneSequence.length >= transversalIndices.length;
+    const caseCandidateIndices = canKeepAllTransversalStandalone
+      ? pathologyIndices
+      : [...pathologyIndices, ...transversalIndices];
+    const minCaseLessons = Math.max(
+      1,
+      lessonIds.length - standaloneSequence.length
+    );
+    const rawDossiers = balancedChunks(caseSequence, targetChunkSize);
+
+    if (minCaseLessons <= rawDossiers.length) {
+      // Chaque dossier reste entier (taille réaliste ~dossierSize) sans scission artificielle.
+      rawDossiers.forEach((dossier, idx) => {
+        const targetLessonIdx = caseCandidateIndices[idx % caseCandidateIndices.length];
+        lessonDossiers[targetLessonIdx].push(dossier);
+      });
+    } else {
+      // Plus de chapitres à couvrir en dossier que de dossiers entiers disponibles :
+      // priorité absolue aux pathologies cliniques avant d'éventuels chapitres transversaux.
+      splitDossiers = true;
+      const targetIndices = [...pathologyIndices, ...transversalIndices].slice(0, minCaseLessons);
+      const caseQuotas = apportionExamCounts(Array(targetIndices.length).fill(1), caseSequence.length);
+      let cCursor = 0;
+      caseQuotas.forEach((count, pos) => {
+        const slice = caseSequence.slice(cCursor, (cCursor += count));
+        const targetLessonIdx = targetIndices[pos];
+        for (const chunk of balancedChunks(slice, MAX_BLOCK_QUESTIONS)) {
+          lessonDossiers[targetLessonIdx].push(chunk);
+        }
+      });
+    }
+
+    // Distribue les questions indépendantes en priorité aux chapitres transversaux et aux chapitres sans dossier,
+    // puis équilibre la charge totale par chapitre.
+    const lessonLoads = lessonIds.map((_, idx) =>
+      lessonDossiers[idx].reduce((sum, dossier) => sum + dossier.length, 0)
+    );
+    const standaloneCounts = lessonIds.map(() => 0);
+    let leftStandalone = standaloneSequence.length;
+    const standalonePriorityOrder = [...transversalIndices, ...pathologyIndices];
+    for (const idx of standalonePriorityOrder) {
+      if (leftStandalone <= 0) break;
+      if (lessonLoads[idx] === 0) {
+        standaloneCounts[idx]++;
+        lessonLoads[idx]++;
+        leftStandalone--;
+      }
+    }
+    while (leftStandalone > 0) {
+      const lightest = standalonePriorityOrder.reduce((best, idx) => {
+        if (lessonLoads[idx] < lessonLoads[best]) return idx;
+        if (lessonLoads[idx] === lessonLoads[best] && transversalSet.has(idx) && !transversalSet.has(best)) return idx;
+        return best;
+      }, standalonePriorityOrder[0]);
+      standaloneCounts[lightest]++;
+      lessonLoads[lightest]++;
+      leftStandalone--;
+    }
+    let sCursor = 0;
+    standaloneCounts.forEach((count, idx) => {
+      lessonStandalone[idx] = standaloneSequence.slice(sCursor, (sCursor += count));
+    });
   }
   if (splitDossiers) warnings.push(`Trop de chapitres pour des dossiers de ${dossierSize} questions : certains dossiers sont scindés pour rester dans un seul chapitre.`);
 
-  cursor = 0;
-  const lessonStandalone = remaining.map((count) => standaloneSequence.slice(cursor, (cursor += count)));
   const caseBlocks: Array<Omit<PlannedExamBlock, "id">> = [];
   const standaloneBlocks: Array<Omit<PlannedExamBlock, "id">> = [];
   const toBlock = (kind: PlannedExamBlock["kind"], lessonId: string, items: Shape[]) => ({
@@ -233,7 +464,7 @@ export function createExamDesign(params: {
     for (const dossier of lessonDossiers[index]) caseBlocks.push(toBlock("CAS_CLINIQUE", lessonId, dossier));
     for (const chunk of balancedChunks(lessonStandalone[index], MAX_BLOCK_QUESTIONS)) standaloneBlocks.push(toBlock("STANDALONE", lessonId, chunk));
   });
-  const ordered = casesComeFirst(questions) ? [...caseBlocks, ...standaloneBlocks] : [...standaloneBlocks, ...caseBlocks];
+  const ordered = casesComeFirst(activeUsable, maxYear) ? [...caseBlocks, ...standaloneBlocks] : [...standaloneBlocks, ...caseBlocks];
   const blocks = ordered.map((block, index) => ({ id: `plan_${index + 1}`, ...block }));
 
   const formatCounts: ExamDesign["formatCounts"] = {};

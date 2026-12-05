@@ -10,11 +10,18 @@ vi.mock("@/integrations/supabase/client", () => ({
 vi.mock("idb-keyval", () => ({ get: vi.fn(), set: vi.fn() }));
 
 import {
+  buildCognitiveExamFingerprint,
   buildExamDesign,
   buildLesson,
   computeCorpusAnalysis,
+  denoiseExamText,
+  extractAtomicKnowledgeMatrixLocal,
   parseUniversalExamAnnale,
 } from "../src/lib/examenBlancEngine";
+import {
+  lintExamBlockNbme,
+  shuffleBlockOptionsServerSide,
+} from "../supabase/functions/_shared/nbme-linter";
 import {
   cleanOptionPrefix,
   extractCleanCourseBody,
@@ -23,6 +30,8 @@ import {
   handleVisionOcrExtract,
 } from "../supabase/functions/_shared/examen-blanc-ai";
 import {
+  buildGeminiThinkingConfig,
+  buildOpenRouterReasoningConfig,
   callGemini25Json,
   callSonnet46Json,
   getAiPoolSummary,
@@ -223,172 +232,53 @@ describe("Pipeline strict Sonnet 4.6 -> Auto-correction Sonnet -> Correction Ant
 
   const spec = { kind: "STANDALONE", formats: ["ELECTION"], optionCounts: [5] };
 
-  test("exécute Sonnet Draft -> Sonnet Self-Correction -> Gemini 2.5 Repair qui corrige une erreur résiduelle de Sonnet", async () => {
+  test("Gemini rédige puis le superviseur répare une clé erronée (Claude jamais sollicité)", async () => {
     const callOrder: string[] = [];
-    let reviewForBlindPass: ReviewedExamBlock["validation"]["items"] = [];
+    const stem = "Quelle affirmation caractérise la lèpre tuberculoïde selon le cours ?";
+    const options = [
+      { letter: "A", text: "Elle est paucibacillaire avec intradermoréaction de Mitsuda positive" },
+      { letter: "B", text: "Elle est toujours multibacillaire avec Mitsuda négative" },
+      { letter: "C", text: "Elle épargne constamment les nerfs périphériques" },
+      { letter: "D", text: "Elle résiste systématiquement à la rifampicine" },
+      { letter: "E", text: "Elle est due à une mycobactérie extracellulaire stricte" },
+    ];
+    const draft = (correct: string, explanation: string) => ({
+      kind: "STANDALONE",
+      header: "Maladie de Hansen",
+      items: [{ format: "ELECTION", stem, options, correct: [correct], explanation }],
+    });
+    const quotes: Record<string, [boolean, string, string]> = {
+      A: [true, "Conforme au cours sur la forme tuberculoïde.", "La forme tuberculoïde est paucibacillaire avec intradermoréaction de Mitsuda positive."],
+      B: [false, "Concerne la forme lépromateuse.", "La forme lépromateuse est multibacillaire avec intradermoréaction de Mitsuda négative."],
+      C: [false, "Le bacille a un tropisme nerveux périphérique.", "tropisme cutané et nerveux périphérique."],
+      D: [false, "La rifampicine est bactéricide majeure.", "La rifampicine est bactéricide majeure sur Mycobacterium leprae."],
+      E: [false, "Bacille acido-alcoolo-résistant selon le cours.", "Mycobacterium leprae est un bacille acido-alcoolo-résistant"],
+    };
+    const review = {
+      index: 0, answerable: true, unambiguous: true, correct: ["A"],
+      explanation: "A est exacte : la forme tuberculoïde est paucibacillaire avec Mitsuda positive ; B décrit la forme lépromateuse.",
+      optionVerdicts: Object.entries(quotes).map(([letter, [isTrue, reason, sourceQuote]]) => ({ letter, isTrue, reason, sourceQuote })),
+    };
 
-    const callSonnetMock = vi.fn(async (params: any) => {
-      if (params.userPrompt.includes("QUESTIONS SANS CORRIGÉ")) {
-        callOrder.push("sonnet_blind_review");
-        expect(params.userPrompt).not.toContain('"correct":');
-        expect(params.userPrompt).not.toContain('"explanation":');
-        return {
-          data: { items: reviewForBlindPass },
-          provider: "sonnet-anthropic",
-          model: "claude-sonnet-4-6",
-          slotIndex: 3,
-          totalSlots: 5,
-        };
-      }
-      if (params.userPrompt.includes("TON BROUILLON INITIAL")) {
-        callOrder.push("sonnet_self_correction");
-        // Sonnet auto-corrige partiellement l'énoncé mais laisse une erreur de clé ("B" au lieu de "A")
+    const callSonnetMock = vi.fn();
+    const callGeminiMock = vi.fn(async (params: any) => {
+      if (params.systemPrompt.includes("Superviseur")) {
+        callOrder.push("gemini_repair_and_verify");
         return {
           data: {
-            kind: "STANDALONE",
-            header: "Maladie de Hansen",
-            items: [
-              {
-                format: "ELECTION",
-                stem: "Quelle affirmation caractérise la lèpre tuberculoïde selon le cours ?",
-                options: [
-                  { letter: "A", text: "Elle est paucibacillaire avec intradermoréaction de Mitsuda positive" },
-                  { letter: "B", text: "Elle est toujours multibacillaire avec Mitsuda négative" },
-                  { letter: "C", text: "Elle épargne constamment les nerfs périphériques" },
-                  { letter: "D", text: "Elle résiste systématiquement à la rifampicine" },
-                  { letter: "E", text: "Elle est due à une mycobactérie extracellulaire stricte" },
-                ],
-                correct: ["B"], // Erreur volontaire laissée par Sonnet que Gemini 2.5 doit corriger
-                explanation: "Correction initiale imparfaite.",
-              },
-            ],
+            repairedDraft: draft("A", "La forme tuberculoïde est paucibacillaire avec réaction de Mitsuda positive."),
+            repairsApplied: [{ index: 0, issueDetected: "Clé B (forme lépromateuse) au lieu de A.", fixApplied: "Clé basculée sur A." }],
+            items: [review],
           },
-          provider: "sonnet-anthropic",
-          model: "claude-sonnet-4-6",
-          slotIndex: 2,
-          totalSlots: 5,
+          provider: "gemini-gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1,
         };
       }
-
-      callOrder.push("sonnet_draft");
-      return {
-        data: {
-          kind: "STANDALONE",
-          header: "Maladie de Hansen",
-          items: [
-            {
-              format: "ELECTION",
-              stem: "Quelle affirmation caractérise la lèpre tuberculoïde ?",
-              options: [
-                { letter: "A", text: "Elle est paucibacillaire avec intradermoréaction de Mitsuda positive" },
-                { letter: "B", text: "Elle est toujours multibacillaire avec Mitsuda négative" },
-                { letter: "C", text: "Elle épargne constamment les nerfs périphériques" },
-                { letter: "D", text: "Elle résiste systématiquement à la rifampicine" },
-                { letter: "E", text: "Elle est due à une mycobactérie extracellulaire stricte" },
-              ],
-              correct: ["B"],
-              explanation: "Brouillon initial.",
-            },
-          ],
-        },
-        provider: "sonnet-anthropic",
-        model: "claude-sonnet-4-6",
-        slotIndex: 1,
-        totalSlots: 5,
-      };
-    });
-
-    const callGeminiMock = vi.fn(async () => {
-      callOrder.push("gemini_repair_and_verify");
-      const response = {
-        data: {
-          repairedDraft: {
-            kind: "STANDALONE",
-            header: "Maladie de Hansen",
-            items: [
-              {
-                format: "ELECTION",
-                stem: "Quelle affirmation caractérise la lèpre tuberculoïde selon le cours ?",
-                options: [
-                  { letter: "A", text: "Elle est paucibacillaire avec intradermoréaction de Mitsuda positive" },
-                  { letter: "B", text: "Elle est toujours multibacillaire avec Mitsuda négative" },
-                  { letter: "C", text: "Elle épargne constamment les nerfs périphériques" },
-                  { letter: "D", text: "Elle résiste systématiquement à la rifampicine" },
-                  { letter: "E", text: "Elle est due à une mycobactérie extracellulaire stricte" },
-                ],
-                correct: ["A"], // Réparé par Gemini 2.5 !
-                explanation: "La forme tuberculoïde est paucibacillaire avec réaction de Mitsuda positive.",
-              },
-            ],
-          },
-          repairsApplied: [
-            {
-              index: 0,
-              issueDetected: "Sonnet avait coché B (forme lépromateuse) au lieu de A (forme tuberculoïde).",
-              fixApplied: "Clé basculée sur A avec justification sourcée dans le cours.",
-            },
-          ],
-          items: [
-            {
-              index: 0,
-              answerable: true,
-              unambiguous: true,
-              correct: ["A"],
-              explanation:
-                "A est exacte : la forme tuberculoïde est paucibacillaire avec intradermoréaction de Mitsuda positive ; B décrit la forme lépromateuse ; C, D et E contredisent le cours.",
-              optionVerdicts: [
-                {
-                  letter: "A",
-                  isTrue: true,
-                  reason: "Conforme au cours sur la forme tuberculoïde.",
-                  sourceQuote: "La forme tuberculoïde est paucibacillaire avec intradermoréaction de Mitsuda positive.",
-                },
-                {
-                  letter: "B",
-                  isTrue: false,
-                  reason: "Concerne la forme lépromateuse, non tuberculoïde.",
-                  sourceQuote: "La forme lépromateuse est multibacillaire avec intradermoréaction de Mitsuda négative.",
-                },
-                {
-                  letter: "C",
-                  isTrue: false,
-                  reason: "Le bacille a un tropisme nerveux périphérique.",
-                  sourceQuote: "tropisme cutané et nerveux périphérique.",
-                },
-                {
-                  letter: "D",
-                  isTrue: false,
-                  reason: "La rifampicine est au contraire bactéricide majeure.",
-                  sourceQuote: "La rifampicine est bactéricide majeure sur Mycobacterium leprae.",
-                },
-                {
-                  letter: "E",
-                  isTrue: false,
-                  reason: "Mycobacterium leprae est un bacille acido-alcoolo-résistant selon le cours.",
-                  sourceQuote: "Mycobacterium leprae est un bacille acido-alcoolo-résistant",
-                },
-              ],
-            },
-          ],
-        },
-        provider: "gemini-gemini",
-        model: "gemini-2.5-flash",
-        slotIndex: 1,
-        totalSlots: 1,
-      };
-      reviewForBlindPass = response.data.items;
-      return response;
+      callOrder.push("gemini_draft");
+      return { data: draft("B", "Brouillon initial."), provider: "gemini-gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1 };
     });
 
     const result = await handleGenerateExamenBlancBlock(
-      {
-        action: "generate_examen_blanc_block",
-        subjectName: "Infectiologie",
-        lessonTitle: "La Lèpre",
-        lessonContent: courseText,
-        blueprintSpec: spec,
-        sessionSeed: 1,
-      },
+      { action: "generate_examen_blanc_block", subjectName: "Infectiologie", lessonTitle: "La Lèpre", lessonContent: courseText, blueprintSpec: spec, sessionSeed: 1 },
       {
         callSonnetJson: callSonnetMock as any,
         callGeminiJson: callGeminiMock as any,
@@ -396,68 +286,53 @@ describe("Pipeline strict Sonnet 4.6 -> Auto-correction Sonnet -> Correction Ant
       }
     );
 
-    expect(callOrder).toEqual(["sonnet_draft", "sonnet_self_correction", "gemini_repair_and_verify", "sonnet_blind_review"]);
+    expect(callOrder).toEqual(["gemini_draft", "gemini_repair_and_verify"]);
+    expect(callSonnetMock).not.toHaveBeenCalled();
     expect(result.error).toBeUndefined();
-    expect(result.pipeline?.primaryModel).toBe("claude-sonnet-4-6");
-    expect(result.pipeline?.sonnetSelfCorrected).toBe(true);
+    expect(result.pipeline?.primaryModel).toBe("gemini-2.5-flash");
+    expect(result.pipeline?.sonnetSelfCorrected).toBe(false);
     expect(result.pipeline?.geminiRepaired).toBe(true);
-    expect(result.pipeline?.geminiModel).toBe("gemini-2.5-flash");
     expect(result.pipeline?.repairsApplied).toHaveLength(1);
-
     const block = result.block as ReviewedExamBlock;
     expect(block.items[0].correct).toEqual(["A"]);
-    expect(block.validation.differentModel).toBe(true);
     expect(validateReviewedExamBlock(block, spec, courseText)).toEqual([]);
   });
 
-  test("handleAuditExamAnnale utilise Sonnet 4.6 en priorité et Gemini 2.5 pour réparer un audit incomplet", async () => {
-    const sonnetAuditMock = vi.fn(async () => ({
-      data: { questionCount: 10, caseCount: 2, ignoredReason: null, formatCounts: {} },
-      provider: "sonnet-anthropic",
-      model: "claude-sonnet-4-6",
-      slotIndex: 1,
-      totalSlots: 5,
-    }));
-    const geminiRepairMock = vi.fn(async () => ({
+  test("handleAuditExamAnnale utilise Gemini 2.5 en priorité sans solliciter Claude", async () => {
+    const sonnetAuditMock = vi.fn();
+    const geminiAuditMock = vi.fn(async () => ({
       data: {
-        questionCount: 10,
-        caseCount: 2,
-        ignoredReason: null,
+        questionCount: 10, caseCount: 2, ignoredReason: null,
         formatCounts: { ELECTION: 6, GROUPAGE: 4 },
         lessonQcmCounts: { l1: { blocks: 2, qcm: 10, summary: "Cas complets" } },
       },
-      provider: "gemini-gemini",
-      model: "gemini-2.5-flash",
-      slotIndex: 1,
-      totalSlots: 1,
+      provider: "gemini-gemini", model: "gemini-2.5-flash", slotIndex: 1, totalSlots: 1,
     }));
 
     const out = await handleAuditExamAnnale(
       {
-        examTitle: "Annale UCAD",
-        subjectName: "Orthopédie",
+        examTitle: "Annale UCAD", subjectName: "Orthopédie",
         examText: "Question 1... Question 2... Cas clinique détaillé sur les fractures de jambe...",
         lessons: [{ id: "l1", title: "Fractures" }],
       },
       {
         callSonnetJson: sonnetAuditMock as any,
-        callGeminiJson: geminiRepairMock as any,
+        callGeminiJson: geminiAuditMock as any,
         getPoolSummary: () => ({ sonnetKeysCount: 5, geminiKeysCount: 1, hasOpenAiFallback: false }),
       }
     );
 
-    expect(sonnetAuditMock).toHaveBeenCalledTimes(1);
-    expect(geminiRepairMock).toHaveBeenCalledTimes(1);
+    expect(geminiAuditMock).toHaveBeenCalledTimes(1);
+    expect(sonnetAuditMock).not.toHaveBeenCalled();
     expect(out.formatCounts).toEqual({ ELECTION: 6, GROUPAGE: 4 });
     expect(out.audit.lessonQcmCounts.l1.qcm).toBe(10);
   });
 
-  test("handleVisionOcrExtract tente Sonnet 4.6 Vision en premier puis bascule vers Gemini 2.5 Vision", async () => {
-    const sonnetVisMock = vi.fn(async () => null);
-    const geminiVisMock = vi.fn(async () => ({
+  test("handleVisionOcrExtract tente Gemini 2.5 Vision en premier puis bascule vers Claude Vision", async () => {
+    const geminiVisMock = vi.fn(async () => null);
+    const sonnetVisMock = vi.fn(async () => ({
       extractedText: "--- PAGE 1 ---\nQCM 1. Quel signe...",
-      provider: "gemini-gemini",
-      model: "gemini-2.5-flash",
+      provider: "sonnet-anthropic", model: "claude-sonnet-4-6",
     }));
 
     const res = await handleVisionOcrExtract(
@@ -469,8 +344,8 @@ describe("Pipeline strict Sonnet 4.6 -> Auto-correction Sonnet -> Correction Ant
       }
     );
 
-    expect(sonnetVisMock).toHaveBeenCalledTimes(1);
     expect(geminiVisMock).toHaveBeenCalledTimes(1);
+    expect(sonnetVisMock).toHaveBeenCalledTimes(1);
     expect(res.extractedText).toContain("QCM 1.");
   });
 });
@@ -523,7 +398,7 @@ E. Thrombopénie constante
     ]);
   });
 
-  test("exclut l’annale du plan quand des questions du scan restent illisibles, sans tolérance de majorité", () => {
+  test("conserve les QCM lisibles d'une annale partiellement illisible (8/10) au lieu de l'exclure", () => {
     const rheumaLesson = buildLesson(
       "pr",
       "Polyarthrite rhumatoïde",
@@ -556,9 +431,10 @@ E. Aucune érosion visible radiologiquement`;
 
     const analysis = computeCorpusAnalysis("Rhumatologie", [rheumaLesson], [annale]);
     expect(analysis.exams[0].structureComplete).toBe(false);
-    expect(analysis.formatDistribution.ELECTION || 0).toBe(0);
-    expect(analysis.warnings.join(" ")).toContain("annale exclue du plan");
-    expect(() => buildExamDesign(analysis, [rheumaLesson.id])).toThrow("Aucune structure de QCM exploitable");
+    expect(analysis.exams[0].usableInDesign).toBe(true);
+    expect(analysis.formatDistribution.ELECTION).toBe(8);
+    expect(analysis.warnings.join(" ")).toContain("QCM valides intégrés au plan");
+    expect(buildExamDesign(analysis, [rheumaLesson.id]).totalQuestions).toBe(8);
   });
 
   test("récupère la structure via l’audit seulement si chaque énoncé est retrouvé mot pour mot (requestObservedQuestions)", async () => {
@@ -1035,5 +911,287 @@ Les nocicepteurs ne sont pas représentés dans l'aire somesthésique primaire
     const design = buildExamDesign(analysis, [rheumaLesson.id]);
     expect(design.totalQuestions).toBe(8);
     expect(design.formatCounts.JUMELAGE).toBe(2);
+  });
+
+  test("V4 anti-gaspillage : n'envoie jamais le cours en double dans cachedCoursePrefix et stoppe le pool sur JSON rejeté (HTTP 200)", async () => {
+    process.env.OPENROUTER_API_KEYS = "sk-or-v1-key-one-111111,sk-or-v1-key-two-222222,sk-or-v1-key-three-33333";
+    const courseBlob = "Le syndrome coronarien aigu associe douleur thoracique et sus-décalage ST. ".repeat(100);
+    let sentBody = "";
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      sentBody = String(init?.body || "");
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items: [] }) } }] }),
+        { status: 200 }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await callSonnet46Json({
+      systemPrompt: "sys",
+      userPrompt: `COURS :\n${courseBlob}\n\nGénère 1 QCM`,
+      cachedCoursePrefix: courseBlob,
+      validate: (p) => Array.isArray(p?.items) && p.items.length > 0,
+    });
+
+    expect(res).toBeNull();
+    // Arrêt immédiat sur la 1re clé quand HTTP 200 est rejeté par validate() (ne brûle pas les clés 2 et 3)
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Vérifie que le cours n'a pas été concaténé deux fois
+    const occurrences = sentBody.split("syndrome coronarien aigu").length - 1;
+    expect(occurrences).toBe(100);
+  });
+
+  test("V4 parseur sans A..E : gère puces Word PUA, colonnes, minuscules a..d, lignes multi-lignes non préfixées, QCM non numérotés et titres romains thématiques", () => {
+    const complexExam = `
+DISCIPLINE : RHUMATOLOGIE
+I. ARTHRITES SEPTIQUES ET MICROCRISTALLINES
+1. Concernant la crise de goutte aiguë (puces Word PUA et 2 colonnes) :
+\uf0b7 Début brutal nocturne au gros orteil          \uf0b7 Sensible à la colchicine
+\uf0b7 Microcristaux d'urate de sodium              \uf0b7 Toujours afébrile sans inflammation
+
+2. Quelle proposition décrit la chondrocalcinose (minuscules en ligne) ?
+a) Cristaux de pyrophosphate de calcium   b) Liseré calcique méniscal   c) Atteinte fréquente du genou   d) Guérison par allopurinol
+
+3. Concernant l'ostéomalacie carentielle (lignes non préfixées multi-lignes) :
+Défaut de minéralisation de la trame ostéoïde
+au niveau du squelette axial et périphérique
+Présence de stries de Looser-Milkman symétriques
+à la radiographie standard du bassin
+Hypocalcémie et hypophosphatémie avec élévation des phosphatases alcalines
+Hypercalcémie maligne constante d'emblée
+`;
+
+    const parsed = parseUniversalExamAnnale(complexExam, [], "Rhumatologie", new Map(), "Annale sans ABCDE.pdf");
+    expect(parsed.isOtherSubjectOnly).toBe(false);
+    expect(parsed.skippedNumbers).toEqual([]);
+    expect(parsed.questionCount).toBe(3);
+    expect(parsed.observedQuestions.map((q) => q.optionCount)).toEqual([4, 4, 4]);
+
+    const unnumberedBulleted = `
+Quelle anomalie caractérise la spondylarthrite ankylosante ?
+• Sacro-iliite bilatérale
+• Association fréquente à HLA-B27
+• Enésite calcanéenne
+• Atteinte exclusive des IPD
+
+Quels signes orientent vers une ostéomalacie ?
+• Stries de Looser-Milkman
+• Douleurs osseuses mécaniques
+• Hypophosphatémie
+• Hypercalcémie isolée
+`;
+    const parsedUnnumbered = parseUniversalExamAnnale(unnumberedBulleted, [], "Rhumatologie", new Map(), "TD sans numeros.pdf");
+    expect(parsedUnnumbered.questionCount).toBe(2);
+    expect(parsedUnnumbered.observedQuestions.map((q) => q.optionCount)).toEqual([4, 4]);
+  });
+
+  test("Sprint 1 forensique : corrige QCM 12+ELECTION, EC sans chiffre, verrou Hématologie->Maladies Systémiques, débruitage filigranes et déduplication intra-PDF", () => {
+    const lupusLesson = buildLesson(
+      "lupus",
+      "Lupus érythémateux systémique",
+      "Le lupus érythémateux systémique associe anémie hémolytique auto-immune, anticorps anti-ADN natifs, atteinte rénale glomérulaire et traitement par corticoïdes et hydroxychloroquine.".repeat(6),
+      2000,
+      "Maladies Systémiques"
+    );
+
+    // 1. Verrou d'isolation strict : une épreuve 100% Hématologie avec mots partagés (anémie, corticoïdes) est rejetée
+    const hematoOnlyExam = `
+Module : Hématologie
+QCM 1. L'anémie hémolytique auto-immune sensible aux corticoïdes se caractérise par :
+A. Réticulocytes élevés
+B. Haptoglobine effondrée
+C. Test de Coombs direct positif
+D. Bilirubine libre augmentée
+E. Microcytose isolée
+`;
+    const parsedHemato = parseUniversalExamAnnale(hematoOnlyExam, [lupusLesson], "Maladies Systémiques", new Map(), "Exam Hemato 2020.pdf");
+    expect(parsedHemato.isOtherSubjectOnly).toBe(true);
+    expect(parsedHemato.questionCount).toBe(0);
+
+    // 2. EC sans chiffre + Maladies Systémiques sur 2 lignes + QCM 12 suivi d'ELECTION/CENSURE sur ligne suivante + filigranes + OCR OCM/CM + page dupliquée + faux positif 120
+    const realWorldUcadExam = `
+HMOUDYA CORP.
+1 sur 7
+Fermer Zoom automatique
+Module : Hématologie
+QCM 1. Quel est le marqueur de carence martiale ?
+A. Ferritine basse
+B. CRP élevée
+C. VGM élevé
+D. Réticulocytes élevés
+
+EC Maladies de système
+Maladies
+Systémiques
+HMOUDYA CORP.
+OCM 12
+ELECTION
+Concernant le lupus érythémateux systémique, quelle proposition est exacte ?
+A. Anticorps anti-ADN natifs spécifiques
+B. Toujours épargne le rein
+C. Jamais de photosensibilité
+D. Absence de cytopénie
+
+HMOUDYA CORP.
+CM 13
+CENSURE
+Parmi ces affirmations sur la sclérodermie systémique, laquelle est fausse ?
+A. Phénomène de Raynaud fréquent
+B. Anticorps anti-Scl70 possibles
+C. Atteinte œsophagienne classique
+D. Guérison spontanée en 48 heures
+
+HMOUDYA CORP.
+QCM 12
+ELECTION
+Concernant le lupus érythémateux systémique, quelle proposition est exacte ?
+A. Anticorps anti-ADN natifs spécifiques
+B. Toujours épargne le rein
+C. Jamais de photosensibilité
+D. Absence de cytopénie
+
+120. Calcémie corrigée normale inférieure à 105 mg/L dans les diapositives de rappel
+• Rappel diapo sans options A-E
+`;
+    const denoised = denoiseExamText(realWorldUcadExam);
+    expect(denoised).not.toContain("HMOUDYA CORP");
+    expect(denoised).not.toContain("Fermer Zoom automatique");
+    expect(denoised).toContain("QCM 12");
+    expect(denoised).toContain("QCM 13");
+
+    const parsedSys = parseUniversalExamAnnale(realWorldUcadExam, [lupusLesson], "Maladies Systémiques", new Map(), "Exam UCAD MS 2021.pdf");
+    expect(parsedSys.isOtherSubjectOnly).toBe(false);
+    expect(parsedSys.skippedNumbers).toEqual([]);
+    // QCM 12 (dupliqué -> 1 seule fois) + QCM 13 (Q1 Hématologie isolé hors section, 120 filtré)
+    expect(parsedSys.questionCount).toBe(2);
+    expect(parsedSys.formatCounts.ELECTION).toBe(1);
+    expect(parsedSys.formatCounts.CENSURE).toBe(1);
+  });
+
+  test("Sprint 1 caching & reasoning : plafonne thinkingConfig/reasoning et active cache_control ephemeral sur OpenRouter sans dupliquer le cours", async () => {
+    expect(buildGeminiThinkingConfig("gemini-2.5-flash", "LOW")).toEqual({ thinkingBudget: 512 });
+    expect(buildGeminiThinkingConfig("gemini-2.5-flash", "MEDIUM")).toEqual({ thinkingBudget: 1024 });
+    expect(buildGeminiThinkingConfig("gemini-3.1-flash-lite", "LOW")).toEqual({ thinkingLevel: "LOW" });
+    expect(buildOpenRouterReasoningConfig("google/gemini-2.5-flash", "LOW")).toEqual({ max_tokens: 512, exclude: true });
+
+    process.env.OPENROUTER_API_KEY = "sk-or-v1-cache-test-key-123456";
+    let sentPayload: any = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        sentPayload = JSON.parse(String(init?.body || "{}"));
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify({ ok: true }) } }] }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const longCourse = "Cours de maladies systémiques sur le lupus érythémateux disséminé et les vascularites. ".repeat(40);
+    const res = await callGemini25Json({
+      systemPrompt: "Système docimologique statique. ".repeat(40),
+      userPrompt: "Génère 3 QCM selon le plan.",
+      cachedCoursePrefix: longCourse,
+      sessionId: "eb_test_sticky",
+      thinkingLevel: "LOW",
+    });
+
+    expect(res?.data).toEqual({ ok: true });
+    expect(sentPayload.user).toBe("eb_test_sticky");
+    expect(sentPayload.reasoning).toEqual({ max_tokens: 512, exclude: true });
+    expect(sentPayload.messages[0].content[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(sentPayload.messages[1].content[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(sentPayload.messages[1].content[1].text).toContain("Génère 3 QCM");
+  });
+
+  test("Sprint 2 & 3 : Matrice Atomique, Empreinte Cognitive 6 axes, Linter NBME (biais longueur/clang/absolus) et mélange serveur des options", () => {
+    const lupusLesson = buildLesson(
+      "lupus_s2",
+      "Lupus érythémateux systémique",
+      `Critère diagnostique majeur : anticorps anti-ADN natifs et anti-Sm très spécifiques.
+      Seuil biologique : protéinurie > 0,5 g/24h et ferritine < 30 ng/mL en cas de carence martiale.
+      Contrairement à la polyarthrite rhumatoïde, l'atteinte articulaire est non érosive.
+      Attention exception : contre-indiqué d'utiliser les œstrogènes forts en poussée évolutive.
+      La néphropathie lupique entraîne une glomérulonéphrite par dépôts de complexes immuns.`,
+      1800,
+      "Maladies Systémiques"
+    );
+    const matrix = extractAtomicKnowledgeMatrixLocal(lupusLesson);
+    expect(matrix.concepts[0].thresholds.length).toBeGreaterThanOrEqual(1);
+    expect(matrix.concepts[0].differentials.length).toBeGreaterThanOrEqual(1);
+    expect(matrix.concepts[0].exceptions.length).toBeGreaterThanOrEqual(1);
+    expect(matrix.concepts[0].causalLinks.length).toBeGreaterThanOrEqual(1);
+    expect(matrix.compactPromptSummary).toContain("Seuils");
+
+    const fp = buildCognitiveExamFingerprint(
+      [
+        { number: 1, format: "CENSURE", optionCount: 5, inCase: true, stem: "Devant ce tableau, quelle conduite est fausse ?", sourceTitle: "Exam", optionTexts: ["Option courte", "Option deux", "Option trois", "Option quatre", "Option cinq"] },
+        { number: 2, format: "GROUPAGE", optionCount: 5, inCase: false, stem: "Mécanisme physiopathologique :", sourceTitle: "Exam", optionTexts: ["Assertion un", "Assertion deux"] },
+      ],
+      "A=1+2+3 B=1+3 C=2+4 D=4 E=autre",
+      true,
+      3.5,
+      ["Devant ce tableau, quelle conduite est fausse ?"]
+    );
+    expect(fp.trapMechanisms.some((t) => t.includes("Censure"))).toBe(true);
+    expect(fp.trapMechanisms.some((t) => t.includes("Groupage"))).toBe(true);
+    expect(fp.bloomDistribution.L3_application + fp.bloomDistribution.L2_comprehension + fp.bloomDistribution.L4_synthesis + fp.bloomDistribution.L1_recall).toBe(100);
+
+    // Linter NBME détecte biais de longueur > 1.45x + absolus
+    const biasedDraft = {
+      kind: "STANDALONE" as const,
+      header: "Série test NBME",
+      items: [
+        {
+          format: "ELECTION" as const,
+          stem: "Concernant la glomérulonéphrite lupique proliférative, quelle proposition est exacte ?",
+          options: [
+            { letter: "A", text: "La glomérulonéphrite lupique proliférative nécessite habituellement une biopsie rénale pour préciser la classe histologique et guider le traitement immunosuppresseur intensif." },
+            { letter: "B", text: "Elle guérit toujours seule." },
+            { letter: "C", text: "Elle est jamais protéinurique." },
+            { letter: "D", text: "Elle épargne toujours le rein." },
+          ],
+          correct: ["A"],
+          explanation: "La réponse A est exacte d'après le cours.",
+        },
+      ],
+    };
+    const lintRes = lintExamBlockNbme(biasedDraft);
+    expect(lintRes.passed).toBe(false);
+    expect(lintRes.issues.some((i) => i.code === "LENGTH_BIAS")).toBe(true);
+    expect(lintRes.issues.some((i) => i.code === "CLANG_CUE")).toBe(true);
+    expect(lintRes.issues.some((i) => i.code === "ABSOLUTE_DISTRACTOR")).toBe(true);
+
+    // Mélange aléatoire serveur synchronise options, correct, optionVerdicts et explication
+    const reviewed = {
+      ...biasedDraft,
+      validation: {
+        version: 1 as const,
+        status: "passed" as const,
+        differentModel: true,
+        items: [
+          {
+            index: 0,
+            answerable: true,
+            unambiguous: true,
+            correct: ["A"],
+            explanation: "La réponse A est exacte.",
+            optionVerdicts: [
+              { letter: "A", isTrue: true, reason: "Proposition A vraie", sourceQuote: "biopsie rénale" },
+              { letter: "B", isTrue: false, reason: "Faux", sourceQuote: "biopsie rénale" },
+              { letter: "C", isTrue: false, reason: "Faux", sourceQuote: "biopsie rénale" },
+              { letter: "D", isTrue: false, reason: "Faux", sourceQuote: "biopsie rénale" },
+            ],
+          },
+        ],
+      },
+    };
+    const shuffled = shuffleBlockOptionsServerSide(reviewed, 42);
+    const newCorrectLetter = shuffled.items[0].correct[0];
+    const matchingOpt = shuffled.items[0].options.find((o) => o.letter === newCorrectLetter);
+    expect(matchingOpt?.text).toContain("biopsie rénale");
+    expect(shuffled.validation.items[0].correct).toEqual([newCorrectLetter]);
+    expect(shuffled.validation.items[0].optionVerdicts.find((v) => v.letter === newCorrectLetter)?.isTrue).toBe(true);
+    expect(shuffled.items[0].explanation).toContain(`réponse ${newCorrectLetter}`);
   });
 });

@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import AskMor from "./AskMor";
 import { safeText, safeTextArray } from "@/lib/textUtils";
 import { useGamificationContext } from "@/components/gamification/GamificationProvider";
+import { recordStudyAction } from "@/hooks/useGamification";
 import { ShareResults } from "@/components/ShareResults";
 import { shuffleQuiz } from "@/lib/quizShuffle";
 import { motion, AnimatePresence } from "framer-motion";
@@ -123,10 +124,9 @@ const Quiz = () => {
   const [expandedAnswers, setExpandedAnswers] = useState<{ [key: number]: boolean }>({});
   const { recordQuizCompletion } = useGamificationContext();
 
-  // Gamification & Carousel States
+  // Progression & Carousel States
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showExplanation, setShowExplanation] = useState(false);
-  const [scoreELO, setScoreELO] = useState(2150);
   const [streak, setStreak] = useState(0);
 
   useEffect(() => {
@@ -230,21 +230,24 @@ const Quiz = () => {
     setShowExplanation(true);
     const question = questions[currentIndex];
     const isCorrect = currentSel.length === question.correct.length && currentSel.every(a => question.correct.includes(a));
+    recordStudyAction({
+      type: "qcm_answer",
+      correct: isCorrect,
+      isInfiniteMode: false,
+      subjectKey: course?.title,
+    });
     
     if (isCorrect) {
       uiAudio.playSuccessChime();
       setStreak(prev => prev + 1);
-      setScoreELO(prev => prev + 25);
-      sonnerToast.success("Justesse Clinique !", {
-        description: "+25 ELO. Votre raisonnement est solide.",
-        icon: <Trophy className="h-5 w-5 text-amber-500" />
+      sonnerToast.success("Réponse exacte", {
+        description: "Raisonnement clinique validé.",
       });
     } else {
       uiAudio.playError();
       setStreak(0);
-      setScoreELO(prev => prev - 15);
-      sonnerToast.error("Erreur de Diagnostic.", {
-        description: "-15 ELO. L'analyse de l'Agent MOR est recommandée."
+      sonnerToast.error("Réponse incorrecte", {
+        description: "Consultez la correction détaillée ci-dessous.",
       });
     }
   };
@@ -297,7 +300,7 @@ const Quiz = () => {
     } catch (error) { console.error("Error saving:", error); }
 
     const percentage = (correct / total) * 100;
-    const popupMessage = percentage >= 80 ? "Diagnostic parfait, excellent raisonnement clinique !" : percentage >= 60 ? "Solide, mais des détails vous échappent." : percentage >= 40 ? "Des révisions approfondies sont nécessaires." : "Alerte Rouge. Reprenez le cours d'urgence.";
+    const popupMessage = percentage >= 80 ? "Excellent raisonnement clinique !" : percentage >= 60 ? "Solide, quelques notions restent à consolider." : percentage >= 40 ? "Des révisions ciblées sont recommandées." : "Reprenez les notions clés du cours avant de relancer la série.";
     const popupType = percentage >= 80 ? "celebration" : percentage >= 40 ? "encouragement" : "tip";
     setMorPopup({ message: popupMessage, type: popupType as any, visible: true });
     setTimeout(() => setMorPopup(prev => ({ ...prev, visible: false })), 6000);
@@ -392,8 +395,8 @@ const Quiz = () => {
               <Button onClick={() => window.location.reload()} className="h-14 rounded-full bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 text-[#111111] dark:text-white font-bold uppercase tracking-widest text-xs hover:bg-[#FAFAF8] dark:hover:bg-[#0E0E0C] transition-all">
                 Refaire l'Épreuve
               </Button>
-              <Button onClick={() => navigate("/dashboard")} className="h-14 rounded-full bg-[#111111] dark:bg-white text-white dark:text-[#111111] font-bold uppercase tracking-widest text-xs hover:bg-[#5B21B6] transition-all shadow-xl">
-                Quitter l'arène
+              <Button onClick={() => navigate("/dashboard")} className="h-12 rounded-xl bg-foreground text-background font-semibold text-sm hover:opacity-90 transition-all">
+                Retour au tableau de bord
               </Button>
             </div>
           </div>
@@ -428,84 +431,61 @@ const Quiz = () => {
   const morVariants = { hidden: { x: "100%" }, visible: { x: 0, transition: { type: "spring" as const, stiffness: 300, damping: 30 } } };
 
   return (
-    <div className="min-h-screen bg-transparent text-[#111111] dark:text-[#F4F4F2] font-sans selection:bg-[#5B21B6]/30 transition-colors duration-500">
-      
-      {/* ─── INJECTION CSS POUR LA VAGUE ANIMÉE (Niveau 40/40) ─── */}
-      <style dangerouslySetInnerHTML={{__html: `
-        @keyframes nebula-wave {
-          0% { background-position: 0% 50%; }
-          50% { background-position: 100% 50%; }
-          100% { background-position: 0% 50%; }
-        }
-        .bg-nebula-header {
-          /* Dégradé mouvant : Noir profond, Violet Hippocampus, Rose Magenta, Noir */
-          background: linear-gradient(-45deg, #050505, #5B21B6, #EC4899, #050505);
-          background-size: 300% 300%;
-          animation: nebula-wave 12s ease infinite;
-        }
-      `}} />
-
-      {/* ─── HEADER FIXE (La Nébuleuse Animée) ─── */}
-      <div className="sticky top-0 z-50 bg-nebula-header shadow-[0_10px_30px_-10px_rgba(91,33,182,0.4)] border-b border-white/10">
-        <div className="max-w-[1500px] mx-auto px-6 h-24 flex items-center justify-between">
-          
-          {/* Section Gauche : Logo & Titre (En blanc pour le contraste) */}
-          <div className="flex items-center gap-4">
-            <div className="bg-white/10 backdrop-blur-md p-3 rounded-xl border border-white/20 shadow-inner">
-              <Zap className="h-5 w-5 text-white" />
+    <div className="min-h-screen bg-background text-foreground font-sans transition-colors duration-300">
+      {/* En-tête calme Quiet Chrome */}
+      <header className="sticky top-0 z-40 bg-background/90 backdrop-blur-xl border-b border-border/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-secondary border border-border flex items-center justify-center shrink-0">
+              <GraduationCap className="h-4 w-4 text-primary" />
             </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-white drop-shadow-md">QCM Arena.</h1>
-              <p className="text-[10px] font-black uppercase tracking-widest text-white/70 max-w-[200px] md:max-w-[400px] truncate">{course.title}</p>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-foreground truncate">
+                {course.title}
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                Passation QCM · Question {currentIndex + 1} sur {questions.length}
+              </p>
             </div>
           </div>
 
-          {/* Section Droite : Statistiques & Action */}
-          <div className="flex items-center gap-6">
-            
-            {/* Le bloc Stats en Verre Sablé (Contraste parfait avec la vague) */}
-            <div className="hidden md:flex items-center gap-8 px-8 py-3 bg-white/15 backdrop-blur-2xl rounded-full border border-white/30 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)]">
-              <div className="text-center">
-                <span className="text-[9px] font-black uppercase tracking-widest text-white/70 drop-shadow-sm">Score ELO</span>
-                <p className="text-xl font-medium tracking-tight text-white drop-shadow-md">{scoreELO}</p>
+          <div className="flex items-center gap-4 shrink-0">
+            <div className="hidden md:flex items-center gap-5 px-4 py-1.5 rounded-xl bg-secondary/70 border border-border/80 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">Série</span>
+                <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{streak}</span>
               </div>
-              <div className="w-px h-8 bg-white/20" />
-              <div className="text-center">
-                <span className="text-[9px] font-black uppercase tracking-widest text-white/70 drop-shadow-sm">Série</span>
-                <p className="text-xl font-medium tracking-tight text-emerald-400 drop-shadow-md flex items-center justify-center gap-1">
-                  {streak}<Star className="h-3 w-3 fill-emerald-400 text-emerald-400" />
-                </p>
-              </div>
-              <div className="w-px h-8 bg-white/20" />
-              <div className="text-center">
-                <span className="text-[9px] font-black uppercase tracking-widest text-white/70 drop-shadow-sm">Chrono</span>
-                <p className="text-xl font-mono font-medium tracking-tight text-white drop-shadow-md">{formatTime(timeElapsed)}</p>
+              <div className="w-px h-4 bg-border" />
+              <div className="flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="font-mono font-semibold text-foreground">{formatTime(timeElapsed)}</span>
               </div>
             </div>
-            
-            {/* Le Bouton Soumettre : Blanc pur massif (Luxe et Lisibilité) */}
+
             {showExplanation ? (
-              <button 
+              <button
+                type="button"
                 onClick={goToNextQuestion}
-                className="h-14 px-10 rounded-full bg-white text-[#111111] font-black uppercase tracking-widest text-xs hover:bg-gray-100 hover:scale-105 transition-all duration-300 shadow-[0_0_20px_rgba(255,255,255,0.3)]"
+                className="h-9 px-4 rounded-xl bg-foreground text-background text-xs font-semibold hover:opacity-90 transition-opacity"
               >
-                {currentIndex < questions.length - 1 ? "Question Suivante" : "Terminer"}
+                {currentIndex < questions.length - 1 ? "Question suivante →" : "Terminer"}
               </button>
             ) : (
-              <button 
-                onClick={submitAnswer} 
+              <button
+                type="button"
+                onClick={submitAnswer}
                 disabled={!(selectedAnswers[currentIndex]?.length > 0)}
-                className="h-14 px-10 rounded-full bg-white text-[#111111] font-black uppercase tracking-widest text-xs hover:bg-gray-100 hover:scale-105 transition-all duration-300 shadow-[0_0_20px_rgba(255,255,255,0.3)] disabled:opacity-50 disabled:hover:scale-100"
+                className="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 transition-opacity disabled:opacity-45"
               >
-                Soumettre
+                Valider
               </button>
             )}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* ─── LE COEUR DE LA PAGE (Structure Volumétrique) ─── */}
-      <div className="max-w-[1500px] mx-auto px-6 pt-36 pb-40 grid lg:grid-cols-12 gap-10 items-start relative z-10">
+      {/* Corps de la passation */}
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-24 grid lg:grid-cols-12 gap-8 items-start relative z-10">
         
         {/* =========================================================
             COLONNE GAUCHE (8/12) : LA CARTE QCM (Cadrage Bleu-Violet)
@@ -692,11 +672,9 @@ const Quiz = () => {
                   className="overflow-hidden mt-12 pt-10 border-t border-black/5 dark:border-white/5"
                 >
                   <div className="space-y-6">
-                    <div className="flex justify-between items-center bg-transparent border border-black/5 dark:border-white/5 rounded-full p-2 pl-6">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-[#888888]">Justification Clinique</span>
-                        <div className="flex gap-1.5">
-                            <span className="px-3 py-1 bg-white dark:bg-[#161614] shadow-sm rounded-md text-[9px] font-black uppercase tracking-widest text-[#111111] dark:text-white">Confiance: 5/5 ⭐</span>
-                        </div>
+                    <div className="flex justify-between items-center bg-secondary/40 border border-border/70 rounded-xl px-4 py-2.5">
+                        <span className="text-xs font-semibold text-foreground">Correction clinique</span>
+                        <span className="text-xs font-medium text-muted-foreground">Basée sur le cours</span>
                     </div>
                     
                     <div className="font-serif text-lg leading-relaxed text-[#111111] dark:text-[#F4F4F2]">

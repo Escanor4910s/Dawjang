@@ -46,7 +46,7 @@ export const CollisionFreeQcmHeader: React.FC<{
       <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
         <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
         <span>
-          Studio docimologique • Classique, Censure, Groupage, Jumelage & Association
+          Formats d'examen · Classique, Censure, Groupage, Jumelage & Association
         </span>
       </div>
 
@@ -146,14 +146,14 @@ export const DualMassUploadMimicryStudio: React.FC<{
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-xl bg-primary/15 text-primary text-xs font-extrabold flex items-center justify-center">
-                  A
+                  <FileText className="w-4 h-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-bold text-foreground">
-                    Pôle A — Supports de Cours (Upload de masse)
+                    Supports de cours
                   </h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    Sélectionnez un ou plusieurs cours simultanément (PDF, DOCX, TXT).
+                  <p className="text-xs text-muted-foreground">
+                    Importez un ou plusieurs supports de cours (PDF, DOCX, PPTX, TXT).
                   </p>
                 </div>
               </div>
@@ -238,14 +238,14 @@ export const DualMassUploadMimicryStudio: React.FC<{
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-xl bg-primary text-primary-foreground text-xs font-extrabold flex items-center justify-center">
-                  B
+                  <GraduationCap className="w-4 h-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-bold text-foreground">
-                    Pôle B — Annales & Examens (Upload de masse)
+                    Calibrer sur des annales
                   </h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    L’IA clone les types de QCM, la difficulté et la syntaxe des profs.
+                  <p className="text-xs text-muted-foreground">
+                    Adapte le style des questions, la sélectivité et les formats à vos annales.
                   </p>
                 </div>
               </div>

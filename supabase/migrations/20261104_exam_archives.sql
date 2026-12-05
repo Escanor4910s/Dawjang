@@ -16,13 +16,16 @@ create index if not exists idx_drive_archives_lookup
 
 alter table public.drive_exam_archives enable row level security;
 
-create policy "Allow read for all users on drive_exam_archives"
+drop policy if exists "Allow all on drive_exam_archives" on public.drive_exam_archives;
+drop policy if exists "Allow read for all users on drive_exam_archives" on public.drive_exam_archives;
+drop policy if exists "auth_users_read_drive_archives" on public.drive_exam_archives;
+
+create policy "auth_users_read_drive_archives"
   on public.drive_exam_archives for select
+  to authenticated
   using (true);
 
-create policy "Allow all on drive_exam_archives"
-  on public.drive_exam_archives for all
-  using (true);
+revoke select, insert, update, delete on public.drive_exam_archives from anon;
 
 -- Données initiales extraites du Google Drive (Compartiments L1 à M2)
 insert into public.drive_exam_archives (niveau, semestre, matiere, type_doc, titre, contenu_extrait, pieges_extraits)

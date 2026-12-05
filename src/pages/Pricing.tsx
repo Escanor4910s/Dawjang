@@ -1,173 +1,127 @@
 // src/pages/Pricing.tsx
-import React, { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+// Page publique /tarifs — consomme EXCLUSIVEMENT src/config/pricingCatalog.ts.
+// Aucun paiement simulé localStorage : redirige vers /auth si déconnecté,
+// sinon ouvre ChariowCheckoutModal (redirection serveur vérifiée).
+
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  Check,
   ArrowRight,
-  Sparkles,
+  Check,
+  Lock,
   ShieldCheck,
-  Clock,
-  TrendingUp,
+  Sparkles,
+  Zap,
 } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import {
-  UserAvatar,
-  PlanTierIconBadge,
-  getStoredUserStats,
-  USER_GAMIFICATION_KEY,
-} from "@/components/UserAvatar";
+import { PlanTierIconBadge, UserAvatar } from "@/components/UserAvatar";
 import {
   DawJangDragonIcon,
   DawJangWordmark,
 } from "@/components/landing/HippocampusLogo";
+import { ChariowCheckoutModal } from "@/components/checkout/ChariowCheckoutModal";
 import {
-  UNIFIED_DAWJANG_PLANS,
-  UnifiedPlanDefinition,
-} from "./Subscription";
-import { getSavedStudentProfile, saveStudentProfile } from "@/lib/studentProfile";
-import { useToast } from "@/hooks/use-toast";
+  COMPARISON_MATRIX_ROWS,
+  CREDIT_PACK_OFFER,
+  PRICING_CATALOG,
+  PRICING_PLAN_CARDS,
+  computeSemesterSavings,
+  formatXof,
+  getMaxSemesterDiscountPercent,
+  isPaidSku,
+  type PaidSku,
+} from "@/config/pricingCatalog";
+import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
-
-const COMPARISON_ROWS = [
-  {
-    feature: "Sceau distinctif sur le profil et la Carte Membre",
-    napoleon: "Étoile Impériale",
-    taoiste: "Diamant",
-    initie: "Boussole",
-  },
-  {
-    feature: "Durée du forfait & Jours d'intérêts offerts",
-    napoleon: "365 jours (+35 j d'intérêts)",
-    taoiste: "180 jours (+15 j d'intérêts)",
-    initie: "30 jours (+3 j d'intérêts)",
-  },
-  {
-    feature: "Importation de cours et d'annales en masse",
-    napoleon: "Illimitée + Prioritaire",
-    taoiste: "Illimitée",
-    initie: "Unitaire",
-  },
-  {
-    feature: "Génération QCM IA (Censure, Groupage, Jumelage, Association)",
-    napoleon: "Les 6 formats IA",
-    taoiste: "Les 6 formats IA",
-    initie: "Manuel",
-  },
-  {
-    feature: "Mimétisme du style des professeurs (Banque d'annales)",
-    napoleon: "Haute capacité (2 500 cr.)",
-    taoiste: "Inclus (600 cr.)",
-    initie: "—",
-  },
-  {
-    feature: "Calculateur de Probabilités & Ciblage de fin de semestre",
-    napoleon: "Complet",
-    taoiste: "Complet",
-    initie: "Aperçu",
-  },
-  {
-    feature: "Liberté de résiliation ou pause d'abonnement",
-    napoleon: "En 1 clic (jours conservés)",
-    taoiste: "En 1 clic (jours conservés)",
-    initie: "Sans engagement",
-  },
-];
 
 export default function Pricing() {
   const navigate = useNavigate();
-  const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const [billingCycle, setBillingCycle] = useState<"monthly" | "semester">(
     "semester"
   );
-  const [selectedOffer, setSelectedOffer] =
-    useState<UnifiedPlanDefinition | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [payMethod, setPayMethod] = useState<"wave" | "om" | "card">("wave");
+  const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("+221 77 ");
+  const [selectedSku, setSelectedSku] = useState<PaidSku | null>(null);
+  const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+
+  const maxDiscount = useMemo(() => getMaxSemesterDiscountPercent(), []);
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    const prof = getSavedStudentProfile();
-    setFullName(prof.fullName || "");
-    setEmail(prof.email || "");
-    setPhone(prof.phone || "+221 77 ");
+    let mounted = true;
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!mounted) return;
+      setSessionEmail(session?.user?.email ?? null);
+      setAuthChecked(true);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      setSessionEmail(session?.user?.email ?? null);
+      setAuthChecked(true);
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
-  const handleChooseOffer = (offer: UnifiedPlanDefinition) => {
-    if (offer.tier === "STD") {
-      localStorage.setItem("dawjang_active_plan_tier", "STD");
-      window.dispatchEvent(new CustomEvent("hippocampus-stats-updated"));
-      toast({
-        title: "Plan Initié activé",
-        description: "Votre emblème Boussole est actif sur votre profil.",
-      });
-      navigate("/dashboard");
+  // Ouvre automatiquement la modale si retour depuis /auth?next=/tarifs&sku=...
+  useEffect(() => {
+    if (!authChecked) return;
+    const skuParam = searchParams.get("sku");
+    if (!skuParam || !isPaidSku(skuParam)) return;
+
+    if (sessionEmail) {
+      if (skuParam.endsWith("_monthly")) setBillingCycle("monthly");
+      if (skuParam.endsWith("_semester")) setBillingCycle("semester");
+      setSelectedSku(skuParam);
+      setCheckoutModalOpen(true);
+
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("sku");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [authChecked, sessionEmail, searchParams, setSearchParams]);
+
+  const handleSelectPlan = async (sku: string) => {
+    if (sku === "gratuit") {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      navigate(session ? "/dashboard" : "/auth");
       return;
     }
-    setSelectedOffer(offer);
-    setModalOpen(true);
-  };
 
-  const handleActivateOffer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedOffer) return;
+    if (!isPaidSku(sku)) return;
 
-    const currentProf = getSavedStudentProfile();
-    saveStudentProfile({
-      ...currentProf,
-      fullName: fullName.trim() || currentProf.fullName,
-      email: email.trim() || currentProf.email,
-      phone: phone.trim() || currentProf.phone,
-    });
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
 
-    const durationToAdd =
-      billingCycle === "monthly"
-        ? selectedOffer.monthlyDurationDays
-        : selectedOffer.cycleDurationDays;
-    const bonusDays =
-      billingCycle === "monthly"
-        ? Math.max(1, Math.round(selectedOffer.interestBonusDays / 3))
-        : selectedOffer.interestBonusDays;
+    if (!session?.user) {
+      navigate(`/auth?next=/tarifs&sku=${encodeURIComponent(sku)}`);
+      return;
+    }
 
-    const stats = getStoredUserStats();
-    const safeCredits = Number.isFinite(Number(stats.credits)) ? Number(stats.credits) : 0;
-    const nextStats = {
-      ...stats,
-      isPremium: true,
-      credits: safeCredits + selectedOffer.creditsIncluded,
-      daysRemaining: durationToAdd + bonusDays,
-    };
-
-    localStorage.setItem("dawjang_active_plan_tier", selectedOffer.tier);
-    localStorage.setItem(USER_GAMIFICATION_KEY, JSON.stringify(nextStats));
-    window.dispatchEvent(new CustomEvent("hippocampus-stats-updated"));
-    window.dispatchEvent(new CustomEvent("hippocampus-profile-updated"));
-
-    setModalOpen(false);
-    toast({
-      title: `${selectedOffer.name} activé !`,
-      description: `${durationToAdd} jours + ${bonusDays} jours d'intérêts offerts et +${selectedOffer.creditsIncluded} crédits IA synchronisés.`,
-    });
-    navigate("/subscription");
+    setSessionEmail(session.user.email ?? null);
+    setSelectedSku(sku);
+    setCheckoutModalOpen(true);
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#FAF9F5] dark:bg-[#111110] text-[#141413] dark:text-[#F5F3EE] selection:bg-primary/20 selection:text-primary">
-      <header className="sticky top-0 z-50 border-b border-[#E5E2DC] dark:border-white/10 bg-[#FAF9F5]/90 dark:bg-[#111110]/90 backdrop-blur-xl py-3.5">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 flex items-center justify-between gap-4">
+    <div className="min-h-screen w-full bg-[#FAF8F5] dark:bg-[#111110] text-[#141312] dark:text-[#FAF8F5] selection:bg-[#C96442]/20 selection:text-[#C96442]">
+      {/* Header éditorial épuré */}
+      <header className="sticky top-0 z-50 border-b border-[#E6E1D9] dark:border-white/10 bg-[#FAF8F5]/92 dark:bg-[#111110]/92 backdrop-blur-xl py-3.5">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 flex items-center justify-between gap-4">
           <Link
             to="/"
             className="group inline-flex items-center gap-2.5 focus:outline-none"
@@ -181,21 +135,21 @@ export default function Pricing() {
             </div>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-1 rounded-full border border-border bg-card/80 px-2 py-1">
+          <nav className="hidden md:flex items-center gap-1 rounded-full border border-[#E5E0D8] dark:border-white/12 bg-white/85 dark:bg-[#1A1917] px-2 py-1">
             <Link
               to="/"
-              className="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+              className="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-[#5E5B55] dark:text-white/70 hover:text-[#141312] dark:hover:text-white transition-colors"
             >
-              ← Page d'accueil
+              ← Accueil
             </Link>
-            <span className="rounded-full bg-primary/12 px-3.5 py-1.5 text-[13px] font-semibold text-primary">
-              Plans & Emblèmes
+            <span className="rounded-full bg-[#C96442]/12 px-3.5 py-1.5 text-[13px] font-semibold text-[#C96442]">
+              Tarifs & Formules
             </span>
             <Link
               to="/subscription"
-              className="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+              className="rounded-full px-3.5 py-1.5 text-[13px] font-medium text-[#5E5B55] dark:text-white/70 hover:text-[#141312] dark:hover:text-white transition-colors"
             >
-              Gérer mon abonnement
+              Ma souscription
             </Link>
           </nav>
 
@@ -206,95 +160,102 @@ export default function Pricing() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-5 sm:px-8 py-16 space-y-20">
+      <main className="max-w-6xl mx-auto px-5 sm:px-8 py-14 sm:py-20 space-y-16">
+        {/* En-tête + Sélecteur Mensuel / Semestriel */}
         <section className="text-center max-w-3xl mx-auto space-y-5">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3.5 py-1.5 text-[12px] font-semibold text-primary">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#C96442]/30 bg-[#C96442]/8 px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#C96442]">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>TROIS PHILOSOPHIES DE TRAVAIL • DURÉE & JOURS D'INTÉRÊTS GARANTIS</span>
+            <span>GRILLE OFFICIELLE · ACTIVATION SERVEUR INSTANTANÉE</span>
           </div>
 
-          <h1 className="font-serif text-4xl sm:text-6xl text-foreground tracking-tight leading-[1.06]">
-            Plan Napoléon, Plan Taoïste ou Plan Initié.
+          <h1 className="font-serif text-4xl sm:text-5xl lg:text-[54px] font-normal tracking-tight leading-[1.06] text-[#141312] dark:text-[#FAF8F5]">
+            Une grille tarifaire claire, calibrée pour votre semestre.
           </h1>
 
-          <p className="text-[16px] text-muted-foreground leading-relaxed">
-            Choisissez votre doctrine d'étude. L'icône de votre plan s'inscrit
-            instantanément sur votre profil et sur votre{" "}
-            <strong className="text-foreground">Carte Membre</strong>, avec
-            possibilité de résilier en un clic à tout moment.
+          <p className="text-[15.5px] text-[#5E5B55] dark:text-white/65 leading-relaxed max-w-2xl mx-auto">
+            Commencez gratuitement sur le Plan Initié, puis passez à{" "}
+            <strong className="font-semibold text-[#141312] dark:text-white">
+              Taoïste
+            </strong>{" "}
+            ou{" "}
+            <strong className="font-semibold text-[#141312] dark:text-white">
+              Napoléon
+            </strong>{" "}
+            par Wave, Orange Money ou Carte bancaire via notre partenaire
+            sécurisé Chariow.
           </p>
 
-          <div className="inline-flex items-center rounded-2xl border border-border bg-card p-1.5 shadow-2xs mt-2">
+          <div className="inline-flex items-center rounded-xl border border-[#DFD9CF] dark:border-white/12 bg-white dark:bg-[#191816] p-1 shadow-2xs mt-2">
             <button
               type="button"
               onClick={() => setBillingCycle("monthly")}
               className={cn(
-                "rounded-xl px-4 py-2 text-[13px] font-semibold transition-all",
+                "rounded-lg px-4 py-2 text-[13px] font-semibold transition-all",
                 billingCycle === "monthly"
-                  ? "bg-foreground text-background shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                  ? "bg-[#141312] text-white dark:bg-[#FAF8F5] dark:text-[#141312]"
+                  : "text-[#6B6760] dark:text-white/65 hover:text-[#141312] dark:hover:text-white"
               )}
             >
-              Cadence mensuelle
+              Mensuel · 30 jours
             </button>
             <button
               type="button"
               onClick={() => setBillingCycle("semester")}
               className={cn(
-                "rounded-xl px-4 py-2 text-[13px] font-semibold transition-all flex items-center gap-2",
+                "rounded-lg px-4 py-2 text-[13px] font-semibold transition-all flex items-center gap-2",
                 billingCycle === "semester"
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                  ? "bg-[#C96442] text-white"
+                  : "text-[#6B6760] dark:text-white/65 hover:text-[#141312] dark:hover:text-white"
               )}
             >
-              <span>Forfait Semestriel / Annuel</span>
-              <span className="rounded-full bg-white/20 px-2 py-0.2 font-mono text-[10px]">
-                -25%
+              <span>Semestriel · 180 jours</span>
+              <span className="rounded-md bg-black/15 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums">
+                -{maxDiscount}%
               </span>
             </button>
           </div>
         </section>
 
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-7 items-stretch">
-          {UNIFIED_DAWJANG_PLANS.map((offer) => {
-            const displayedDuration =
-              billingCycle === "monthly"
-                ? offer.monthlyDurationDays
-                : offer.cycleDurationDays;
-            const displayedBonus =
-              billingCycle === "monthly"
-                ? Math.max(1, Math.round(offer.interestBonusDays / 3))
-                : offer.interestBonusDays;
+        {/* 3 Cartes Formules */}
+        <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+          {PRICING_PLAN_CARDS.map((card) => {
+            const sku =
+              billingCycle === "monthly" ? card.monthlySku : card.semesterSku;
+            const offer = PRICING_CATALOG[sku];
+            const savings =
+              card.planCode === "taoiste" || card.planCode === "napoleon"
+                ? computeSemesterSavings(card.planCode)
+                : null;
 
             return (
-              <div
-                key={offer.id}
+              <article
+                key={card.planCode}
                 className={cn(
-                  "rounded-[28px] border p-8 flex flex-col justify-between space-y-7 transition-all duration-300",
-                  offer.imperialDark
-                    ? "border-amber-500/45 bg-[#141312] text-[#FAF9F5] shadow-[0_28px_65px_-15px_rgba(0,0,0,0.45)]"
-                    : offer.featured
-                    ? "border-primary bg-card shadow-[0_28px_65px_-15px_rgba(201,100,66,0.22)] lg:-translate-y-2"
-                    : "border-border/85 bg-card/80 hover:border-foreground/30"
+                  "rounded-2xl border p-7 flex flex-col justify-between space-y-6 transition-all",
+                  card.imperialDark
+                    ? "bg-[#141312] text-[#FAF8F5] border-white/15 shadow-[0_22px_50px_-18px_rgba(0,0,0,0.45)]"
+                    : card.featured
+                    ? "bg-white dark:bg-[#191816] border-[#C96442] shadow-[0_22px_45px_-20px_rgba(201,100,66,0.28)]"
+                    : "bg-white/90 dark:bg-[#171614] border-[#E5E0D8] dark:border-white/10"
                 )}
               >
                 <div className="space-y-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3.5">
-                      <PlanTierIconBadge tier={offer.tier} size="lg" />
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <PlanTierIconBadge tier={card.tier} size="lg" />
                       <div>
                         <span
                           className={cn(
-                            "font-mono text-[10px] font-bold uppercase tracking-wider block",
-                            offer.imperialDark
-                              ? "text-amber-400"
-                              : "text-primary"
+                            "font-mono text-[10px] font-semibold uppercase tracking-[0.11em] block",
+                            card.imperialDark
+                              ? "text-amber-300"
+                              : "text-[#C96442]"
                           )}
                         >
-                          {offer.philosophyTag}
+                          {card.badgeTag}
                         </span>
-                        <h2 className="font-serif text-2xl sm:text-3xl">
-                          {offer.name}
+                        <h2 className="font-serif text-2xl sm:text-[27px] font-normal leading-tight mt-0.5">
+                          {card.name}
                         </h2>
                       </div>
                     </div>
@@ -303,140 +264,216 @@ export default function Pricing() {
                   <p
                     className={cn(
                       "text-[13.5px] leading-relaxed",
-                      offer.imperialDark
-                        ? "text-white/75"
-                        : "text-muted-foreground"
+                      card.imperialDark
+                        ? "text-white/70"
+                        : "text-[#5E5B55] dark:text-white/65"
                     )}
                   >
-                    {offer.subtitle}
+                    {card.description}
                   </p>
 
+                  {/* Bloc Tarif tabulaire */}
                   <div
                     className={cn(
-                      "pt-3 border-t space-y-2.5",
-                      offer.imperialDark
+                      "pt-4 border-t space-y-2",
+                      card.imperialDark
                         ? "border-white/10"
-                        : "border-border/60"
+                        : "border-[#ECE7DF] dark:border-white/10"
                     )}
                   >
-                    <span className="font-serif text-4xl sm:text-5xl block">
-                      {billingCycle === "monthly"
-                        ? offer.monthlyFCFA
-                        : offer.semesterFCFA}
-                    </span>
-
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      <span className="font-mono text-3xl sm:text-[34px] font-semibold tracking-tight tabular-nums">
+                        {formatXof(offer.amountXof)}
+                      </span>
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold",
-                          offer.imperialDark
-                            ? "bg-white/10 text-white"
-                            : "bg-secondary text-foreground"
+                          "font-mono text-[12px]",
+                          card.imperialDark
+                            ? "text-white/60"
+                            : "text-muted-foreground"
                         )}
                       >
-                        <Clock className="h-3 w-3 text-primary" />
-                        Durée : {displayedDuration} j
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-500">
-                        <TrendingUp className="h-3 w-3" />+{displayedBonus} j
-                        d'intérêts
+                        {offer.amountXof === 0
+                          ? "· gratuit"
+                          : billingCycle === "monthly"
+                          ? "/ 30 jours"
+                          : "/ 180 jours"}
                       </span>
                     </div>
+
+                    {billingCycle === "semester" && savings ? (
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+                        <span className="rounded-md border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                          -{savings.discountPercent}% · Économisez{" "}
+                          {formatXof(savings.savedXof)}
+                        </span>
+                        <span
+                          className={cn(
+                            card.imperialDark
+                              ? "text-white/55"
+                              : "text-muted-foreground"
+                          )}
+                        >
+                          soit ~{formatXof(savings.monthlyEquivalentXof)}/mois
+                        </span>
+                      </div>
+                    ) : (
+                      <p
+                        className={cn(
+                          "font-mono text-[11px] tabular-nums",
+                          card.imperialDark
+                            ? "text-white/60"
+                            : "text-muted-foreground"
+                        )}
+                      >
+                        {offer.creditsGranted > 0
+                          ? `+${offer.creditsGranted.toLocaleString("fr-FR")} crédits IA crédités à l'activation`
+                          : "Quotas découverte inclus · 0 FCFA"}
+                      </p>
+                    )}
                   </div>
 
+                  {/* Liste des capacités */}
                   <ul
                     className={cn(
-                      "space-y-3 pt-3 border-t text-[13.5px]",
-                      offer.imperialDark
+                      "space-y-2.5 pt-4 border-t text-[13px]",
+                      card.imperialDark
                         ? "border-white/10"
-                        : "border-border/60"
+                        : "border-[#ECE7DF] dark:border-white/10"
                     )}
                   >
-                    {offer.perks.map((perk) => (
+                    {card.perks.map((perk) => (
                       <li key={perk} className="flex items-start gap-2.5">
                         <Check
                           className={cn(
                             "h-4 w-4 shrink-0 mt-0.5",
-                            offer.imperialDark
-                              ? "text-amber-400"
-                              : "text-primary"
+                            card.imperialDark
+                              ? "text-amber-300"
+                              : "text-[#C96442]"
                           )}
                         />
-                        <span>{perk}</span>
+                        <span className="leading-snug">{perk}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
 
                 <Button
-                  onClick={() => handleChooseOffer(offer)}
-                  variant={offer.featured ? "default" : "outline"}
+                  type="button"
+                  onClick={() => void handleSelectPlan(sku)}
+                  variant={card.featured ? "default" : "outline"}
                   className={cn(
-                    "w-full h-12 rounded-2xl text-[14px] font-semibold transition-all flex items-center justify-center gap-2",
-                    offer.imperialDark
-                      ? "bg-gradient-to-r from-amber-500 to-[#C96442] text-white hover:brightness-110 shadow-[0_4px_20px_rgba(201,100,66,0.35)] border-0 cursor-pointer"
-                      : offer.featured
-                      ? "bg-foreground text-background hover:bg-foreground/90 shadow-sm cursor-pointer"
-                      : "border-border bg-card hover:bg-secondary/70 text-foreground cursor-pointer"
+                    "w-full h-11 rounded-xl text-[13.5px] font-semibold flex items-center justify-center gap-2 transition-all",
+                    card.imperialDark
+                      ? "bg-[#C96442] hover:bg-[#b55535] text-white border-0"
+                      : card.featured
+                      ? "bg-[#141312] hover:bg-[#C96442] dark:bg-[#FAF8F5] dark:text-[#141312] dark:hover:bg-[#C96442] dark:hover:text-white text-white"
+                      : "border-[#DCD6CC] dark:border-white/15 bg-transparent hover:bg-[#F3EFE7] dark:hover:bg-white/5 text-[#141312] dark:text-white"
                   )}
                 >
-                  <span>Adopter le {offer.name}</span>
+                  <span>
+                    {card.planCode === "gratuit"
+                      ? sessionEmail
+                        ? "Accéder au Studio gratuit"
+                        : "Créer mon compte gratuit"
+                      : `Choisir ${card.name}`}
+                  </span>
                   <ArrowRight className="h-4 w-4" />
                 </Button>
-              </div>
+              </article>
             );
           })}
         </section>
 
-        <section className="rounded-[28px] border border-border bg-card overflow-hidden shadow-xs">
-          <div className="p-6 sm:p-8 border-b border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="font-serif text-2xl sm:text-3xl text-foreground">
-                Matrice comparative des 3 Plans
+        {/* Bandeau Recharge ponctuelle de crédits */}
+        <section className="rounded-2xl border border-[#E5E0D8] dark:border-white/12 bg-white dark:bg-[#171614] p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="flex items-start gap-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#C96442]/30 bg-[#C96442]/10 text-[#C96442]">
+              <Zap className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#C96442]">
+                RECHARGE PONCTUELLE SANS CHANGER DE PLAN
+              </span>
+              <h3 className="font-serif text-xl sm:text-2xl font-normal text-[#141312] dark:text-white">
+                {CREDIT_PACK_OFFER.name}
               </h3>
-              <p className="text-[13.5px] text-muted-foreground">
-                Comparez les capacités, la durée et les jours d'intérêts du Plan
-                Napoléon, du Plan Taoïste et du Plan Initié.
+              <p className="text-[13px] text-[#5E5B55] dark:text-white/65 max-w-xl">
+                {CREDIT_PACK_OFFER.description}
               </p>
             </div>
-            <div className="flex items-center gap-3">
-              <PlanTierIconBadge tier="MAJOR" size="md" />
-              <PlanTierIconBadge tier="PRO" size="md" />
-              <PlanTierIconBadge tier="STD" size="md" />
+          </div>
+
+          <div className="flex items-center gap-4 shrink-0">
+            <div className="text-left md:text-right">
+              <span className="font-mono text-2xl font-semibold tabular-nums block">
+                {formatXof(CREDIT_PACK_OFFER.amountXof)}
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                +{CREDIT_PACK_OFFER.creditsGranted} crédits IA
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleSelectPlan(CREDIT_PACK_OFFER.sku)}
+              className="h-10 rounded-xl border-[#141312] dark:border-white/25 hover:bg-[#141312] hover:text-white dark:hover:bg-[#C96442] dark:hover:border-[#C96442] px-4 text-[13px] font-semibold gap-1.5"
+            >
+              <span>Recharger</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </section>
+
+        {/* Matrice comparative */}
+        <section className="rounded-2xl border border-[#E5E0D8] dark:border-white/12 bg-white dark:bg-[#171614] overflow-hidden">
+          <div className="p-6 sm:p-7 border-b border-[#ECE7DF] dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="font-serif text-2xl font-normal text-[#141312] dark:text-white">
+                Comparatif détaillé des 3 formules
+              </h3>
+              <p className="text-[13px] text-[#5E5B55] dark:text-white/65 mt-0.5">
+                Toutes les transactions sont vérifiées côté serveur et protégées
+                contre le double débit.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 font-mono text-[11px] text-[#5E5B55] dark:text-white/65">
+              <ShieldCheck className="h-4 w-4 text-[#C96442]" />
+              <span>Paiement hébergé Chariow · PCI-DSS</span>
             </div>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-border/80 bg-secondary/40 font-mono text-[11px] uppercase text-muted-foreground">
-                  <th className="py-4 px-6">Instrument</th>
-                  <th className="py-4 px-6 text-center text-amber-600 dark:text-amber-400 font-bold">
-                    Plan Napoléon
+                <tr className="border-b border-[#ECE7DF] dark:border-white/10 bg-[#FAF8F5] dark:bg-white/[0.02] font-mono text-[10.5px] uppercase tracking-wider text-[#6B6760] dark:text-white/60">
+                  <th className="py-3.5 px-6">Capacité</th>
+                  <th className="py-3.5 px-4 text-center">Initié (STD)</th>
+                  <th className="py-3.5 px-4 text-center text-[#C96442] font-semibold">
+                    Taoïste (PRO)
                   </th>
-                  <th className="py-4 px-4 text-center text-primary font-bold">
-                    Plan Taoïste
+                  <th className="py-3.5 px-6 text-center text-[#141312] dark:text-amber-300 font-semibold">
+                    Napoléon (MAJOR)
                   </th>
-                  <th className="py-4 px-4 text-center">Plan Initié</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60 text-[13.5px]">
-                {COMPARISON_ROWS.map((row) => (
+              <tbody className="divide-y divide-[#EFEBE3] dark:divide-white/8 text-[13px]">
+                {COMPARISON_MATRIX_ROWS.map((row) => (
                   <tr
                     key={row.feature}
-                    className="hover:bg-secondary/25 transition-colors"
+                    className="hover:bg-[#FAF8F5]/70 dark:hover:bg-white/[0.02] transition-colors"
                   >
-                    <td className="py-4 px-6 font-medium text-foreground">
+                    <td className="py-3.5 px-6 font-medium text-[#141312] dark:text-white">
                       {row.feature}
                     </td>
-                    <td className="py-4 px-6 text-center font-semibold text-foreground">
-                      {row.napoleon}
+                    <td className="py-3.5 px-4 text-center text-[#6B6760] dark:text-white/60 font-mono text-[12px] tabular-nums">
+                      {row.initie}
                     </td>
-                    <td className="py-4 px-4 text-center font-semibold text-primary">
+                    <td className="py-3.5 px-4 text-center font-semibold text-[#C96442] font-mono text-[12px] tabular-nums">
                       {row.taoiste}
                     </td>
-                    <td className="py-4 px-4 text-center text-muted-foreground">
-                      {row.initie}
+                    <td className="py-3.5 px-6 text-center font-semibold text-[#141312] dark:text-white font-mono text-[12px] tabular-nums">
+                      {row.napoleon}
                     </td>
                   </tr>
                 ))}
@@ -444,87 +481,27 @@ export default function Pricing() {
             </table>
           </div>
         </section>
+
+        {/* Note sécurité discrète */}
+        <footer className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[12px] text-[#6B6760] dark:text-white/60 pb-4">
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5 text-[#C96442]" />
+            Zéro carte bancaire stockée sur DawJang
+          </span>
+          <span>·</span>
+          <span>Wave, Orange Money, Free Money, MTN/Moov, Visa & Mastercard</span>
+          <span>·</span>
+          <span>Résiliation en 1 clic depuis Ma souscription</span>
+        </footer>
       </main>
 
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="sm:max-w-[460px]">
-          <DialogHeader>
-            <div className="flex items-center gap-2.5 mb-1">
-              {selectedOffer && (
-                <PlanTierIconBadge tier={selectedOffer.tier} size="md" />
-              )}
-              <span className="font-mono text-xs text-primary font-bold">
-                ACTIVATION INSTANTANÉE
-              </span>
-            </div>
-            <DialogTitle className="font-serif text-2xl font-normal">
-              Activer le {selectedOffer?.name}
-            </DialogTitle>
-            <DialogDescription>
-              Paiement sécurisé par Wave, Orange Money ou Carte bancaire.
-              Résiliable en 1 clic depuis votre espace.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleActivateOffer} className="space-y-4 py-2">
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: "wave" as const, label: "Wave" },
-                { id: "om" as const, label: "Orange Money" },
-                { id: "card" as const, label: "Carte" },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPayMethod(m.id)}
-                  className={cn(
-                    "rounded-xl border py-2.5 text-[12.5px] font-semibold transition-all",
-                    payMethod === m.id
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border bg-card text-muted-foreground"
-                  )}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-3">
-              <Input
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Nom complet"
-                required
-              />
-              <Input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Adresse e-mail"
-                required
-              />
-              <Input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+221 77 123 45 67"
-                required
-              />
-            </div>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setModalOpen(false)}
-              >
-                Annuler
-              </Button>
-              <Button type="submit">Activer mon {selectedOffer?.name}</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ChariowCheckoutModal
+        open={checkoutModalOpen}
+        onOpenChange={setCheckoutModalOpen}
+        sku={selectedSku}
+        userEmail={sessionEmail}
+        returnPath="/subscription"
+      />
     </div>
   );
 }

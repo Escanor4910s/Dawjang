@@ -4,6 +4,9 @@ import { filterOutTombstoned, unTombstoneEntity } from "@/lib/syncEngine";
 
 export const LOCAL_SUMMARIES_KEY = "hippocampus_clean_summaries_v2";
 export const LEGACY_SUMMARIES_KEY = "hippocampus_clean_summaries";
+// C-01 : Plafond de stockage localStorage — max 50 synthèses (les plus récentes)
+//        Au-delà, utiliser Supabase (summaries table) comme stockage principal.
+const LOCAL_SUMMARIES_MAX = 50;
 const COMPATIBILITY_SUMMARY_KEYS = [
   "hippocampus_local_summaries_v2",
   "hippocampus_clean_summaries_v4",
@@ -55,7 +58,10 @@ export function saveLocalSummaries(items: EditorSummaryItem[]) {
         unTombstoneEntity("summary", item.id, item.title);
       }
     }
-    const serialized = JSON.stringify(items);
+    // C-01 : Plafond — garder uniquement les N synthèses les plus récentes en localStorage
+    //        Évite la saturation du quota (5 Mo) et limite l'exposition de données médicales en clair.
+    const capped = items.slice(0, LOCAL_SUMMARIES_MAX);
+    const serialized = JSON.stringify(capped);
     for (const key of ALL_SUMMARY_KEYS) {
       localStorage.setItem(key, serialized);
     }
