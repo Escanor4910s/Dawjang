@@ -1,14 +1,13 @@
 // src/components/synthesis/MarkdownEditorWithPdfExport.tsx
 import React, { useState, useMemo } from "react";
-import ReactMde from "react-mde";
-import Showdown from "showdown";
-import "react-mde/lib/styles/css/react-mde-all.css";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { downloadPdf } from "@/utils/backendPdfExport";
-import { Download, FileText, Loader2, Sparkles } from "lucide-react";
+import { Download, Loader2, Sparkles } from "lucide-react";
 
 export interface MarkdownEditorWithPdfExportProps {
   initialMarkdown?: string;
@@ -46,18 +45,6 @@ export default function MarkdownEditorWithPdfExport({
   const [selectedTab, setSelectedTab] = useState<"write" | "preview">("write");
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  const converter = useMemo(
-    () =>
-      new Showdown.Converter({
-        tables: true,
-        simplifiedAutoLink: true,
-        strikethrough: true,
-        tasklists: true,
-        smoothLivePreview: true,
-      }),
-    []
-  );
-
   const wordCount = useMemo(() => {
     return markdown.trim().split(/\s+/).filter(Boolean).length;
   }, [markdown]);
@@ -85,10 +72,11 @@ export default function MarkdownEditorWithPdfExport({
       if (onSave) {
         onSave(title, markdown);
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "Impossible de compiler le PDF.";
       toast({
         title: "Erreur export PDF",
-        description: e.message || "Impossible de compiler le PDF.",
+        description: msg,
         variant: "destructive",
       });
     } finally {
@@ -119,18 +107,45 @@ export default function MarkdownEditorWithPdfExport({
           </div>
         </div>
 
-        {/* Éditeur React MDE avec onglets Write / Preview */}
+        {/* Éditeur Markdown natif React 18 avec onglets Écrire / Aperçu */}
         <div className="rounded-xl border border-border overflow-hidden bg-background">
-          <ReactMde
-            value={markdown}
-            onChange={setMarkdown}
-            selectedTab={selectedTab}
-            onTabChange={setSelectedTab}
-            generateMarkdownPreview={(md) =>
-              Promise.resolve(converter.makeHtml(md))
-            }
-            minEditorHeight={420}
-          />
+          <div className="flex items-center gap-1 px-3 py-2 border-b border-border bg-secondary/40">
+            <button
+              type="button"
+              onClick={() => setSelectedTab("write")}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                selectedTab === "write"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Écrire
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedTab("preview")}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                selectedTab === "preview"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Aperçu
+            </button>
+          </div>
+          {selectedTab === "write" ? (
+            <textarea
+              value={markdown}
+              onChange={(e) => setMarkdown(e.target.value)}
+              rows={18}
+              className="w-full min-h-[420px] p-4 bg-background text-sm font-mono text-foreground focus:outline-none resize-y"
+              placeholder="Rédigez votre synthèse médicale en Markdown..."
+            />
+          ) : (
+            <div className="min-h-[420px] p-5 prose prose-sm dark:prose-invert max-w-none">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+            </div>
+          )}
         </div>
 
         {/* Action Export PDF */}
