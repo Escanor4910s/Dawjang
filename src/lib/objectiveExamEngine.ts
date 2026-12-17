@@ -758,7 +758,7 @@ export async function executeArgonDualStagePipeline(
     const normalizedSource = normalizeForSearch(rawSource);
 
     const wordCounts = new Map<string, number>();
-    const tokens = normalizedSource.match(/[a-z0-9]{3,}/g) || [];
+    const tokens: string[] = normalizedSource.match(/[a-z0-9]{3,}/g) ?? [];
     for (const tk of tokens) {
       if (stopWords.has(tk) || /^\d+$/.test(tk)) continue;
       if (

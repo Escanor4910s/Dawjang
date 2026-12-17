@@ -1,4 +1,10 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import {
+  DEFAULT_STUDIO_THEME,
+  getSavedStudioTheme,
+  saveStudioTheme,
+  type StudioThemeId,
+} from "@/lib/studioThemes";
 
 type Theme = "dark" | "light" | "system";
 
@@ -11,14 +17,31 @@ type ThemeProviderProps = {
 type ThemeProviderState = {
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  resolvedMode: "light" | "dark";
+  studioTheme: StudioThemeId;
+  setStudioTheme: (studioTheme: StudioThemeId) => void;
 };
 
 const initialState: ThemeProviderState = {
   theme: "system",
   setTheme: () => null,
+  resolvedMode: "light",
+  studioTheme: DEFAULT_STUDIO_THEME,
+  setStudioTheme: () => null,
 };
 
 const ThemeProviderContext = createContext<ThemeProviderState>(initialState);
+
+function computeResolvedMode(theme: Theme): "light" | "dark" {
+  if (theme === "dark") return "dark";
+  if (theme === "light") return "light";
+  if (typeof window !== "undefined") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+  return "light";
+}
 
 export function ThemeProvider({
   children,
@@ -26,33 +49,50 @@ export function ThemeProvider({
   storageKey = "vite-ui-theme",
   ...props
 }: ThemeProviderProps) {
-  const [theme, setTheme] = useState<Theme>(
+  const [theme, setThemeState] = useState<Theme>(
     () => (localStorage.getItem(storageKey) as Theme) || defaultTheme
+  );
+  const [studioTheme, setStudioThemeState] = useState<StudioThemeId>(getSavedStudioTheme);
+  const [resolvedMode, setResolvedMode] = useState<"light" | "dark">(() =>
+    computeResolvedMode(theme)
   );
 
   useEffect(() => {
     const root = window.document.documentElement;
+    const apply = () => {
+      const nextMode = computeResolvedMode(theme);
+      root.classList.remove("light", "dark");
+      root.classList.add(nextMode);
+      setResolvedMode(nextMode);
+    };
 
-    root.classList.remove("light", "dark");
+    apply();
 
     if (theme === "system") {
-      const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
-        .matches
-        ? "dark"
-        : "light";
-
-      root.classList.add(systemTheme);
-      return;
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      mq.addEventListener("change", apply);
+      return () => mq.removeEventListener("change", apply);
     }
-
-    root.classList.add(theme);
   }, [theme]);
 
-  const value = {
+  const value: ThemeProviderState = {
     theme,
-    setTheme: (theme: Theme) => {
-      localStorage.setItem(storageKey, theme);
-      setTheme(theme);
+    setTheme: (nextTheme: Theme) => {
+      localStorage.setItem(storageKey, nextTheme);
+      setThemeState(nextTheme);
+    },
+    resolvedMode,
+    studioTheme,
+    setStudioTheme: (nextStudioTheme: StudioThemeId) => {
+      saveStudioTheme(nextStudioTheme);
+      setStudioThemeState(nextStudioTheme);
+      const root = window.document.documentElement;
+      if (root.getAttribute("data-landing") !== "true") {
+        root.setAttribute("data-studio-theme", nextStudioTheme);
+      }
+      window.dispatchEvent(
+        new CustomEvent("dawjang-studio-theme-changed", { detail: nextStudioTheme })
+      );
     },
   };
 
@@ -66,8 +106,9 @@ export function ThemeProvider({
 export const useTheme = () => {
   const context = useContext(ThemeProviderContext);
 
-  if (context === undefined)
+  if (context === undefined) {
     throw new Error("useTheme must be used within a ThemeProvider");
+  }
 
   return context;
 };

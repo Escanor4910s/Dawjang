@@ -270,11 +270,19 @@ export default function Tarifs() {
             transition={{ duration: 0.65, delay: 0.2, ease: EASE_EDITORIAL }}
             className="pt-3 flex justify-center"
           >
-            <div className="inline-flex items-center p-1 rounded-full border border-[#141413]/12 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md shadow-xs">
+            <div className="inline-flex max-w-full items-center p-1 rounded-full border border-[#141413]/12 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] backdrop-blur-md shadow-xs">
               {(
                 [
-                  { id: "monthly", label: "Mensuel · 30 jours" },
-                  { id: "semester", label: `Semestriel · 180 jours (-${maxDiscount}%)` },
+                  {
+                    id: "monthly",
+                    shortLabel: "Mensuel",
+                    label: "Mensuel · 30 jours",
+                  },
+                  {
+                    id: "semester",
+                    shortLabel: `Semestriel (-${maxDiscount}%)`,
+                    label: `Semestriel · 180 jours (-${maxDiscount}%)`,
+                  },
                 ] as const
               ).map((opt) => {
                 const active = billing === opt.id;
@@ -284,7 +292,7 @@ export default function Tarifs() {
                     type="button"
                     onClick={() => setBilling(opt.id)}
                     className={cn(
-                      "relative rounded-full px-5 py-2.5 text-[13px] font-semibold transition-colors whitespace-nowrap",
+                      "relative rounded-full px-3.5 sm:px-5 py-2 sm:py-2.5 text-[12px] sm:text-[13px] font-semibold transition-colors whitespace-nowrap",
                       active
                         ? "text-white"
                         : "text-[#575550] dark:text-white/60 hover:text-[#141413] dark:hover:text-white"
@@ -297,7 +305,12 @@ export default function Tarifs() {
                         className="absolute inset-0 rounded-full bg-[#141413] dark:bg-[#C96442]"
                       />
                     )}
-                    <span className="relative z-10">{opt.label}</span>
+                    <span className="relative z-10 sm:hidden">
+                      {opt.shortLabel}
+                    </span>
+                    <span className="relative z-10 hidden sm:inline">
+                      {opt.label}
+                    </span>
                   </button>
                 );
               })}
@@ -332,7 +345,7 @@ export default function Tarifs() {
                   ease: EASE_EDITORIAL,
                 }}
                 className={cn(
-                  "relative rounded-[28px] border p-7 sm:p-9 flex flex-col justify-between transition-all duration-300",
+                  "relative rounded-[28px] border p-5 sm:p-9 flex flex-col justify-between transition-all duration-300",
                   card.imperialDark
                     ? "bg-[#141413] text-[#FAF9F5] border-white/15 shadow-[0_32px_80px_-22px_rgba(20,20,19,0.5)]"
                     : card.featured
@@ -698,7 +711,7 @@ export default function Tarifs() {
             <span>Retour à l'accueil DawJang</span>
           </Link>
           <span className="font-mono text-[11px]">
-            © 2026 DawJang — Studio Académique.
+            © 2026 DawJang · Studio Académique.
           </span>
         </div>
       </footer>

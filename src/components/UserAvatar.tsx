@@ -22,6 +22,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  SIDEBAR_TOOLTIP_CLASS,
+} from "@/components/ui/tooltip";
 import { getSavedStudentProfile, type StudentProfileSN } from "@/lib/studentProfile";
 import { NotificationsDropdown } from "@/components/NotificationsDropdown";
 import {
@@ -390,12 +396,14 @@ export interface UserAvatarProps {
   collapsed?: boolean;
   inHeader?: boolean;
   extraActions?: React.ReactNode;
+  hideNotifications?: boolean;
 }
 
 export function UserAvatar({
   collapsed = false,
   inHeader = false,
   extraActions,
+  hideNotifications = false,
 }: UserAvatarProps = {}) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -413,6 +421,7 @@ export function UserAvatar({
   });
   const [planBadge, setPlanBadge] = useState(getActivePlanBadge);
   const [justGainedXp, setJustGainedXp] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // État d'authentification basé uniquement sur la session Supabase réelle
   const [isLoggedOut, setIsLoggedOut] = useState<boolean>(() => {
@@ -560,79 +569,127 @@ export function UserAvatar({
       .toUpperCase() || "DJ";
 
   const isOnLanding = location.pathname === "/";
+  const isCollapsedRail = collapsed && !inHeader;
+
+  const avatarTriggerButton = (
+    <button
+      type="button"
+      aria-label={`${profile.fullName} · LV.${stats.level} · ${planBadge.planName}`}
+      title={
+        isCollapsedRail
+          ? undefined
+          : `${profile.fullName} · LV.${stats.level} (${planBadge.planName})`
+      }
+      className={cn(
+        "group relative flex items-center text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isCollapsedRail
+          ? "h-10 w-10 rounded-full justify-center mx-auto hover:bg-foreground/[0.07] dark:hover:bg-white/[0.09]"
+          : inHeader
+          ? "gap-2.5 rounded-2xl border border-border/80 bg-card/90 hover:border-foreground/30 px-2.5 py-1.5 shadow-2xs"
+          : "gap-1.5 rounded-xl p-0.5"
+      )}
+    >
+      <div
+        className={cn(
+          "relative flex shrink-0 items-center justify-center bg-foreground text-background font-semibold transition-transform duration-200 group-hover:scale-[1.03]",
+          isCollapsedRail
+            ? "h-8 w-8 rounded-full text-[11px] ring-1 ring-foreground/12 dark:ring-white/15"
+            : "h-9 w-9 rounded-xl text-[12px] shadow-xs"
+        )}
+      >
+        {profile.avatarUrl || avatarUrl ? (
+          <img
+            src={(profile.avatarUrl || avatarUrl) as string}
+            alt={profile.fullName}
+            className={cn(
+              "object-cover",
+              isCollapsedRail
+                ? "h-8 w-8 rounded-full"
+                : "h-9 w-9 rounded-xl border border-border"
+            )}
+          />
+        ) : (
+          initials
+        )}
+
+        {(!collapsed || inHeader) && (
+          <>
+            <span
+              className={cn(
+                "absolute -top-1.5 -right-2 z-10 inline-flex items-center px-1.5 py-[1px] rounded-full border font-mono text-[8.5px] font-bold shadow-2xs transition-all duration-300",
+                justGainedXp
+                  ? "bg-primary border-primary text-primary-foreground scale-110"
+                  : "bg-secondary border-border text-foreground"
+              )}
+            >
+              LV.{stats.level}
+            </span>
+
+            <PlanTierIconBadge
+              tier={planBadge.tier}
+              size="xs"
+              className="absolute -bottom-1 -right-1.5 z-10 ring-2 ring-background"
+            />
+          </>
+        )}
+      </div>
+
+      {(!collapsed || inHeader) && (
+        <div
+          className={cn(
+            "flex flex-col justify-center min-w-0 py-0.5",
+            inHeader ? "hidden sm:flex max-w-[85px]" : "max-w-[74px]"
+          )}
+        >
+          <span className="text-[12px] font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+            {profile.fullName}
+          </span>
+          <span className="text-[10px] text-muted-foreground truncate">
+            {profile.studyLevel} •{" "}
+            <strong className="font-mono text-primary">
+              {stats.xp}
+            </strong>
+          </span>
+        </div>
+      )}
+    </button>
+  );
 
   return (
     <div
       className={cn(
         "flex items-center",
-        collapsed && !inHeader
-          ? "flex-col-reverse gap-1.5 w-full justify-center"
+        isCollapsedRail
+          ? "flex-col-reverse gap-1 w-full items-center justify-center"
           : "justify-between w-full min-w-0 gap-1"
       )}
     >
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            title={`${profile.fullName} • LV.${stats.level} (${planBadge.planName})`}
-            className={cn(
-              "group relative flex items-center rounded-xl text-left transition-all duration-200 focus:outline-none",
-              collapsed && !inHeader
-                ? "h-9 w-9 justify-center mx-auto"
-                : inHeader
-                ? "gap-2.5 rounded-2xl border border-border/80 bg-card/90 hover:border-foreground/30 px-2.5 py-1.5 shadow-2xs"
-                : "gap-1.5 p-0.5"
-            )}
-          >
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-foreground text-background font-semibold text-[12px] shadow-xs transition-transform duration-200 group-hover:scale-[1.03]">
-              {profile.avatarUrl || avatarUrl ? (
-                <img
-                  src={(profile.avatarUrl || avatarUrl) as string}
-                  alt={profile.fullName}
-                  className="h-9 w-9 rounded-xl object-cover border border-border"
-                />
-              ) : (
-                initials
-              )}
-
-              <span
-                className={cn(
-                  "absolute -top-1.5 -right-2 z-10 inline-flex items-center px-1.5 py-[1px] rounded-full border font-mono text-[8.5px] font-bold shadow-2xs transition-all duration-300",
-                  justGainedXp
-                    ? "bg-primary border-primary text-primary-foreground scale-110"
-                    : "bg-secondary border-border text-foreground"
-                )}
-              >
-                LV.{stats.level}
-              </span>
-
-              <PlanTierIconBadge
-                tier={planBadge.tier}
-                size="xs"
-                className="absolute -bottom-1 -right-1.5 z-10 ring-2 ring-background"
-              />
-            </div>
-
-            {(!collapsed || inHeader) && (
-              <div
-                className={cn(
-                  "flex flex-col justify-center min-w-0 py-0.5",
-                  inHeader ? "hidden sm:flex max-w-[85px]" : "max-w-[74px]"
-                )}
-              >
-                <span className="text-[12px] font-semibold text-foreground truncate group-hover:text-primary transition-colors">
-                  {profile.fullName}
-                </span>
-                <span className="text-[10px] text-muted-foreground truncate">
-                  {profile.studyLevel} •{" "}
-                  <strong className="font-mono text-primary">
-                    {stats.xp}
-                  </strong>
+      <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
+        {isCollapsedRail ? (
+          <Tooltip open={menuOpen ? false : undefined}>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                {avatarTriggerButton}
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent
+              side="right"
+              sideOffset={12}
+              className={SIDEBAR_TOOLTIP_CLASS}
+            >
+              <div className="flex flex-col gap-0.5 leading-tight">
+                <span className="font-semibold">{profile.fullName}</span>
+                <span className="text-[11px] opacity-75">
+                  LV.{stats.level} · {planBadge.planName}
                 </span>
               </div>
-            )}
-          </button>
-        </DropdownMenuTrigger>
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          <DropdownMenuTrigger asChild>
+            {avatarTriggerButton}
+          </DropdownMenuTrigger>
+        )}
 
         <DropdownMenuContent
           side={collapsed && !inHeader ? "right" : "bottom"}
@@ -727,10 +784,19 @@ export function UserAvatar({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <div className="flex items-center gap-1 shrink-0 ml-auto">
-        <NotificationsDropdown collapsed={collapsed} inHeader={inHeader} />
-        {extraActions}
-      </div>
+      {(!hideNotifications || extraActions) && (
+        <div
+          className={cn(
+            "flex items-center gap-1 shrink-0",
+            collapsed && !inHeader ? "mx-auto flex-col" : "ml-auto"
+          )}
+        >
+          {!hideNotifications && (
+            <NotificationsDropdown collapsed={collapsed} inHeader={inHeader} />
+          )}
+          {extraActions}
+        </div>
+      )}
     </div>
   );
 }

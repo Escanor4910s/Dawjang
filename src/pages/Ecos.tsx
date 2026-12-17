@@ -13,7 +13,7 @@ import { untypedTable } from "@/lib/untypedDb";
 import { toast } from "sonner";
 import { uiAudio } from "@/utils/audio";
 import { cn } from "@/lib/utils";
-import { AnimatedBanner } from "@/components/AnimatedBanner";
+import { PageHeader } from "@/components/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EcgMonitor } from "@/components/ecos/EcgMonitor"; 
 import { ShareResults } from "@/components/ShareResults";
@@ -483,7 +483,7 @@ export const EcosPage = () => {
       <div className="max-w-[1500px] mx-auto px-6 space-y-10">
         
         {/* L'En-tête Animé (S'adapte parfaitement au flex-row) */}
-        <AnimatedBanner 
+        <PageHeader 
           title="Simulateur ECOS."
           subtitle="Entraînez-vous à la prise de décision clinique en temps réel, sous pression."
           rightWidgets={

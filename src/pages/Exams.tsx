@@ -1,6 +1,6 @@
 import { untypedTable } from "@/lib/untypedDb";
 // src/pages/Exams.tsx
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -34,6 +34,9 @@ import { Badge } from "@/components/ui/badge";
 import { getSavedQuizDecks, QuizDeck } from "./Quiz";
 import { recordQcmQuestionAttempt } from "@/lib/flashcards/qcmErrorMatcher";
 import { DawJangDragonIcon } from "@/components/landing/HippocampusLogo";
+import { getStoredUserStats, recordStudyAction } from "@/hooks/useGamification";
+import { setExamSilentMode } from "@/lib/dragonEventBus";
+import { emitExamJuryVerdict } from "@/components/duel/DuelArenaChoreography";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -484,10 +487,59 @@ export default function Exams() {
   const answeredTotalCount = Object.values(answersByQuestion).filter(
     (arr) => arr && arr.length > 0
   ).length;
+  const verdictEmittedForReportRef = useRef(false);
 
-  // Mémorise les erreurs commises lors de la remise de la copie pour alimenter « Depuis mes Erreurs QCM »
+  // Silence clinique actif UNIQUEMENT pendant la phase "running" (débloqué en setup et report)
+  useEffect(() => {
+    setExamSilentMode(phase === "running");
+    if (phase !== "report") {
+      verdictEmittedForReportRef.current = false;
+    }
+    return () => {
+      setExamSilentMode(null);
+    };
+  }, [phase]);
+
+  // Mémorise les erreurs commises lors de la remise de la copie + déclenche le Verdict solennel & l'XP
   useEffect(() => {
     if (phase !== "report") return;
+
+    if (!verdictEmittedForReportRef.current && examQuestions.length > 0) {
+      verdictEmittedForReportRef.current = true;
+      setExamSilentMode(false);
+      let totalWeighted = 0;
+      examQuestions.forEach((q) => {
+        const picked = answersByQuestion[q.id] || [];
+        let errors = 0;
+        q.propositions.forEach((p) => {
+          const isPicked = picked.includes(p.id);
+          if ((p.isCorrect && !isPicked) || (!p.isCorrect && isPicked)) errors += 1;
+        });
+        if (errors === 0) totalWeighted += 1;
+        else if (errors === 1) totalWeighted += 0.5;
+        else if (errors === 2) totalWeighted += 0.2;
+      });
+      const scorePercent = Math.round((totalWeighted / Math.max(1, examQuestions.length)) * 100);
+      const preStats = getStoredUserStats();
+      const expectedXp = scorePercent >= 80 ? 220 : scorePercent >= 60 ? 160 : 120;
+      const activeDeck = availableDecks.find((d) => d.id === selectedDeckId);
+
+      emitExamJuryVerdict({
+        scorePercent,
+        level: preStats.level || 1,
+        rankTitle: preStats.rankTitle || "Auditeur Libre",
+        xpDelta: expectedXp,
+        subjectLabel: activeDeck?.subject || activeDeck?.title,
+      });
+      recordStudyAction({
+        type: "examen_blanc_complete",
+        scorePercent,
+        questionCount: examQuestions.length,
+        subjectKey: activeDeck?.subject || activeDeck?.title,
+        notifyMilestone: true,
+        deferVerdictToPage: true,
+      });
+    }
     examQuestions.forEach((q) => {
       const picked = answersByQuestion[q.id] || [];
       let errors = 0;

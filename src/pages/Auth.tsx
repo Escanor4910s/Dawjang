@@ -1194,97 +1194,9 @@ export default function Auth() {
         <div
           className="pointer-events-none absolute inset-0 transition-opacity duration-300"
           style={{
-            background: `radial-gradient(620px circle at ${lightPos.x}% ${lightPos.y}%, rgba(201, 100, 66, 0.24), transparent 68%)`,
-          }}
-        />
-        <div className="pointer-events-none absolute -top-28 -right-20 h-[480px] w-[480px] rounded-full bg-primary/25 blur-[110px]" />
-        <div className="pointer-events-none absolute top-1/4 -left-24 h-[380px] w-[380px] rounded-full bg-amber-500/10 blur-[95px]" />
-
-        {/* 2. AGRANDISSEMENT FLOUTÉ LATÉRAL (Jeu d'optique et de lumière en arrière-plan) */}
-        <div className="pointer-events-none absolute -right-24 -top-12 h-[92%] w-[540px] filter blur-[6px] dawjang-runner-echo">
-          <KineticHatchedRunnerArtwork className="w-full h-full text-primary" />
-        </div>
-
-        {/* 3. LE COUREUR HACHURÉ PRINCIPAL EN FONDU VERTICAL (.dawjang-art-mask) */}
-        <div className="pointer-events-none absolute inset-0 flex justify-center items-start pt-4 dawjang-art-mask">
-          <div className="dawjang-runner-float h-[88%] flex justify-center">
-            <KineticHatchedRunnerArtwork className="h-full w-auto text-[#FAF8F5] opacity-[0.42] drop-shadow-[0_18px_40px_rgba(201,100,66,0.28)]" />
-          </div>
-        </div>
-
-        {/* Badge supérieur discret en haut du monolithe */}
-        <div className="relative z-10 mb-auto flex items-center justify-between">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md px-3.5 py-1.5 font-mono text-[11px] font-medium text-white/85">
-            <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-            Studio DawJang • L1 à Doctorat
-          </span>
-
-          {/* Sélecteur discret pour tester les 3 cartes de progression */}
-          <div className="flex items-center gap-1.5">
-            {SHOWCASE_PROGRESS_ITEMS.map((_, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setActiveCardIdx(idx)}
-                aria-label={`Aperçu ${idx + 1}`}
+            background: `radial-gradient(620px circle at ${lightPos.x}% ${lightPos.y}%, rgba(201, 100, 66, 0.24), transparent 68%)`, }} /> <div className="pointer-events-none absolute -top-28 -right-20 h-[480px] w-[480px] rounded-full bg-primary/25 blur-[110px]" /> <div className="pointer-events-none absolute top-1/4 -left-24 h-[380px] w-[380px] rounded-full bg-amber-500/10 blur-[95px]" /> {/* 2. AGRANDISSEMENT FLOUTÉ LATÉRAL (Jeu d'optique et de lumière en arrière-plan) */} <div className="pointer-events-none absolute -right-24 -top-12 h-[92%] w-[540px] filter blur-[6px] dawjang-runner-echo"> <KineticHatchedRunnerArtwork className="w-full h-full text-primary" /> </div> {/* 3. LE COUREUR HACHURÉ PRINCIPAL EN FONDU VERTICAL (.dawjang-art-mask) */} <div className="pointer-events-none absolute inset-0 flex justify-center items-start pt-4 dawjang-art-mask"> <div className="dawjang-runner-float h-[88%] flex justify-center"> <KineticHatchedRunnerArtwork className="h-full w-auto text-[#FAF8F5] opacity-[0.42] drop-shadow-[0_18px_40px_rgba(201,100,66,0.28)]" /> </div> </div> {/* Badge supérieur discret en haut du monolithe */} <div className="relative z-10 mb-auto flex items-center justify-between"> <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md px-3.5 py-1.5 font-mono text-[11px] font-medium text-white/85"> <span className="h-2 w-2 rounded-full bg-primary animate-pulse" /> Studio DawJang • L1 à Doctorat </span> {/* Sélecteur discret pour tester les 3 cartes de progression */} <div className="flex items-center gap-1.5"> {SHOWCASE_PROGRESS_ITEMS.map((_, idx) => ( <button key={idx} type="button" onClick={() => setActiveCardIdx(idx)} aria-label={`Aperçu ${idx + 1}`} className={cn( "h-1.5 rounded-full transition-all duration-300", activeCardIdx === idx ? "w-6 bg-primary" : "w-1.5 bg-white/25 hover:bg-white/50" )} /> ))} </div> </div> {/* 4. SECTION DES MESSAGES ÉDITORIAUX (Inspirée de la disposition de référence) */} <div className="relative z-10 space-y-3 max-w-[560px]"> <h2 className="font-serif text-[38px] xl:text-[50px] font-normal leading-[1.06] tracking-[-0.01em] text-white"> Chaque réussite commence par un{" "} <em className="font-daw-scribble text-primary not-italic"> objectif </em> . </h2> <p className="text-[15.5px] text-white/80 max-w-[450px] leading-relaxed"> Du premier cours importé jusqu'au jour de l'examen, objectif par objectif, sans jamais perdre le fil. </p> </div> {/* 5. CARTE BLANCHE DE PROGRESSION À 16 SEGMENTS ANIMÉS */} <div key={currentShowcase.title} onClick={() => setActiveCardIdx( (prev) => (prev + 1) % SHOWCASE_PROGRESS_ITEMS.length ) } title="Cliquez pour faire défiler vos modules" className="relative z-10 max-w-[430px] mt-2 rounded-[18px] bg-background text-[#141413] p-[18px_20px] shadow-[0_20px_48px_-12px_rgba(0,0,0,0.45)] border border-white/20 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5" > {/* En-tête de la carte : Catégorie + Pastille de statut */} <div className="flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E5D59]"> <span>{currentShowcase.category}</span> <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F6E7C8] px-2.5 py-0.5 text-[11.5px] font-semibold normal-case tracking-normal text-[#8A5A00]"> <span className="h-1.5 w-1.5 rounded-full bg-[#8A5A00]" /> {currentShowcase.status} </span> </div> {/* Titre du cours/module en Serif */} <strong className="block font-serif text-[22px] font-normal leading-[1.2] text-[#141413] my-2"> {currentShowcase.title} </strong> {/* Jauge de 16 bâtonnets groupés en 4 paliers (espacements aux 5e, 10e et 14e bâtonnets) */} <div className="relative flex gap-[2.5px] mt-3"> {Array.from({ length: 16 }).map((_, i) => ( <i key={`bg-${i}`}
                 className={cn(
-                  "h-1.5 rounded-full transition-all duration-300",
-                  activeCardIdx === idx
-                    ? "w-6 bg-primary"
-                    : "w-1.5 bg-white/25 hover:bg-white/50"
-                )}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* 4. SECTION DES MESSAGES ÉDITORIAUX (Inspirée de la disposition de référence) */}
-        <div className="relative z-10 space-y-3 max-w-[560px]">
-          <h2 className="font-serif text-[38px] xl:text-[50px] font-normal leading-[1.06] tracking-[-0.01em] text-white">
-            Chaque réussite commence par un{" "}
-            <em className="font-daw-scribble text-primary not-italic">
-              objectif
-            </em>
-            .
-          </h2>
-          <p className="text-[15.5px] text-white/80 max-w-[450px] leading-relaxed">
-            Du premier cours importé jusqu'au jour de l'examen, objectif par
-            objectif, sans jamais perdre le fil.
-          </p>
-        </div>
-
-        {/* 5. CARTE BLANCHE DE PROGRESSION À 16 SEGMENTS ANIMÉS */}
-        <div
-          key={currentShowcase.title}
-          onClick={() =>
-            setActiveCardIdx(
-              (prev) => (prev + 1) % SHOWCASE_PROGRESS_ITEMS.length
-            )
-          }
-          title="Cliquez pour faire défiler vos modules"
-          className="relative z-10 max-w-[430px] mt-2 rounded-[18px] bg-[#FAF8F5] text-[#141413] p-[18px_20px] shadow-[0_20px_48px_-12px_rgba(0,0,0,0.45)] border border-white/20 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5"
-        >
-          {/* En-tête de la carte : Catégorie + Pastille de statut */}
-          <div className="flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E5D59]">
-            <span>{currentShowcase.category}</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F6E7C8] px-2.5 py-0.5 text-[11.5px] font-semibold normal-case tracking-normal text-[#8A5A00]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#8A5A00]" />
-              {currentShowcase.status}
-            </span>
-          </div>
-
-          {/* Titre du cours/module en Serif */}
-          <strong className="block font-serif text-[22px] font-normal leading-[1.2] text-[#141413] my-2">
-            {currentShowcase.title}
-          </strong>
-
-          {/* Jauge de 16 bâtonnets groupés en 4 paliers (espacements aux 5e, 10e et 14e bâtonnets) */}
-          <div className="relative flex gap-[2.5px] mt-3">
-            {Array.from({ length: 16 }).map((_, i) => (
-              <i
-                key={`bg-${i}`}
-                className={cn(
-                  "flex-1 h-[18px] rounded-[3px] bg-[#E5E2DC]",
+                  "flex-1 h-[18px] rounded-[3px] bg-secondary",
                   (i === 4 || i === 9 || i === 13) && "ml-1.5"
                 )}
               />
@@ -1299,7 +1211,7 @@ export default function Auth() {
                     "flex-1 h-[18px] rounded-[3px] transition-colors",
                     (i === 4 || i === 9 || i === 13) && "ml-1.5",
                     i < currentShowcase.filledSegments
-                      ? "bg-[#C96442]"
+                      ? "bg-primary"
                       : "bg-transparent"
                   )}
                 />

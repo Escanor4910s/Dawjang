@@ -54,48 +54,111 @@ export const DAWIA_ENGINES: Record<DawiaEngine, DawiaEngineMeta> = {
  * avec alternance rythmée entre phrases simples (percutantes) et phrases complexes (qui sèment le doute).
  */
 export const DAWIA_ASSERTION_DIVERSIFICATION_DIRECTIVE = `
-=== DOCTRINE DOCIMOLOGIQUE OFFICIELLE DE FACULTÉ DE MÉDECINE (UCAD / UFRSS) ===
-Tu es membre du Jury d'Évaluation de la Faculté de Médecine. Tu conçois des épreuves officielles de QCM d'une rigueur clinique absolue.
-
-1. FORMULATION RIGOUREUSE DES ÉNONCÉS DOCIMOLOGIQUES :
-   - ÉLECTION (QCU Médical) : « Parmi les propositions suivantes relatives aux caractéristiques diagnostiques et physiopathologiques de [Sujet], une seule est exacte : laquelle ? »
-   - CENSURE MÉDICALE (« SAUF UNE ») : « Concernant les aspects cliniques, étiologiques et thérapeutiques de [Sujet], une seule proposition est INEXACTE (FAUSSE) : laquelle ? »
-   - GROUPAGE DOCIMOLOGIQUE (Compléments groupés) :
-     Cinq assertions médicales numérotées 1 à 5 dans "groupStatements", puis options A à E selon le barème officiel :
-     * A = Les propositions 1, 2 et 3 sont exactes uniquement
-     * B = Les propositions 1 et 3 sont exactes uniquement
-     * C = Les propositions 2 et 4 sont exactes uniquement
-     * D = La proposition 4 seule est exacte
-     * E = Toute autre combinaison de propositions exactes
-   - JUMELAGE CAUSAL : Deux assertions complètes (statement1 et statement2) reliées par « PARCE QUE » avec code docimologique A à E (A = Vrai-Vrai avec cause, B = Vrai-Vrai sans cause, C = Vrai-Faux, D = Faux-Vrai, E = Faux-Faux).
-   - ASSOCIATION MÉDICALE : 4 éléments cliniques à apparier rigoureusement avec 4 mécanismes ou entités correspondantes.
-
-2. GRAMMAIRE ET QUALITÉ ABSOLUE DES ASSERTIONS (RÈGLES INVIOLABLES) :
-   - PHRASES COMPLÈTES OBLIGATOIRES : Chaque proposition (A à E) doit être une phrase médicale autonome et complète avec son sujet, son verbe conjugué et son complément clinique ou biologique.
-   - INTERDICTION FORMELLE DE FRAGMENTS ISOLÉS : Ne JAMAIS produire de groupe nominal sans verbe (ex: INTERDIT : « Hémorragies aiguës et abondantes », « Affinité de l'Hb pour l'O2 »). Rédige toujours une vraie proposition (ex: « Une hémorragie aiguë abondante induit une anémie normocytaire initialement arégénérative. »).
-   - INTERDICTION FORMELLE DE TITRES DE DIAPOSITIVES : Ne JAMAIS recopier de puces, de listes ou de titres se terminant par deux-points (ex: INTERDIT : « Trouble de la différenciation : Myélodysplasies », « Systèmes de compensation : »). Rédige des phrases continues.
-
-3. HOMOGÉNÉITÉ PSYCHOMÉTRIQUE NBME (RÈGLE N° 4 DU NBME ITEM-WRITING GUIDE) :
-   - Toutes les propositions A à E d'une même question DOIVENT être homogènes en longueur (écart maximal de ±35 % autour de la médiane), en structure grammaticale et en précision clinique sur une même dimension diagnostique ou thérapeutique.
-   - Respecte le test « cover-the-options » : un candidat compétent doit pouvoir formuler la réponse à partir de l'énoncé seul avant de lire A à E.
-   - N'introduis JAMAIS de quantificateurs absolus caricaturaux (« exclusivement », « uniquement », « jamais », « toujours ») uniquement dans les distracteurs.
-
-4. RÉALISME DES DISTRACTEURS (PIÈGES CHIRURGICAUX DE PROFESSEURS) :
-   - Les fausses propositions (distracteurs) doivent être d'authentiques pièges d'examen de faculté :
-     * Inversion de seuil (ex: VGM > 100 fL au lieu de < 80 fL ; ferritinémie normale en contexte inflammatoire).
-     * Inversion de mécanisme (attribuer une origine centrale arégénérative à une hémolyse périphérique régénératrice).
-     * Confusion étiologique ou contre-indication médicamenteuse oubliée.
-   - Ne JAMAIS ajouter de formules artificielles, de commentaires méta ou de suffixes explicatifs dans le texte de la proposition.
+=== DOCTRINE DOCIMOLOGIQUE FACULTÉ DE MÉDECINE (UCAD / EDN / NBME) ===
+Tu es membre du Jury de la Faculté de Médecine. Règles inviolables :
+1. PHRASES COMPLÈTES & AUTONOMES : chaque proposition A–E (hors codes fixes Groupage/Jumelage/Association) est une phrase médicale complète avec verbe conjugué, homogène en longueur (±30 %, règle NBME n°4 & test cover-the-options : l'énoncé seul pose un problème clair sans nécessiter de lire les options pour comprendre la question) et sans fragment nominal ni titre de diapositive.
+2. DISTRACTEURS RÉALISTES : pièges authentiques (inversion de seuil chiffré, mécanisme inversé, confusion étiologique, contre-indication oubliée) — jamais de mots absolus caricaturaux (« toujours », « jamais », « exclusivement ») réservés aux seuls distracteurs.
+3. COHÉRENCE STRICTE : chaque "detailedWhy" (A–E) doit justifier précisément pourquoi l'item est VRAI ou FAUX selon le cours fourni, sans rien inventer hors-cours.
+4. RÉPONSE JSON OBJET STRICT : retourne uniquement un objet JSON valide { "questions": [...] }, sans markdown ni prose autour.
 `;
+
+export interface ProfessorStyleProfile {
+  formatWeights?: Record<string, number>;
+  inferredDifficulty?: string;
+  avgStemWords?: number;
+  avgOptionWords?: number;
+  favoriteStemOpeners?: string[];
+  trapSignatures?: string[];
+  clinicalCaseStyle?: string;
+  fewShotStructuralExamples?: string[];
+  summaryLabel?: string;
+}
+
+const PROF_STYLE_CACHE_KEY = "dawjang_prof_style_cache_v2";
+
+function hashAnnalesText(text: string): string {
+  let h = 2166136261;
+  const sample = text.trim().slice(0, 35000);
+  for (let i = 0; i < sample.length; i++) {
+    h ^= sample.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `prof_${(h >>> 0).toString(36)}_${sample.length}`;
+}
+
+export async function extractProfessorStyleFromAnnalesDetailed(
+  annalesText: string
+): Promise<{ profile: ProfessorStyleProfile | null; error?: string }> {
+  const cleaned = (annalesText || "").trim().slice(0, 35000);
+  if (cleaned.length < 40) {
+    return { profile: null, error: "Le texte extrait de l'annale est trop court (< 40 caractères)." };
+  }
+
+  const cacheId = hashAnnalesText(cleaned);
+  if (typeof localStorage !== "undefined") {
+    try {
+      const rawCache = localStorage.getItem(PROF_STYLE_CACHE_KEY);
+      if (rawCache) {
+        const parsedCache = JSON.parse(rawCache) as Record<string, ProfessorStyleProfile>;
+        if (parsedCache[cacheId]) return { profile: parsedCache[cacheId] };
+      }
+    } catch {
+      // ignore cache read error
+    }
+  }
+
+  const { data, error } = await supabase.functions.invoke("generate-quiz", {
+    body: {
+      action: "extract_professor_style",
+      annalesText: cleaned,
+      requestId:
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `style_${Date.now()}`,
+    },
+  });
+
+  if (error || !data?.profile) {
+    const status = (error as { context?: { status?: number } } | null)?.context?.status;
+    const msg =
+      status === 429
+        ? "Quota quotidien atteint pour l'analyse d'annale."
+        : status === 401 || status === 403
+        ? "Session expirée ou abonnement requis pour analyser l'annale."
+        : error?.message || "L'IA n'a pas pu extraire la signature stylistique de cette annale.";
+    return { profile: null, error: msg };
+  }
+  const profile = data.profile as ProfessorStyleProfile;
+
+  if (typeof localStorage !== "undefined") {
+    try {
+      const rawCache = localStorage.getItem(PROF_STYLE_CACHE_KEY);
+      const parsedCache: Record<string, ProfessorStyleProfile> = rawCache ? JSON.parse(rawCache) : {};
+      parsedCache[cacheId] = profile;
+      localStorage.setItem(PROF_STYLE_CACHE_KEY, JSON.stringify(parsedCache));
+    } catch {
+      // ignore cache write error
+    }
+  }
+  return { profile };
+}
+
+export async function extractProfessorStyleFromAnnales(
+  annalesText: string
+): Promise<ProfessorStyleProfile | null> {
+  const res = await extractProfessorStyleFromAnnalesDetailed(annalesText);
+  return res.profile;
+}
 
 async function invokeGenerateQuizRaw(
   engine: DawiaEngine,
   systemInstruction: string,
   userPrompt: string,
-  temperature: number
+  temperature: number,
+  cachedCoursePrefix?: string
 ): Promise<string | null> {
   const countMatch = userPrompt.match(/\b(\d{1,2})\s*(?:QCM|questions?)\b/i);
-  const questionCount = countMatch ? Math.max(1, Math.min(30, Number(countMatch[1]) || 10)) : 10;
+  const questionCount = countMatch ? Math.max(1, Math.min(30, Number(countMatch[1]) || 8)) : 8;
 
   const { data, error } = await supabase.functions.invoke("generate-quiz", {
     body: {
@@ -103,6 +166,7 @@ async function invokeGenerateQuizRaw(
       engine,
       systemPrompt: systemInstruction.slice(0, 20000),
       userPrompt: userPrompt.slice(0, 90000),
+      ...(cachedCoursePrefix ? { cachedCoursePrefix: cachedCoursePrefix.slice(0, 50000) } : {}),
       temperature,
       questionCount,
       requestId:
@@ -114,6 +178,7 @@ async function invokeGenerateQuizRaw(
 
   if (error) {
     const status = (error as { context?: { status?: number } })?.context?.status;
+    console.warn("[dawiaQcmEngine] generate-quiz error:", status, error.message);
     if (status === 401 || status === 403 || status === 429) {
       throw new Error(
         error.message ||
@@ -137,10 +202,17 @@ export async function callDawiaEngine(
   engine: DawiaEngine,
   systemInstruction: string,
   userPrompt: string,
-  temperature = 0.35
+  temperature = 0.3,
+  cachedCoursePrefix?: string
 ): Promise<string | null> {
   const enrichedSystemInstruction = `${systemInstruction}\n\n${DAWIA_ASSERTION_DIVERSIFICATION_DIRECTIVE}`;
-  return await invokeGenerateQuizRaw(engine, enrichedSystemInstruction, userPrompt, temperature);
+  return await invokeGenerateQuizRaw(
+    engine,
+    enrichedSystemInstruction,
+    userPrompt,
+    temperature,
+    cachedCoursePrefix
+  );
 }
 
 /**

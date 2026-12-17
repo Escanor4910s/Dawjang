@@ -395,7 +395,7 @@ function RichSectionRenderer({ content }: { content: string }) {
           key={`h3-${idx}`}
           className="mt-4 mb-2 font-serif font-bold text-sm sm:text-base text-stone-900 dark:text-stone-100 flex items-center gap-2"
         >
-          <span className="w-1.5 h-3.5 rounded-full bg-[#C96442]" />
+          <span className="w-1.5 h-3.5 rounded-full bg-primary" />
           {renderInlineMedicalText(subTitle)}
         </h4>
       );
@@ -410,7 +410,7 @@ function RichSectionRenderer({ content }: { content: string }) {
           key={`li-${idx}`}
           className="flex items-start gap-2.5 my-1 text-xs sm:text-[13px] text-stone-800 dark:text-stone-200 leading-relaxed"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#C96442] shrink-0 mt-2" />
+          <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0 mt-2" />
           <div className="flex-1">{renderInlineMedicalText(bulletText)}</div>
         </div>
       );
@@ -503,11 +503,11 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
   }, [cleanSections, focusedObjective]);
 
   return (
-    <div className="min-h-screen bg-[#F7F5F0] dark:bg-[#121110] text-stone-900 dark:text-stone-100 flex flex-col font-sans select-text">
+    <div className="min-h-screen bg-background text-stone-900 dark:text-stone-100 flex flex-col font-sans select-text">
       {/* ==================================================================
           1. BARRE DE COMMANDE SUPÉRIEURE VITRÉE (SINGLE-ROW COMMAND BAR)
       ================================================================== */}
-      <header className="sticky top-0 z-30 shrink-0 border-b border-stone-200/90 dark:border-stone-800 bg-[#F7F5F0]/90 dark:bg-[#121110]/90 backdrop-blur-md px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-stone-200/90 dark:border-stone-800 bg-background/90 dark:bg-background/90 backdrop-blur-md px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
         <div className="flex items-center gap-3 min-w-0">
           {onBack && (
             <button
@@ -524,7 +524,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
               <h1 className="font-serif font-bold text-sm sm:text-base text-stone-950 dark:text-white truncate">
                 {title || "Monographie Médicale"}
               </h1>
-              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#C96442]/15 text-[#C96442] border border-[#C96442]/30">
+              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-primary/15 text-primary border border-primary/30">
                 {cleanSections.length} OBJECTIFS
               </span>
             </div>
@@ -583,7 +583,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
             <button
               type="button"
               onClick={onRecalibrate}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-200 hover:border-[#C96442]/40 hover:text-[#C96442] transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-200 hover:border-primary/40 hover:text-primary transition-colors"
               title="Re-calibrer le résumé avec l'IA"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -642,7 +642,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
                 setIsPdfStudioOpen(true);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#C96442] hover:bg-[#B75837] text-white shadow-xs transition-all active:scale-95"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:bg-primary text-primary-foreground shadow-xs transition-all active:scale-95"
             title="Ouvrir le PDF Studio DawJang"
           >
             <Download className="w-3.5 h-3.5" />
@@ -667,7 +667,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
                 onClick={() => setFocusedObjective("all")}
                 className={`text-[10px] font-semibold transition-colors ${
                   focusedObjective === "all"
-                    ? "text-[#C96442]"
+                    ? "text-primary"
                     : "text-stone-500 hover:text-stone-800 dark:hover:text-stone-200"
                 }`}
               >
@@ -689,11 +689,11 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
                     }}
                     className={`w-full text-left p-2.5 rounded-xl text-xs transition-all flex items-start gap-2.5 ${
                       isSelected
-                        ? "bg-white dark:bg-stone-800 text-stone-950 dark:text-white font-bold shadow-xs border border-[#C96442]/40"
+                        ? "bg-white dark:bg-stone-800 text-stone-950 dark:text-white font-bold shadow-xs border border-primary/40"
                         : "text-stone-600 dark:text-stone-400 hover:bg-stone-200/50 dark:hover:bg-stone-800/50 hover:text-stone-950 dark:hover:text-white"
                     }`}
                   >
-                    <span className="shrink-0 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-[#C96442]/15 text-[#C96442]">
+                    <span className="shrink-0 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-primary/15 text-primary">
                       0{sec.objectiveNumber}
                     </span>
                     <span className="line-clamp-2 leading-snug">{sec.title}</span>
@@ -754,7 +754,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
 
                   <button
                     onClick={() => setFocusedObjective("all")}
-                    className="text-xs font-semibold text-[#C96442]"
+                    className="text-xs font-semibold text-primary"
                   >
                     Voir tous les objectifs
                   </button>
@@ -783,7 +783,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
             <div className="rounded-2xl bg-[#181816] text-stone-200 border border-stone-800 shadow-md overflow-hidden flex flex-col h-fit">
               <div className="flex items-center justify-between px-4 py-3 bg-[#111110] border-b border-stone-800">
                 <div className="flex items-center gap-2">
-                  <Code2 className="w-4 h-4 text-[#C96442]" />
+                  <Code2 className="w-4 h-4 text-primary" />
                   <span className="text-xs font-mono font-semibold text-stone-300">
                     Source Markdown Structurée ({wordCount} mots)
                   </span>

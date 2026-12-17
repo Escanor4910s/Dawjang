@@ -7,8 +7,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { useDuel, DuelQuestion } from "@/hooks/useDuel";
-import { useGamificationContext } from "@/components/gamification/GamificationProvider";
-import confetti from "canvas-confetti";
+import { getStoredUserStats, recordStudyAction } from "@/hooks/useGamification";
+import {
+  DuelLiveMomentumHud,
+  emitDuelArenaVerdict,
+} from "@/components/duel/DuelArenaChoreography";
 import { getSavedStudentProfile } from "@/lib/studentProfile";
 
 // Simple sound effects using Web Audio API
@@ -84,7 +87,6 @@ const DuelGame = () => {
     hasAnsweredCurrent, opponentAnsweredCurrent,
     submitAnswer, advanceQuestion,
   } = useDuel(duelId);
-  const { addXP } = useGamificationContext();
 
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [showResult, setShowResult] = useState(false);
@@ -155,24 +157,29 @@ const DuelGame = () => {
     return () => clearInterval(interval);
   }, [duel?.status]);
 
-  // Celebrate on win + award XP
+  // Celebrate on completion via unified modal-less Arena Verdict + meritocratic recordStudyAction
   useEffect(() => {
     if (duel?.status === "completed" && !xpAwarded) {
       const myScore = isCreator ? duel.creator_score : duel.opponent_score;
       const theirScore = isCreator ? duel.opponent_score : duel.creator_score;
-      if (myScore > theirScore) {
-        confetti({ particleCount: 200, spread: 100, origin: { y: 0.6 } });
-        playSound("victory");
-        // Award XP for duel victory
-        addXP(50).catch(() => {});
-      } else if (myScore === theirScore) {
-        addXP(20).catch(() => {});
-      } else {
-        addXP(10).catch(() => {});
-      }
+      const won = myScore > theirScore;
+      const preStats = getStoredUserStats();
+      emitDuelArenaVerdict({
+        myScore,
+        opponentScore: theirScore,
+        opponentName: "Adversaire",
+        level: preStats.level || 1,
+        rankTitle: preStats.rankTitle || "Auditeur Libre",
+        xpDelta: won ? 95 : 35,
+      });
+      recordStudyAction({
+        type: "duel_complete",
+        won,
+        deferVerdictToPage: true,
+      });
       setXpAwarded(true);
     }
-  }, [duel?.status, duel?.creator_score, duel?.opponent_score, isCreator, xpAwarded, addXP]);
+  }, [duel?.status, duel?.creator_score, duel?.opponent_score, isCreator, xpAwarded]);
 
   if (!duel) {
     return (
@@ -348,20 +355,20 @@ const DuelGame = () => {
                 transition={{ delay: 0.4 }}
                 className="space-y-1"
               >
-                <h2 className="text-3xl font-extrabold text-foreground tracking-tight">
-                  {won ? "🎉 Victoire !" : tied ? "🤝 Égalité !" : "😤 Défaite !"}
+                <h2 className="font-serif text-3xl font-normal text-foreground tracking-tight">
+                  {won ? "Victoire en Arène !" : tied ? "Égalité parfaite" : "Fin d'affrontement"}
                 </h2>
-                <p className="text-muted-foreground text-sm font-semibold">
-                  Excellent combat clinique. Félicitations !
+                <p className="text-muted-foreground text-sm font-medium">
+                  {won ? "Précision et sang-froid confirmés." : "Bel affrontement clinique — prêt pour la revanche ?"}
                 </p>
               </motion.div>
 
               {/* XP Acquisition Badge */}
               <div className="py-4 border-y border-border/50">
-                <p className="text-xs font-extrabold uppercase tracking-widest text-muted-foreground mb-1">XP ACQUISITION</p>
-                <div className="inline-flex items-center gap-1.5 bg-primary/10 border border-primary/20 text-primary font-bold px-4 py-1.5 rounded-full text-sm animate-pulse mt-1">
-                  <Flame className="h-4 w-4" />
-                  {won ? `+50 XP (Victoire)` : tied ? "+20 XP (Égalité)" : "+10 XP (Participation)"}
+                <p className="text-xs font-semibold text-muted-foreground mb-1">Récompense d'arène</p>
+                <div className="inline-flex items-center gap-1.5 bg-primary/10 border border-primary/20 text-primary font-bold px-4 py-1.5 rounded-full text-sm mt-1">
+                  <Flame className="h-4 w-4" aria-hidden="true" />
+                  {won ? "+95 XP (Victoire)" : "+35 XP (Affrontement)"}
                 </div>
               </div>
 
@@ -419,10 +426,10 @@ const DuelGame = () => {
 
               <div className="flex flex-col gap-3 pt-2">
                 <Button 
-                  onClick={() => navigate("/duel")} 
-                  className="bg-primary text-primary-foreground hover:bg-primary/95 h-13 rounded-full font-bold shadow-lg shadow-primary/10 transition-all duration-300 text-base"
+                  onClick={() => navigate("/duels")} 
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 h-12 rounded-xl font-semibold shadow-sm transition-transform duration-150 active:scale-[0.98] text-base"
                 >
-                  Nouveau combat
+                  Revanche / Nouveau combat
                 </Button>
                 <Button 
                   variant="outline" 
@@ -492,6 +499,15 @@ const DuelGame = () => {
       <div className="absolute bottom-[-10%] left-[-10%] w-[500px] h-[500px] bg-violet-500/10 rounded-full blur-[120px] pointer-events-none" />
 
       <div className="max-w-[760px] mx-auto w-full space-y-6 relative z-10">
+        {/* ACTE 2 : Momentum en direct + Dragon d'arène */}
+        <DuelLiveMomentumHud
+          myScore={myScoreVal}
+          opponentScore={opponentScoreVal}
+          comboCount={comboCount}
+          timeLeft={timeLeft}
+          level={getStoredUserStats().level || 1}
+        />
+
         {/* Versus Match Panel */}
         <div className="grid grid-cols-3 items-center gap-4 p-4 rounded-3xl bg-card/45 backdrop-blur-2xl border border-white/5 dark:border-white/10 shadow-lg">
           {/* You */}

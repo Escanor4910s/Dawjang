@@ -1,154 +1,222 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  CheckSquare,
-  FileText,
-  Infinity as InfinityIcon,
-  Layers,
-  ArrowUpRight,
   ArrowRight,
-  Plus,
-  Flame,
-  Target,
+  ArrowUpRight,
   BookOpen,
-  Clock,
-  ChevronRight,
-  ChevronLeft,
-  Play,
-  Award,
   Check,
-  Shield,
-  Sparkles,
-  Swords,
+  CheckCircle2,
+  FileText,
+  GraduationCap,
+  Layers,
+  MoreHorizontal,
+  Plus,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { DawJangLogo } from "@/components/DawJangLogo";
-import { useGamification } from "@/hooks/useGamification";
+import { recordStudyAction, useGamification } from "@/hooks/useGamification";
+import { emitDragonEvent, resolveDragonStageNumber } from "@/lib/dragonEventBus";
+import { playDragonSound } from "@/lib/dragonAudio";
+import { fireConfettiGeyser } from "@/lib/confettiGeyser";
+import { BadgeDisplayModal } from "@/components/gamification/BadgeDisplay";
 import {
-  BadgeDisplayModal,
-  AcademicBadgeCrest,
-} from "@/components/gamification/BadgeDisplay";
-import { getSavedStudentProfile, type StudentProfileSN } from "@/lib/studentProfile";
+  getSavedStudentProfile,
+  type StudentProfileSN,
+} from "@/lib/studentProfile";
+import { getActivePlanBadge } from "@/components/UserAvatar";
+import { DashboardHeroBanner } from "@/components/dashboard/DashboardHeroBanner";
 import {
-  getActivePlanBadge,
-  PlanTierIconBadge,
-} from "@/components/UserAvatar";
-import { formatCourseDate } from "@/pages/Library";
+  getDueFsrs6QcmCards,
+  loadFsrs6QcmQueue,
+  type QcmFsrs6Card,
+} from "@/lib/qcmPedagogyEngine";
+import { getLocalSummaries } from "@/lib/summaryStorage";
+import {
+  formatCourseDate,
+  getSavedCourses,
+  type StoredCourse,
+} from "@/pages/Library";
+import type { EditorSummaryItem } from "@/components/synthesis/EditorView";
+import type { QuizSeriesSession } from "@/types/quiz";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-interface ReadyQcmItem {
+const STORAGE_SERIES_KEY = "dawjang_qcm_series_v2";
+const DAILY_GOALS_PREFIX = "dawjang_daily_goals_v2_";
+
+interface DailyGoalItem {
   id: string;
-  title: string;
-  category: string;
-  questionCount: number;
-  lastScore?: number;
-  updatedAt: string;
+  label: string;
+  done: boolean;
+  route?: string;
 }
 
-interface SummaryItem {
-  id: string;
-  title: string;
-  objectivesCount: number;
-  tablesCount: number;
-  updatedAt: string;
-}
-
-interface ActivityDay {
+interface ActivityCell {
+  isoDate: string;
   dayLetter: string;
-  dateLabel: string;
-  count: number;
-  intensity: 0 | 1 | 2 | 3;
-  isToday?: boolean;
+  shortDate: string;
+  actions: number;
+  level: 0 | 1 | 2 | 3;
+  isToday: boolean;
 }
 
-interface CarouselModuleItem {
-  id: string;
-  title: string;
-  badgeText: string;
-  description: string;
-  footerLeft: string;
-  footerRight: string;
-  route: string;
-  secondaryRoute?: string;
-  secondaryLabel?: string;
-  accentTag: string;
-  icon: "qcm" | "summaries" | "infini" | "smart" | "flashcards" | "library" | "predictions";
-}
-
-const INITIAL_QCMS: ReadyQcmItem[] = [
+const DEFAULT_DAILY_GOALS: DailyGoalItem[] = [
   {
-    id: "qcm-1",
-    title: "Anémies par déficits enzymatiques (G6PD & PK)",
-    category: "Hématologie",
-    questionCount: 15,
-    lastScore: 94,
-    updatedAt: "Aujourd'hui",
+    id: "goal-fsrs",
+    label: "Consolider mes révisions FSRS-6 du jour",
+    done: false,
+    route: "/qcm",
   },
   {
-    id: "qcm-2",
-    title: "Médecine Interne — Sémiologie & Constantes Érythrocytaires",
-    category: "Médecine Interne",
-    questionCount: 10,
-    lastScore: 90,
-    updatedAt: "Hier",
+    id: "goal-training",
+    label: "Compléter un chapitre de QCM en entraînement",
+    done: false,
+    route: "/qcm",
   },
   {
-    id: "qcm-3",
-    title: "Physiopathologie des Hémolyses Corpusculaires",
-    category: "Hématologie",
-    questionCount: 10,
-    lastScore: 86,
-    updatedAt: "Il y a 2 j",
+    id: "goal-summary",
+    label: "Relire une fiche d'objectifs ou de synthèse",
+    done: false,
+    route: "/summaries",
   },
 ];
 
-const INITIAL_SUMMARIES: SummaryItem[] = [
-  {
-    id: "sum-1",
-    title: "Anémies par déficits enzymatiques — Pr Moussa Seck",
-    objectivesCount: 5,
-    tablesCount: 2,
-    updatedAt: "Aujourd'hui",
-  },
-  {
-    id: "sum-2",
-    title: "Médecine Interne — Généralités & Sémiologie",
-    objectivesCount: 6,
-    tablesCount: 3,
-    updatedAt: "Hier",
-  },
-  {
-    id: "sum-3",
-    title: "Physiopathologie des Hémolyses Corpusculaires",
-    objectivesCount: 4,
-    tablesCount: 1,
-    updatedAt: "Il y a 3 j",
-  },
-];
+function getTodayIsoKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
-const generate28DaysMatrix = (): ActivityDay[] => {
-  const letters = ["L", "M", "M", "J", "V", "S", "D"];
-  const pattern: (0 | 1 | 2 | 3)[] = [
-    2, 3, 2, 1, 3, 2, 1,
-    3, 2, 3, 2, 2, 1, 0,
-    2, 3, 3, 2, 3, 2, 2,
-    3, 3, 2, 3, 3, 2, 3,
-  ];
-  const counts = [
-    18, 32, 24, 12, 35, 20, 10,
-    29, 22, 38, 25, 19, 14, 0,
-    21, 34, 31, 26, 40, 22, 16,
-    33, 42, 28, 36, 45, 27, 30,
-  ];
+function loadDailyGoals(): DailyGoalItem[] {
+  const key = `${DAILY_GOALS_PREFIX}${getTodayIsoKey()}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as DailyGoalItem[];
+    }
+  } catch {
+    // fallback to defaults
+  }
+  return DEFAULT_DAILY_GOALS;
+}
 
-  return pattern.map((intensity, index) => ({
-    dayLetter: letters[index % 7],
-    dateLabel: `Jour ${index + 1}/28`,
-    count: counts[index],
-    intensity,
-    isToday: index === 27,
-  }));
-};
+function loadStoredQcmSeries(): QuizSeriesSession[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_SERIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as QuizSeriesSession[]).filter(
+      (s) => s && typeof s.id === "string" && Array.isArray(s.questions)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function computeSeriesProgress(series: QuizSeriesSession): {
+  answered: number;
+  correct: number;
+  total: number;
+  scorePct: number | null;
+} {
+  const total = series.questions.length;
+  const answers = series.userAnswers || {};
+  let answered = 0;
+  let correct = 0;
+  for (const q of series.questions) {
+    const st = answers[q.id];
+    if (st?.validated) {
+      answered += 1;
+      if (st.isCorrect) correct += 1;
+    }
+  }
+  const scorePct = answered > 0 ? Math.round((correct / answered) * 100) : null;
+  return { answered, correct, total, scorePct };
+}
+
+function parseTimestampToDayKey(value?: string | number | null): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function build28DayActivity(
+  seriesList: QuizSeriesSession[],
+  fsrsCards: QcmFsrs6Card[],
+  summaries: EditorSummaryItem[],
+  streakDays: number
+): ActivityCell[] {
+  const countsByDay = new Map<string, number>();
+
+  const bump = (dayKey: string | null, amount: number) => {
+    if (!dayKey) return;
+    countsByDay.set(dayKey, (countsByDay.get(dayKey) || 0) + amount);
+  };
+
+  for (const s of seriesList) {
+    const key = parseTimestampToDayKey(s.createdAt);
+    const validatedCount = Object.values(s.userAnswers || {}).filter((a) => a.validated).length;
+    bump(key, Math.max(1, validatedCount));
+  }
+
+  for (const card of fsrsCards) {
+    bump(parseTimestampToDayKey(card.lastReviewAt), 2);
+  }
+
+  for (const sum of summaries) {
+    bump(parseTimestampToDayKey(sum.updatedAt), 3);
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const letters = ["D", "L", "M", "M", "J", "V", "S"];
+  const cells: ActivityCell[] = [];
+
+  for (let offset = 27; offset >= 0; offset--) {
+    const date = new Date(today);
+    date.setDate(today.getDate() - offset);
+    const isoDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(date.getDate()).padStart(2, "0")}`;
+
+    let actions = countsByDay.get(isoDate) || 0;
+    // Reflect active streak truthfully when streakDays > 0 and local timestamps were cleared
+    if (actions === 0 && streakDays > 0 && offset < Math.min(streakDays, 28)) {
+      actions = 1;
+    }
+
+    const level: 0 | 1 | 2 | 3 =
+      actions === 0 ? 0 : actions <= 3 ? 1 : actions <= 12 ? 2 : 3;
+
+    cells.push({
+      isoDate,
+      dayLetter: letters[date.getDay()],
+      shortDate: date.toLocaleDateString("fr-FR", {
+        day: "numeric",
+        month: "short",
+      }),
+      actions,
+      level,
+      isToday: offset === 0,
+    });
+  }
+
+  return cells;
+}
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -158,711 +226,395 @@ export const Dashboard: React.FC = () => {
     totalXp,
     xpInCurrentLevel,
     xpRequiredForNextLevel,
-    xpRemainingToLevelUp,
     levelProgressPercent,
     streakDays,
     badges,
     unlockedBadges,
-    nextClosestBadges,
   } = useGamification();
 
   const [profile, setProfile] = useState<StudentProfileSN>(getSavedStudentProfile);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => {
     const saved = getSavedStudentProfile();
-    return (
-      saved.avatarUrl ||
-      localStorage.getItem("hippocampus_user_avatar_url") ||
-      null
-    );
+    return saved.avatarUrl || localStorage.getItem("hippocampus_user_avatar_url") || null;
   });
   const [planBadge, setPlanBadge] = useState(getActivePlanBadge);
 
-  const [qcmList, setQcmList] = useState<ReadyQcmItem[]>(INITIAL_QCMS);
-  const [summaryList, setSummaryList] = useState<SummaryItem[]>(INITIAL_SUMMARIES);
-  const [activeFeedTab, setActiveFeedTab] = useState<"qcm" | "summaries" | "memorization">("qcm");
-  const [hoveredDay, setHoveredDay] = useState<ActivityDay | null>(null);
+  const [qcmSeries, setQcmSeries] = useState<QuizSeriesSession[]>(loadStoredQcmSeries);
+  const [fsrsCards, setFsrsCards] = useState<QcmFsrs6Card[]>(() => loadFsrs6QcmQueue());
+  const [summaries, setSummaries] = useState<EditorSummaryItem[]>(() => getLocalSummaries());
+  const [courses, setCourses] = useState<StoredCourse[]>(() => getSavedCourses());
 
-  // Carrousel Konami / PlayStation des 7 Modules (affiche 2 cartes actives au centre + 2 cartes semi-occultées aux bords)
-  const [moduleCarouselIndex, setModuleCarouselIndex] = useState<number>(0);
+  const [activeTab, setActiveTab] = useState<"qcm" | "summaries" | "courses">("qcm");
+  const [hoveredCell, setHoveredCell] = useState<ActivityCell | null>(null);
+  const [isBadgeModalOpen, setIsBadgeModalOpen] = useState(false);
+  const [badgeModalSection, setBadgeModalSection] = useState<"dragon" | "distinctions">("distinctions");
 
-  // Carrousel de Badges directement intégré dans la carte de droite + Modale des 100 Badges
-  const [badgeSlideIndex, setBadgeSlideIndex] = useState<number>(0);
-  const [isBadgeModalOpen, setIsBadgeModalOpen] = useState<boolean>(false);
+  const openBadgeModal = (targetSection: "dragon" | "distinctions" = "distinctions") => {
+    setBadgeModalSection(targetSection);
+    setIsBadgeModalOpen(true);
+  };
 
-  const [dailyGoals, setDailyGoals] = useState([
-    { id: "g1", label: "Valider 1 cycle de mémorisation active (FSRS)", done: true, route: "/smart-flashcards" },
-    { id: "g2", label: "Résoudre 10 questions en Mode Infini", done: true, route: "/infini" },
-    { id: "g3", label: "Réviser les tableaux d'un résumé par objectifs", done: false, route: "/summaries" },
-  ]);
+  // Daily goals persisted per calendar day
+  const [dailyGoals, setDailyGoals] = useState<DailyGoalItem[]>(loadDailyGoals);
+  const [addingGoal, setAddingGoal] = useState(false);
+  const [newGoalText, setNewGoalText] = useState("");
+  const [goalsMenuOpen, setGoalsMenuOpen] = useState(false);
 
-  const activityMatrix = useMemo(() => generate28DaysMatrix(), []);
+  const dueFsrsCards = useMemo(() => getDueFsrs6QcmCards(fsrsCards), [fsrsCards]);
+  const dueFsrsCount = dueFsrsCards.length;
 
-  // Liste mixte pour le mini-carrousel de badges (derniers débloqués + prochains à débloquer)
-  const spotlightBadges = useMemo(() => {
-    const recentUnlocked = unlockedBadges.slice(-4).reverse();
-    const upcoming = nextClosestBadges.slice(0, 4);
-    return [...recentUnlocked, ...upcoming];
-  }, [unlockedBadges, nextClosestBadges]);
-
-  // Synchronisation du profil, de la photo d'avatar, des QCM locaux et des Synthèses
   useEffect(() => {
-    const syncProfileAndData = () => {
+    try {
+      localStorage.setItem(
+        `${DAILY_GOALS_PREFIX}${getTodayIsoKey()}`,
+        JSON.stringify(dailyGoals)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [dailyGoals]);
+
+  // Synchronize live local stores + cloud snapshots (summaries & courses)
+  useEffect(() => {
+    let cancelled = false;
+
+    const syncLocal = () => {
       const nextProf = getSavedStudentProfile();
       setProfile(nextProf);
       setAvatarUrl(
-        nextProf.avatarUrl ||
-          localStorage.getItem("hippocampus_user_avatar_url") ||
-          null
+        nextProf.avatarUrl || localStorage.getItem("hippocampus_user_avatar_url") || null
       );
       setPlanBadge(getActivePlanBadge());
-
-      // Lecture des banques QCM locales
-      try {
-        const rawDecks = localStorage.getItem("hippocampus_quiz_decks_v2");
-        if (rawDecks) {
-          const parsedDecks = JSON.parse(rawDecks);
-          if (Array.isArray(parsedDecks) && parsedDecks.length > 0) {
-            const mappedDecks: ReadyQcmItem[] = parsedDecks.slice(0, 6).map((d: any) => ({
-              id: d.id || `qcm-${Math.random()}`,
-              title: d.title || "Banque QCM",
-              category: d.category || d.subject || "Médecine",
-              questionCount: Array.isArray(d.questions) ? d.questions.length : d.questionCount || 10,
-              lastScore: d.bestScore ?? d.lastScore,
-              updatedAt: d.updatedAt || "Récent",
-            }));
-            setQcmList(mappedDecks);
-          }
-        }
-      } catch { /* Ignore les données locales illisibles. */ }
-
-      // Lecture des synthèses locales
-      try {
-        const rawSums = localStorage.getItem("hippocampus_local_summaries_v2");
-        if (rawSums) {
-          const parsedSums = JSON.parse(rawSums);
-          if (Array.isArray(parsedSums) && parsedSums.length > 0) {
-            const mappedSums: SummaryItem[] = parsedSums.slice(0, 6).map((s: any) => ({
-              id: s.id,
-              title: s.title || "Synthèse de cours",
-              objectivesCount:
-                (Array.isArray(s.objectives) && s.objectives.length) ||
-                (s.content?.match(/^##\s+/gm) || []).length ||
-                5,
-              tablesCount: (s.content?.match(/\|.*\|.*\n\|[\s\-:|]+\|/g) || []).length || 2,
-              updatedAt: "Récent",
-            }));
-            setSummaryList(mappedSums);
-          }
-        }
-      } catch { /* Ignore les données locales illisibles. */ }
+      setQcmSeries(loadStoredQcmSeries());
+      setFsrsCards(loadFsrs6QcmQueue());
+      setSummaries(getLocalSummaries());
+      setCourses(getSavedCourses());
     };
 
-    syncProfileAndData();
+    syncLocal();
 
-    const fetchDashboardData = async () => {
+    const hydrateRemote = async () => {
       try {
-        const { data: summariesData } = await supabase
-          .from("summaries")
-          .select("id, title, content, created_at")
-          .order("created_at", { ascending: false })
-          .limit(5);
+        const [{ data: sumRows }, { data: courseRows }] = await Promise.all([
+          supabase
+            .from("summaries")
+            .select("id, title, content, created_at")
+            .order("created_at", { ascending: false })
+            .limit(8),
+          supabase
+            .from("courses")
+            .select("id, title, content, created_at, file_name")
+            .order("created_at", { ascending: false })
+            .limit(8),
+        ]);
 
-        if (summariesData && summariesData.length > 0) {
-          setSummaryList((prev) => {
-            const remoteItems: SummaryItem[] = summariesData.map((s: any) => ({
-              id: s.id,
-              title: s.title || "Synthèse de cours",
-              objectivesCount: (s.content?.match(/^##\s+/gm) || []).length || 4,
-              tablesCount: (s.content?.match(/\|.*\|.*\n\|[\s\-:|]+\|/g) || []).length || 1,
-              updatedAt: "Récent",
-            }));
-            const merged = [...prev];
-            for (const r of remoteItems) {
-              if (!merged.some((m) => m.id === r.id)) merged.push(r);
+        if (cancelled) return;
+
+        if (sumRows && sumRows.length > 0) {
+          setSummaries((prev) => {
+            const byId = new Map(prev.map((item) => [item.id, item]));
+            for (const row of sumRows) {
+              if (!byId.has(row.id)) {
+                byId.set(row.id, {
+                  id: row.id,
+                  title: row.title || "Synthèse de cours",
+                  subject: "Médecine",
+                  updatedAt: row.created_at || "Récent",
+                  wordCount: row.content ? row.content.split(/\s+/).length : 120,
+                  doctrineLabel: "Objectifs",
+                  htmlContent: row.content || "",
+                });
+              }
             }
-            return merged.slice(0, 6);
+            return Array.from(byId.values()).slice(0, 12);
+          });
+        }
+
+        if (courseRows && courseRows.length > 0) {
+          setCourses((prev) => {
+            const byId = new Map(prev.map((item) => [item.id, item]));
+            for (const row of courseRows) {
+              if (!byId.has(row.id)) {
+                const text = row.content || "";
+                byId.set(row.id, {
+                  id: row.id,
+                  code: row.id.slice(0, 6).toUpperCase(),
+                  title: row.title || "Cours importé",
+                  subject: "Médecine",
+                  updatedAt: row.created_at || "Récent",
+                  wordCount: text ? text.split(/\s+/).length : 0,
+                  content: text,
+                  fileName: row.file_name || undefined,
+                });
+              }
+            }
+            return Array.from(byId.values()).slice(0, 12);
           });
         }
       } catch {
-        // Mode local
+        // Offline or guest mode gracefully uses local snapshots
       }
     };
-    fetchDashboardData();
 
-    window.addEventListener("hippocampus-profile-updated", syncProfileAndData);
-    window.addEventListener("hippocampus-stats-updated", syncProfileAndData);
+    void hydrateRemote();
+
+    window.addEventListener("hippocampus-profile-updated", syncLocal);
+    window.addEventListener("hippocampus-stats-updated", syncLocal);
+    window.addEventListener("storage", syncLocal);
     return () => {
-      window.removeEventListener("hippocampus-profile-updated", syncProfileAndData);
-      window.removeEventListener("hippocampus-stats-updated", syncProfileAndData);
+      cancelled = true;
+      window.removeEventListener("hippocampus-profile-updated", syncLocal);
+      window.removeEventListener("hippocampus-stats-updated", syncLocal);
+      window.removeEventListener("storage", syncLocal);
     };
   }, []);
 
-  // Les 7 Modules du Studio réunis dans le Carrousel Konami / PlayStation
-  const studioModules: CarouselModuleItem[] = useMemo(
-    () => [
-      {
-        id: "mod-qcm",
-        title: "Constructeur de QCM",
-        badgeText: `${qcmList.length} banque(s)`,
-        description:
-          "Générez des QCM de niveau professoral (Élection, Censure, Groupage, Jumelage, Association) avec mimétisme d'annales.",
-        footerLeft: "Précision moyenne",
-        footerRight: "88% • 6 formats",
-        route: "/qcm",
-        accentTag: "DOCIMOLOGIE",
-        icon: "qcm",
-      },
-      {
-        id: "mod-summaries",
-        title: "Rédacteur de Résumés",
-        badgeText: `${summaryList.length} fiche(s)`,
-        description:
-          "Synthétisez vos cours objectif par objectif (du 1er au dernier) ou en Synthèse Unifiée avec Audit d'Annales (Protocole Argon).",
-        footerLeft: "2 modes purs",
-        footerRight: "Zéro troncature",
-        route: "/summaries",
-        secondaryRoute: "/summaries/new",
-        secondaryLabel: "+ Nouvelle synthèse",
-        accentTag: "SYNTHÈSE PURE",
-        icon: "summaries",
-      },
-      {
-        id: "mod-smart",
-        title: "Studio Smart Flashcards",
-        badgeText: "8 modalités",
-        description:
-          "Entraînement adaptatif anti-monotonie : Choix multiple/Censure, Classer A/B mélangé, Correspondance dérangée et Cloze.",
-        footerLeft: "Mémoire adaptative",
-        footerRight: "Couverture 100%",
-        route: "/smart-flashcards",
-        accentTag: "8 FORMES ACTIVES",
-        icon: "smart",
-      },
-      {
-        id: "mod-infini",
-        title: "Mode Infini",
-        badgeText: "Flux continu",
-        description:
-          "Enchaînez sans limite QCM, Vrai/Faux, Phrases à trous et Questions ouvertes sur tous vos cours ou sujets libres.",
-        footerLeft: "Cadence actuelle",
-        footerRight: "Correction directe",
-        route: "/infini",
-        accentTag: "MULTI-DOMAINE",
-        icon: "infini",
-      },
-      {
-        id: "mod-flashcards",
-        title: "Flashcards & Duels",
-        badgeText: "FSRS v4.5",
-        description:
-          "Ancrage mnémonique à répétition espacée et défis académiques chronométrés en temps réel.",
-        footerLeft: "Rétention cible 90%",
-        footerRight: "Arène Duels →",
-        route: "/flashcards",
-        secondaryRoute: "/duels",
-        secondaryLabel: "Arène Duels",
-        accentTag: "MÉMORISATION",
-        icon: "flashcards",
-      },
-      {
-        id: "mod-library",
-        title: "Bibliothèque & Cours",
-        badgeText: "Synchronisée",
-        description:
-          "Importez vos polycopiés PDF/DOCX, extrayez les tableaux et alimentez directement le QCM et les Résumés.",
-        footerLeft: "Sources unifiées",
-        footerRight: "Accès direct →",
-        route: "/library",
-        accentTag: "ARCHIVES",
-        icon: "library",
-      },
-      {
-        id: "mod-predictions",
-        title: "Probabilités & Ciblage",
-        badgeText: "Analytique",
-        description:
-          "Détectez les chapitres à haut rendement docimologique, les pièges récurrents et les cibles d'examen.",
-        footerLeft: "Ciblage annales",
-        footerRight: "Statistiques →",
-        route: "/predictions",
-        secondaryRoute: "/stats",
-        secondaryLabel: "Statistiques",
-        accentTag: "HAUT RENDEMENT",
-        icon: "predictions",
-      },
-    ],
-    [qcmList.length, summaryList.length]
+  const averageQcmScore = useMemo(() => {
+    const scores = qcmSeries
+      .map((s) => computeSeriesProgress(s).scorePct)
+      .filter((v): v is number => v !== null);
+    if (scores.length === 0) return null;
+    return Math.round(scores.reduce((acc, v) => acc + v, 0) / scores.length);
+  }, [qcmSeries]);
+
+  const activity28d = useMemo(
+    () => build28DayActivity(qcmSeries, fsrsCards, summaries, streakDays),
+    [qcmSeries, fsrsCards, summaries, streakDays]
   );
 
-  const renderModuleIcon = (iconType: CarouselModuleItem["icon"]) => {
-    switch (iconType) {
-      case "qcm":
-        return <CheckSquare className="w-5 h-5" />;
-      case "summaries":
-        return <FileText className="w-5 h-5" />;
-      case "smart":
-        return <DawJangLogo className="w-5 h-5" />;
-      case "infini":
-        return <InfinityIcon className="w-5 h-5" />;
-      case "flashcards":
-        return <Layers className="w-5 h-5" />;
-      case "library":
-        return <BookOpen className="w-5 h-5" />;
-      case "predictions":
-      default:
-        return <Target className="w-5 h-5" />;
+  const activeDaysCount = useMemo(
+    () => activity28d.filter((c) => c.actions > 0).length,
+    [activity28d]
+  );
+
+  const completedGoalsCount = useMemo(
+    () => dailyGoals.filter((g) => g.done).length,
+    [dailyGoals]
+  );
+
+  const handleToggleGoal = (id: string) => {
+    const targetGoal = dailyGoals.find((g) => g.id === id);
+    const becomingDone = targetGoal ? !targetGoal.done : false;
+    const nextGoals = dailyGoals.map((g) =>
+      g.id === id ? { ...g, done: !g.done } : g
+    );
+    setDailyGoals(nextGoals);
+
+    if (becomingDone && targetGoal) {
+      playDragonSound("click");
+      recordStudyAction({
+        type: "daily_goal_completed",
+        label: targetGoal.label,
+      });
+      if (nextGoals.length >= 2 && nextGoals.every((g) => g.done)) {
+        fireConfettiGeyser("combo");
+        recordStudyAction({
+          type: "daily_protocol_clear",
+          label: "Protocole du jour 100 % bouclé",
+        });
+      }
     }
   };
 
-  const totalModules = studioModules.length;
-  const getModAt = (offset: number) =>
-    studioModules[(moduleCarouselIndex + offset + totalModules) % totalModules];
-
-  const prevMod = getModAt(-1);
-  const activeMod = getModAt(0);
-  const nextMod = getModAt(1);
-
-  const [slideDirection, setSlideDirection] = useState<"left" | "right" | null>(null);
-  const [isSliding, setIsSliding] = useState<boolean>(false);
-
-  const stepCarouselPrev = () => {
-    if (isSliding) return;
-    setSlideDirection("left");
-    setIsSliding(true);
-    setModuleCarouselIndex((prev) => (prev - 1 + totalModules) % totalModules);
-    setTimeout(() => {
-      setIsSliding(false);
-      setSlideDirection(null);
-    }, 350);
+  const handleAddGoal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newGoalText.trim();
+    if (!cleaned) return;
+    setDailyGoals((prev) => [
+      ...prev,
+      { id: `goal-${Date.now()}`, label: cleaned, done: false },
+    ]);
+    setNewGoalText("");
+    setAddingGoal(false);
   };
 
-  const stepCarouselNext = () => {
-    if (isSliding) return;
-    setSlideDirection("right");
-    setIsSliding(true);
-    setModuleCarouselIndex((prev) => (prev + 1) % totalModules);
-    setTimeout(() => {
-      setIsSliding(false);
-      setSlideDirection(null);
-    }, 350);
+  const handleDeleteGoal = (id: string) => {
+    setDailyGoals((prev) => prev.filter((g) => g.id !== id));
   };
 
-  const jumpToModule = (idx: number) => {
-    if (idx === moduleCarouselIndex || isSliding) return;
-    const dir = idx > moduleCarouselIndex ? "right" : "left";
-    setSlideDirection(dir);
-    setIsSliding(true);
-    setModuleCarouselIndex(idx);
-    setTimeout(() => {
-      setIsSliding(false);
-      setSlideDirection(null);
-    }, 350);
+  const handleStartFsrs = () => {
+    navigate("/qcm", { state: { startFsrs: true } });
   };
 
-  const toggleGoal = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setDailyGoals((prev) =>
-      prev.map((g) => (g.id === id ? { ...g, done: !g.done } : g))
-    );
-  };
-
-  const userInitials =
-    profile.fullName
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .substring(0, 2)
-      .toUpperCase() || "DJ";
+  const threePillars = [
+    {
+      title: "QCM",
+      detail: "Entraînement chapitré et niveau concours",
+      meta: `${qcmSeries.length} série${qcmSeries.length > 1 ? "s" : ""}`,
+      route: "/qcm",
+      icon: CheckCircle2,
+    },
+    {
+      title: "Fiches",
+      detail: "Rappel actif et répétition espacée",
+      meta: "8 formats",
+      route: "/smart-flashcards",
+      icon: Layers,
+    },
+    {
+      title: "Examens",
+      detail: "Épreuve faculté chronométrée 45 QCM",
+      meta: "60 min",
+      route: "/examen-blanc",
+      icon: GraduationCap,
+    },
+  ];
 
   return (
-    <div className="min-h-screen w-full bg-[#FAF8F5] dark:bg-[#11100F] text-[#18181B] dark:text-stone-100 pb-14 selection:bg-[#D96B43]/20 selection:text-[#D96B43]">
-      <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 space-y-6">
-        {/* ====================================================================
-            1. EN-TÊTE ÉDITORIAL & BOUTONS STRICTEMENT ALIGNÉS SUR UNE SEULE LIGNE
-        ==================================================================== */}
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-[#EAE4DC] dark:border-stone-800/80">
-          <div className="min-w-0">
-            <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-stone-500 dark:text-stone-400">
-              Semestre d'Automne • Studio Académique DawJang
-            </p>
-            <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight text-[#18181B] dark:text-white mt-0.5 truncate">
-              Tableau de bord
-            </h1>
-          </div>
+    <div className="min-h-screen w-full bg-background text-foreground pb-14 selection:bg-primary/15 selection:text-primary">
+      <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 space-y-6">
+        {/* 1. BESPOKE PERSONALIZED ANIMATED BANNER + ••• STUDIO OVERFLOW HUB */}
+        <DashboardHeroBanner
+          fullName={profile.fullName}
+          avatarUrl={avatarUrl}
+          studyLevel={profile.studyLevel}
+          university={profile.university}
+          planTier={planBadge.tier}
+          planName={planBadge.planName}
+          dueFsrsCount={dueFsrsCount}
+          level={level}
+          rankTitle={rankTitle}
+          xpInCurrentLevel={xpInCurrentLevel}
+          xpRequiredForNextLevel={xpRequiredForNextLevel}
+          levelProgressPercent={levelProgressPercent}
+          streakDays={streakDays}
+          unlockedBadgesCount={unlockedBadges.length}
+          totalBadgesCount={badges.length}
+          onOpenBadges={(sec) => openBadgeModal(sec || "distinctions")}
+          onStartFsrs={handleStartFsrs}
+        />
 
-          {/* Barre des 3 boutons verrouillés sur UNE SEULE LIGNE (flex-nowrap whitespace-nowrap) */}
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-nowrap overflow-x-auto no-scrollbar shrink-0 py-1">
-            <button
-              type="button"
-              onClick={() => navigate("/smart-flashcards")}
-              className="inline-flex items-center gap-2 h-9 sm:h-10 px-3.5 rounded-xl bg-[#F4EFE6] dark:bg-stone-900 hover:bg-[#EAE1D3] border border-[#E2D9C8] dark:border-stone-800 text-xs font-semibold text-[#18181B] dark:text-stone-200 whitespace-nowrap shrink-0 transition-all duration-200 active:scale-[0.99]"
-            >
-              <Play className="w-3.5 h-3.5 text-[#D96B43] fill-[#D96B43] shrink-0" />
-              <span>Reprendre l'entraînement</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate("/summaries/new")}
-              className="inline-flex items-center gap-2 h-9 sm:h-10 px-3.5 rounded-xl bg-white dark:bg-stone-900 hover:bg-stone-50 dark:hover:bg-stone-800 border border-[#E2DDD5] dark:border-stone-700 text-xs font-semibold text-[#18181B] dark:text-stone-100 whitespace-nowrap shrink-0 shadow-2xs transition-all duration-200 hover:border-stone-400 active:scale-[0.99]"
-            >
-              <FileText className="w-3.5 h-3.5 text-[#D96B43] shrink-0" />
-              <span>Nouvelle synthèse</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate("/qcm")}
-              className="group inline-flex items-center gap-2 h-9 sm:h-10 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] dark:bg-stone-100 dark:text-[#18181B] text-white text-xs font-semibold whitespace-nowrap shrink-0 shadow-xs transition-all duration-200 active:scale-[0.99]"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#D96B43] shrink-0 group-hover:rotate-90 transition-transform duration-300" />
-              <span>Construire un QCM</span>
-            </button>
-          </div>
-        </header>
-
-        {/* ====================================================================
-            2. CARROUSEL KONAMI / PLAYSTATION DES 7 MODULES DU STUDIO
-               (PLEINE LARGEUR, ZÉRO DÉLIMITATION PARASITE, MOTION FLUIDE HAUTE DENSITÉ)
-        ==================================================================== */}
+        {/* 2. QUIET HAIRLINE METRIC LEDGER (ZERO BOX CLUTTER) */}
         <section
-          aria-label="Carrousel des modules principaux"
-          className="space-y-4 w-full"
+          aria-label="Synthèse d'activité"
+          className="grid grid-cols-2 lg:grid-cols-4 overflow-hidden rounded-2xl border border-border/80 bg-card/90"
         >
-          {/* Barre de contrôle supérieure du Carrousel Konami */}
-          <div className="flex items-center justify-between gap-3 px-1">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-[#D96B43]">
-                <span className="w-2 h-2 rounded-full bg-[#D96B43] animate-pulse" />
-                SÉLECTEUR DE PÔLES • MODULE {String(moduleCarouselIndex + 1).padStart(2, "0")}/0{totalModules}
+          <button
+            type="button"
+            onClick={dueFsrsCount > 0 ? handleStartFsrs : () => navigate("/qcm")}
+            className="group flex flex-col justify-between gap-1 border-b border-r border-border/75 lg:border-b-0 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-medium text-muted-foreground">
+                Révisions FSRS-6
               </span>
-              <div className="hidden sm:flex items-center gap-1.5">
-                {studioModules.map((m, idx) => {
-                  const isActive = idx === moduleCarouselIndex;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => jumpToModule(idx)}
-                      className={`h-2 rounded-full transition-all duration-300 ${
-                        isActive
-                          ? "w-8 bg-[#D96B43] shadow-[0_0_10px_rgba(217,107,67,0.45)]"
-                          : "w-2 bg-[#DED6C8] dark:bg-stone-800 hover:bg-stone-400"
-                      }`}
-                      title={m.title}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={stepCarouselPrev}
-                className="group inline-flex items-center gap-2 h-8.5 px-3.5 rounded-xl bg-white dark:bg-stone-900 border border-[#E2D9C8] dark:border-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-[#D96B43] hover:text-[#D96B43] transition-all shadow-2xs active:scale-95"
-                title={`Basculer vers ${prevMod.title}`}
-              >
-                <ChevronLeft className="w-4 h-4 text-[#D96B43] group-hover:-translate-x-0.5 transition-transform" />
-                <span className="hidden sm:inline font-mono text-[11px] text-stone-500">Précédent :</span>
-                <span className="hidden sm:inline max-w-[130px] truncate">{prevMod.title}</span>
-              </button>
-              <button
-                type="button"
-                onClick={stepCarouselNext}
-                className="group inline-flex items-center gap-2 h-8.5 px-3.5 rounded-xl bg-white dark:bg-stone-900 border border-[#E2D9C8] dark:border-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-[#D96B43] hover:text-[#D96B43] transition-all shadow-2xs active:scale-95"
-                title={`Basculer vers ${nextMod.title}`}
-              >
-                <span className="hidden sm:inline font-mono text-[11px] text-stone-500">Suivant :</span>
-                <span className="hidden sm:inline max-w-[130px] truncate">{nextMod.title}</span>
-                <ChevronRight className="w-4 h-4 text-[#D96B43] group-hover:translate-x-0.5 transition-transform" />
-              </button>
-            </div>
-          </div>
-
-          {/* Scène Panoramique Konami : Déploiement Pleine Largeur sans boîte fermée ni masque découpant */}
-          <div className="w-full relative py-1">
-            <div className="flex flex-col lg:flex-row items-stretch justify-center gap-4 lg:gap-5 w-full">
-              {/* AILE GAUCHE EN FLOTAISON NATURELLE (PRÉCÉDENT — CLIQUABLE POUR BASCULER) */}
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={stepCarouselPrev}
-                onKeyDown={(e) => e.key === "Enter" && stepCarouselPrev()}
-                title={`Basculer vers ${prevMod.title}`}
-                className="hidden lg:flex flex-1 min-w-[240px] max-w-[340px] group relative rounded-2xl bg-white/75 dark:bg-[#181615]/75 backdrop-blur-md border border-[#E5DEC9] dark:border-stone-800 hover:border-[#D96B43]/70 p-5 flex-col justify-between opacity-60 hover:opacity-100 scale-[0.93] hover:scale-[0.96] transition-all duration-500 ease-editorial cursor-pointer select-none shadow-[0_12px_32px_-12px_rgba(24,24,27,0.06)] hover:shadow-[0_16px_36px_-10px_rgba(217,107,67,0.12)]"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-3.5">
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#F4EFE6] dark:bg-stone-900 border border-[#E5DEC9] dark:border-stone-800 text-[10px] font-mono font-bold uppercase tracking-wider text-stone-500 group-hover:text-[#D96B43] group-hover:border-[#D96B43]/40 transition-colors">
-                      <ChevronLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
-                      Précédent
-                    </span>
-                    <div className="w-9 h-9 rounded-xl bg-[#F7F4EF] dark:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 flex items-center justify-center text-stone-600 dark:text-stone-300 group-hover:border-[#D96B43]/40 group-hover:text-[#D96B43] transition-colors">
-                      {renderModuleIcon(prevMod.icon)}
-                    </div>
-                  </div>
-
-                  <span className="inline-block text-[9.5px] font-mono font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-md bg-[#F5E6DE]/60 dark:bg-stone-800 text-[#C85A32] dark:text-[#E8845C]">
-                    {prevMod.accentTag}
-                  </span>
-
-                  <h3 className="font-serif text-lg font-bold text-[#18181B] dark:text-white mt-2 group-hover:text-[#D96B43] transition-colors leading-snug">
-                    {prevMod.title}
-                  </h3>
-
-                  <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-3 mt-1.5 leading-relaxed">
-                    {prevMod.description}
-                  </p>
-                </div>
-
-                <div className="pt-3 mt-4 border-t border-[#EAE4DC]/80 dark:border-stone-800/80 flex items-center justify-between text-[11px] font-mono text-stone-500">
-                  <span>{prevMod.badgeText}</span>
-                  <span className="text-[#D96B43] font-semibold opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                    <span>Basculer</span>
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </div>
-
-              {/* SECTION CENTRALE HÉROÏQUE ÉLARGIE (MODULE ACTIF PLEINE PUISSANCE) */}
-              <div
-                key={activeMod.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => navigate(activeMod.route)}
-                onKeyDown={(e) => e.key === "Enter" && navigate(activeMod.route)}
+              <span
                 className={cn(
-                  "flex-[2] w-full min-w-[320px] max-w-[840px] group relative rounded-3xl bg-white dark:bg-[#181615] border-2 border-[#18181B] dark:border-stone-600 hover:border-[#D96B43] p-6 sm:p-8 flex flex-col justify-between shadow-[0_24px_55px_-14px_rgba(24,24,27,0.14)] hover:shadow-[0_30px_70px_-12px_rgba(217,107,67,0.20)] transition-all duration-500 ease-editorial cursor-pointer z-10",
-                  slideDirection === "left" && "animate-in slide-in-from-left-4 fade-in duration-300",
-                  slideDirection === "right" && "animate-in slide-in-from-right-4 fade-in duration-300"
+                  "h-2 w-2 rounded-full shrink-0",
+                  dueFsrsCount > 0 ? "bg-primary" : "bg-emerald-600 dark:bg-emerald-400"
                 )}
-              >
-                {/* Halo subtil supérieur */}
-                <div className="pointer-events-none absolute top-0 right-0 w-64 h-64 bg-[radial-gradient(circle,rgba(217,107,67,0.11)_0%,transparent_70%)]" />
-
-                <div className="relative">
-                  <div className="flex items-center justify-between gap-3 mb-5">
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-13 h-13 sm:w-15 sm:h-15 rounded-2xl bg-[#18181B] dark:bg-stone-100 text-white dark:text-[#18181B] flex items-center justify-center shadow-md group-hover:bg-[#D96B43] dark:group-hover:bg-[#D96B43] dark:group-hover:text-white transition-colors duration-300">
-                        {renderModuleIcon(activeMod.icon)}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[10px] font-mono font-bold uppercase tracking-widest px-2.5 py-1 rounded-lg bg-[#F5E6DE] dark:bg-[#D96B43]/20 text-[#C85A32] dark:text-[#E8845C]">
-                            {activeMod.accentTag}
-                          </span>
-                          <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg bg-[#F7F4EF] dark:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 text-stone-700 dark:text-stone-300 tabular-nums">
-                            {activeMod.badgeText}
-                          </span>
-                        </div>
-                        <p className="text-[11.5px] font-medium text-stone-500 dark:text-stone-400 mt-0.5">
-                          Pôle actif • Cliquer pour ouvrir
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="w-10 h-10 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 flex items-center justify-center text-stone-500 group-hover:bg-[#D96B43] group-hover:text-white group-hover:border-[#D96B43] transition-all duration-300 shrink-0">
-                      <ArrowUpRight className="w-5 h-5 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                    </div>
-                  </div>
-
-                  <h2 className="font-serif text-2xl sm:text-[32px] font-normal text-[#18181B] dark:text-white tracking-tight leading-snug">
-                    {activeMod.title}
-                  </h2>
-
-                  <p className="text-sm sm:text-[15px] text-stone-600 dark:text-stone-300 mt-2.5 leading-relaxed max-w-2xl">
-                    {activeMod.description}
-                  </p>
-                </div>
-
-                {/* Pied de la carte centrale héroïque avec micro-actions directes */}
-                <div className="relative mt-7 pt-4 border-t border-[#F0EAE0] dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-xs font-mono">
-                    <span className="text-stone-500">{activeMod.footerLeft} :</span>
-                    <span className="font-bold text-[#18181B] dark:text-stone-200 bg-[#F7F4EF] dark:bg-stone-900 px-2.5 py-1 rounded-lg border border-[#EAE4DC] dark:border-stone-800">
-                      {activeMod.footerRight}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 ml-auto">
-                    {activeMod.secondaryRoute && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(activeMod.secondaryRoute!);
-                        }}
-                        className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 hover:bg-[#F5E6DE]/60 border border-[#E2D9C8] dark:border-stone-700 hover:border-[#D96B43] text-xs font-bold text-[#C85A32] dark:text-[#E8845C] transition-all"
-                      >
-                        <span>{activeMod.secondaryLabel}</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigate(activeMod.route);
-                      }}
-                      className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#D96B43] dark:bg-white dark:text-[#18181B] dark:hover:bg-[#D96B43] dark:hover:text-white text-white text-xs font-semibold shadow-xs transition-all duration-200"
-                    >
-                      <span>Ouvrir le pôle</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* AILE DROITE EN FLOTAISON NATURELLE (SUIVANT — CLIQUABLE POUR BASCULER) */}
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={stepCarouselNext}
-                onKeyDown={(e) => e.key === "Enter" && stepCarouselNext()}
-                title={`Basculer vers ${nextMod.title}`}
-                className="hidden lg:flex flex-1 min-w-[240px] max-w-[340px] group relative rounded-2xl bg-white/75 dark:bg-[#181615]/75 backdrop-blur-md border border-[#E5DEC9] dark:border-stone-800 hover:border-[#D96B43]/70 p-5 flex-col justify-between opacity-60 hover:opacity-100 scale-[0.93] hover:scale-[0.96] transition-all duration-500 ease-editorial cursor-pointer select-none shadow-[0_12px_32px_-12px_rgba(24,24,27,0.06)] hover:shadow-[0_16px_36px_-10px_rgba(217,107,67,0.12)]"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-3.5">
-                    <div className="w-9 h-9 rounded-xl bg-[#F7F4EF] dark:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 flex items-center justify-center text-stone-600 dark:text-stone-300 group-hover:border-[#D96B43]/40 group-hover:text-[#D96B43] transition-colors">
-                      {renderModuleIcon(nextMod.icon)}
-                    </div>
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#F4EFE6] dark:bg-stone-900 border border-[#E5DEC9] dark:border-stone-800 text-[10px] font-mono font-bold uppercase tracking-wider text-stone-500 group-hover:text-[#D96B43] group-hover:border-[#D96B43]/40 transition-colors">
-                      Suivant
-                      <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                    </span>
-                  </div>
-
-                  <span className="inline-block text-[9.5px] font-mono font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-md bg-[#F5E6DE]/60 dark:bg-stone-800 text-[#C85A32] dark:text-[#E8845C]">
-                    {nextMod.accentTag}
-                  </span>
-
-                  <h3 className="font-serif text-lg font-bold text-[#18181B] dark:text-white mt-2 group-hover:text-[#D96B43] transition-colors leading-snug">
-                    {nextMod.title}
-                  </h3>
-
-                  <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-3 mt-1.5 leading-relaxed">
-                    {nextMod.description}
-                  </p>
-                </div>
-
-                <div className="pt-3 mt-4 border-t border-[#EAE4DC]/80 dark:border-stone-800/80 flex items-center justify-between text-[11px] font-mono text-stone-500">
-                  <span>{nextMod.badgeText}</span>
-                  <span className="text-[#D96B43] font-semibold opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                    <span>Basculer</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </div>
+                aria-hidden="true"
+              />
             </div>
-
-            {/* Aperçu tactile compact sur écrans mobiles/tablettes (< lg) */}
-            <div className="grid grid-cols-2 gap-2.5 mt-3 lg:hidden">
-              <button
-                type="button"
-                onClick={stepCarouselPrev}
-                className="flex items-center gap-2 p-3 rounded-xl bg-white dark:bg-stone-900 border border-[#E5DEC9] dark:border-stone-800 text-left hover:border-[#D96B43] transition-all shadow-2xs"
-              >
-                <ChevronLeft className="w-4 h-4 text-[#D96B43] shrink-0" />
-                <div className="min-w-0">
-                  <span className="block text-[9px] font-mono uppercase text-stone-400">Précédent</span>
-                  <span className="block text-xs font-bold text-[#18181B] dark:text-white truncate">{prevMod.title}</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={stepCarouselNext}
-                className="flex items-center justify-end gap-2 p-3 rounded-xl bg-white dark:bg-stone-900 border border-[#E5DEC9] dark:border-stone-800 text-right hover:border-[#D96B43] transition-all shadow-2xs"
-              >
-                <div className="min-w-0">
-                  <span className="block text-[9px] font-mono uppercase text-stone-400">Suivant</span>
-                  <span className="block text-xs font-bold text-[#18181B] dark:text-white truncate">{nextMod.title}</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-[#D96B43] shrink-0" />
-              </button>
-            </div>
-
-            {/* Barre d'accès rapide par pastilles aux 7 modules sous le carrousel (Directement sur le canvas, sans bordure double) */}
-            <div className="mt-4 pt-3 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-              <div className="flex items-center gap-1.5">
-                {studioModules.map((m, idx) => {
-                  const isSelected = idx === moduleCarouselIndex;
-                  const isAdjacent =
-                    idx === (moduleCarouselIndex - 1 + totalModules) % totalModules ||
-                    idx === (moduleCarouselIndex + 1) % totalModules;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => jumpToModule(idx)}
-                      onDoubleClick={() => navigate(m.route)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold whitespace-nowrap transition-all duration-200 flex items-center gap-1.5 shrink-0 ${
-                        isSelected
-                          ? "bg-[#18181B] text-white dark:bg-white dark:text-[#18181B] shadow-xs scale-[1.02]"
-                          : isAdjacent
-                          ? "bg-white dark:bg-stone-900 text-[#18181B] dark:text-stone-200 border border-[#D96B43]/40 hover:border-[#D96B43]"
-                          : "bg-white/80 dark:bg-stone-900/80 text-stone-500 dark:text-stone-400 border border-[#E5DEC9] dark:border-stone-800 hover:border-[#D96B43] hover:text-[#18181B]"
-                      }`}
-                    >
-                      {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-[#D96B43]" />}
-                      <span>{m.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="hidden xl:inline-block text-[10px] font-mono text-stone-400 shrink-0">
-                Navigation fluide 7 pôles
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-[22px] font-semibold tracking-tight text-foreground tabular-nums">
+                {dueFsrsCount}
+              </span>
+              <span className="text-[11.5px] text-muted-foreground truncate">
+                {dueFsrsCount > 0 ? "à reprendre" : "à jour"}
               </span>
             </div>
-          </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("/qcm", { state: { initialStage: "library" } })}
+            className="group flex flex-col justify-between gap-1 border-b lg:border-b-0 lg:border-r border-border/75 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span className="text-[12px] font-medium text-muted-foreground">
+              Séries QCM
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-[22px] font-semibold tracking-tight text-foreground tabular-nums">
+                {qcmSeries.length}
+              </span>
+              <span className="text-[11.5px] text-muted-foreground truncate tabular-nums">
+                {averageQcmScore !== null ? `moy. ${averageQcmScore}%` : "prêtes"}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate("/summaries")}
+            className="group flex flex-col justify-between gap-1 border-r border-border/75 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span className="text-[12px] font-medium text-muted-foreground">
+              Résumés
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-[22px] font-semibold tracking-tight text-foreground tabular-nums">
+                {summaries.length}
+              </span>
+              <span className="text-[11.5px] text-muted-foreground truncate">
+                {courses.length} cours
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openBadgeModal("distinctions")}
+            className="group flex flex-col justify-between gap-1 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-colors hover:bg-secondary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <span className="text-[12px] font-medium text-muted-foreground">
+              Cadence d'étude
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-[22px] font-semibold tracking-tight text-foreground tabular-nums">
+                {streakDays} j
+              </span>
+              <span className="text-[11.5px] text-muted-foreground truncate tabular-nums">
+                LV.{level}
+              </span>
+            </div>
+          </button>
         </section>
 
-        {/* ====================================================================
-            3. CORPS PRINCIPAL ASYMÉTRIQUE (8 COLONNES GAUCHE / 4 COLONNES DROITE)
-        ==================================================================== */}
+        {/* 3. CORE ASYMMETRIC WORKSPACE (8 COLS STUDY LEDGER / 4 COLS FOCUS RAIL) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* COLONNE GAUCHE (8 COLS) */}
-          <div className="lg:col-span-8 space-y-5">
-            <div className="rounded-2xl bg-white dark:bg-[#181615] border border-[#EAE4DC] dark:border-stone-800 p-5 sm:p-6 shadow-2xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#F2EDE6] dark:border-stone-800">
-                <div>
-                  <h2 className="text-lg font-bold text-[#18181B] dark:text-white tracking-tight">
-                    {activeFeedTab === "qcm" && "Vos QCM prêts à être lancés"}
-                    {activeFeedTab === "summaries" && "Vos Fiches de Synthèse & Tableaux"}
-                    {activeFeedTab === "memorization" && "Cycles de Mémorisation Active"}
-                  </h2>
-                  <p className="text-xs text-stone-500 mt-0.5">
-                    {activeFeedTab === "qcm" &&
-                      "Cliquez sur un QCM pour démarrer immédiatement la session."}
-                    {activeFeedTab === "summaries" &&
-                      "Consultez vos synthèses fidèles aux objectifs ou vos Synthèses Unifiées (Protocole Argon)."}
-                    {activeFeedTab === "memorization" &&
-                      "Reprenez vos paquets avec rotation automatique des 8 formes de questions."}
-                  </p>
-                </div>
+          {/* LEFT COLUMN (8 COLS) */}
+          <div className="lg:col-span-8 space-y-6 min-w-0">
+            {/* A. Unified Resume Study Ledger */}
+            <section
+              aria-label="Reprendre l'étude"
+              className="rounded-2xl border border-border/80 bg-card/95 overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/75 px-5 py-4">
+                <h2 className="text-[15.5px] font-semibold tracking-[-0.01em] text-foreground">
+                  Reprendre l'étude
+                </h2>
 
-                <div className="flex items-center gap-3 self-start sm:self-auto">
-                  <div className="inline-flex p-1 rounded-xl bg-[#F7F4EF] dark:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800">
-                    {[
-                      { id: "qcm", label: "QCM", count: qcmList.length },
-                      { id: "summaries", label: "Synthèses", count: summaryList.length },
-                      { id: "memorization", label: "Flashcards", count: 2 },
-                    ].map((tab) => {
-                      const active = activeFeedTab === tab.id;
+                <div className="flex items-center gap-3">
+                  <div
+                    role="tablist"
+                    aria-label="Filtrer les contenus récents"
+                    className="inline-flex items-center rounded-xl border border-border/80 bg-secondary/50 p-0.5"
+                  >
+                    {(
+                      [
+                        { id: "qcm", label: "QCM", count: qcmSeries.length },
+                        { id: "summaries", label: "Résumés", count: summaries.length },
+                        { id: "courses", label: "Cours", count: courses.length },
+                      ] as const
+                    ).map((tab) => {
+                      const active = activeTab === tab.id;
                       return (
                         <button
                           key={tab.id}
+                          role="tab"
                           type="button"
-                          onClick={() => setActiveFeedTab(tab.id as any)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                          aria-selected={active}
+                          onClick={() => setActiveTab(tab.id)}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[12.5px] font-medium transition-colors",
                             active
-                              ? "bg-white dark:bg-stone-800 text-[#18181B] dark:text-white shadow-2xs"
-                              : "text-stone-500 hover:text-[#18181B]"
-                          }`}
+                              ? "bg-card text-foreground shadow-2xs ring-1 ring-border/70"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
                         >
                           <span>{tab.label}</span>
-                          <span className="ml-1.5 font-mono text-[10px] text-[#D96B43]">
+                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                             {tab.count}
                           </span>
                         </button>
@@ -874,433 +626,548 @@ export const Dashboard: React.FC = () => {
                     type="button"
                     onClick={() =>
                       navigate(
-                        activeFeedTab === "qcm"
+                        activeTab === "qcm"
                           ? "/qcm"
-                          : activeFeedTab === "summaries"
+                          : activeTab === "summaries"
                           ? "/summaries"
-                          : "/smart-flashcards"
+                          : "/library",
+                        activeTab === "qcm"
+                          ? { state: { initialStage: "library" } }
+                          : undefined
                       )
                     }
-                    className="hidden xl:inline-flex items-center gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-300 hover:text-[#D96B43] transition-colors"
+                    className="hidden sm:inline-flex items-center gap-1 text-[12.5px] font-medium text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    <span>Ouvrir le constructeur</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>Tout voir</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              {activeFeedTab === "qcm" && (
-                <div className="mt-4 space-y-3">
-                  {qcmList.map((qcm) => (
-                    <div
-                      key={qcm.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => navigate("/qcm")}
-                      onKeyDown={(e) => e.key === "Enter" && navigate("/qcm")}
-                      className="group relative rounded-xl bg-[#FAF8F5]/70 dark:bg-stone-900/50 hover:bg-white dark:hover:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 hover:border-[#D96B43]/50 p-4 sm:px-5 flex items-center justify-between gap-4 transition-all duration-200 cursor-pointer"
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                          <span className="px-2 py-0.5 rounded-md bg-[#F5E6DE] dark:bg-[#D96B43]/15 text-[#C85A32] dark:text-[#E8845C] font-mono text-[11px] font-semibold">
-                            {qcm.category}
-                          </span>
-                          <span className="text-xs font-mono text-stone-500 tabular-nums">
-                            {qcm.questionCount} questions
-                          </span>
-                          <span className="text-stone-300 dark:text-stone-700">•</span>
-                          <span className="text-[11px] font-mono text-stone-400">
-                            {formatCourseDate(qcm.updatedAt)}
-                          </span>
-                        </div>
-
-                        <h3 className="text-sm sm:text-base font-bold text-[#18181B] dark:text-white truncate group-hover:text-[#D96B43] transition-colors">
-                          {qcm.title}
-                        </h3>
-                      </div>
-
-                      <div className="flex items-center gap-4 shrink-0">
-                        {qcm.lastScore !== undefined && (
-                          <div className="hidden sm:flex flex-col items-end">
-                            <span className="text-[10px] font-mono uppercase text-stone-400">
-                              Dernier score
-                            </span>
-                            <span className="text-xs font-mono font-bold text-stone-700 dark:text-stone-300 tabular-nums">
-                              {qcm.lastScore}%
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="w-8 h-8 rounded-lg bg-white dark:bg-stone-800 border border-[#E5DEC9] dark:border-stone-700 flex items-center justify-center text-stone-600 group-hover:bg-[#18181B] group-hover:text-white group-hover:border-[#18181B] transition-all">
-                          <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                        </div>
+              {/* TAB 1: REAL QCM SERIES */}
+              {activeTab === "qcm" && (
+                <div>
+                  {qcmSeries.length === 0 ? (
+                    <div className="px-6 py-11 text-center space-y-3">
+                      <p className="text-[14px] font-medium text-foreground">
+                        Aucune série QCM enregistrée pour le moment
+                      </p>
+                      <p className="mx-auto max-w-md text-[13px] text-muted-foreground">
+                        Importez un polycopié pour lancer un entraînement chapitre par chapitre ou une épreuve niveau concours.
+                      </p>
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate("/qcm")}
+                          className="inline-flex h-9 items-center gap-2 rounded-xl bg-foreground px-4 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Créer ma première série</span>
+                        </button>
                       </div>
                     </div>
-                  ))}
+                  ) : (
+                    <ul className="divide-y divide-border/65">
+                      {qcmSeries.slice(0, 5).map((series) => {
+                        const stats = computeSeriesProgress(series);
+                        const chapterMeta =
+                          typeof series.trainingChapterIndex === "number" &&
+                          typeof series.trainingTotalChapters === "number"
+                            ? `Partie ${series.trainingChapterIndex + 1}/${series.trainingTotalChapters}`
+                            : null;
+
+                        return (
+                          <li key={series.id}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate("/qcm", {
+                                  state: { openSeriesId: series.id },
+                                })
+                              }
+                              className="group flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground flex-wrap">
+                                  <span
+                                    className={cn(
+                                      "font-medium",
+                                      series.isCompetitionLevel
+                                        ? "text-primary"
+                                        : "text-foreground/80"
+                                    )}
+                                  >
+                                    {series.isFsrsReviewSession
+                                      ? "Révision FSRS-6"
+                                      : series.isCompetitionLevel
+                                      ? "Niveau concours"
+                                      : "Entraînement"}
+                                  </span>
+                                  {chapterMeta && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-mono tabular-nums">{chapterMeta}</span>
+                                    </>
+                                  )}
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {stats.answered}/{stats.total} QCM
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatCourseDate(series.createdAt)}</span>
+                                </div>
+                                <p className="text-[14px] font-medium text-foreground truncate group-hover:text-primary transition-colors">
+                                  {series.displayTitle || series.courseRootTitle}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-3 shrink-0">
+                                {stats.scorePct !== null && (
+                                  <span className="font-mono text-[12.5px] font-semibold text-foreground tabular-nums">
+                                    {stats.scorePct}%
+                                  </span>
+                                )}
+                                <ArrowUpRight
+                                  className="h-4 w-4 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                                  aria-hidden="true"
+                                />
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
               )}
 
-              {activeFeedTab === "summaries" && (
-                <div className="mt-4 space-y-3">
-                  {summaryList.map((sum) => (
-                    <div
-                      key={sum.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => navigate(`/summary/${sum.id}`)}
-                      className="group rounded-xl bg-[#FAF8F5]/70 dark:bg-stone-900/50 hover:bg-white dark:hover:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 hover:border-[#D96B43]/50 p-4 sm:px-5 flex items-center justify-between gap-4 transition-all duration-200 cursor-pointer"
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                          <span className="px-2 py-0.5 rounded-md bg-[#F2ECE1] dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-mono text-[11px] font-semibold">
-                            {sum.objectivesCount} objectifs
-                          </span>
-                          <span className="text-xs font-mono text-[#D96B43] tabular-nums">
-                            {sum.tablesCount} tableau(x) préservé(s)
-                          </span>
-                          <span className="text-[11px] font-mono text-stone-400">
-                            • {formatCourseDate(sum.updatedAt)}
-                          </span>
-                        </div>
-                        <h3 className="text-sm sm:text-base font-bold text-[#18181B] dark:text-white truncate">
-                          {sum.title}
-                        </h3>
-                      </div>
-
-                      <div className="w-8 h-8 rounded-lg bg-white dark:bg-stone-800 border border-[#E5DEC9] flex items-center justify-center text-stone-600 group-hover:bg-[#18181B] group-hover:text-white transition-all shrink-0">
-                        <ArrowUpRight className="w-4 h-4" />
+              {/* TAB 2: REAL SUMMARIES */}
+              {activeTab === "summaries" && (
+                <div>
+                  {summaries.length === 0 ? (
+                    <div className="px-6 py-11 text-center space-y-3">
+                      <p className="text-[14px] font-medium text-foreground">
+                        Aucune fiche de synthèse disponible
+                      </p>
+                      <p className="mx-auto max-w-md text-[13px] text-muted-foreground">
+                        Transformez un polycopié complet en synthèse structurée objectif par objectif avec tableaux préservés.
+                      </p>
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate("/summaries/new")}
+                          className="inline-flex h-9 items-center gap-2 rounded-xl bg-foreground px-4 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+                        >
+                          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Nouvelle synthèse</span>
+                        </button>
                       </div>
                     </div>
-                  ))}
+                  ) : (
+                    <ul className="divide-y divide-border/65">
+                      {summaries.slice(0, 5).map((sum) => (
+                        <li key={sum.id}>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/summary/${sum.id}`)}
+                            className="group flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground flex-wrap">
+                                <span className="font-medium text-foreground/75">
+                                  {sum.subject || "Médecine"}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">
+                                  {sum.wordCount.toLocaleString("fr-FR")} mots
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatCourseDate(sum.updatedAt)}</span>
+                              </div>
+                              <p className="text-[14px] font-medium text-foreground truncate group-hover:text-primary transition-colors">
+                                {sum.title}
+                              </p>
+                            </div>
+                            <ArrowUpRight
+                              className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
 
-              {activeFeedTab === "memorization" && (
-                <div className="mt-4 space-y-3">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => navigate("/smart-flashcards")}
-                    className="group rounded-xl bg-[#FAF8F5]/70 dark:bg-stone-900/50 hover:bg-white border border-[#EAE4DC] hover:border-[#D96B43]/50 p-4 sm:px-5 flex items-center justify-between gap-4 transition-all cursor-pointer"
-                  >
-                    <div className="space-y-1.5 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-[#F5E6DE] text-[#C85A32] font-mono text-[11px] font-semibold">
-                          8 modalités actives
-                        </span>
-                        <span className="text-xs font-mono text-stone-500">
-                          Couverture intégrale (Chapitres I à V)
-                        </span>
+              {/* TAB 3: REAL LIBRARY COURSES */}
+              {activeTab === "courses" && (
+                <div>
+                  {courses.length === 0 ? (
+                    <div className="px-6 py-11 text-center space-y-3">
+                      <p className="text-[14px] font-medium text-foreground">
+                        Votre bibliothèque de cours est vide
+                      </p>
+                      <p className="mx-auto max-w-md text-[13px] text-muted-foreground">
+                        Déposez vos PDF ou DOCX une seule fois pour alimenter le Constructeur QCM, les Fiches et les Examens blancs.
+                      </p>
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => navigate("/library")}
+                          className="inline-flex h-9 items-center gap-2 rounded-xl bg-foreground px-4 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Importer un cours</span>
+                        </button>
                       </div>
-                      <h3 className="text-sm sm:text-base font-bold text-[#18181B] dark:text-white truncate">
-                        Anémies par déficits enzymatiques (G6PD, PK, P5'N, GPI)
-                      </h3>
                     </div>
-                    <div className="w-8 h-8 rounded-lg bg-white border border-[#E5DEC9] flex items-center justify-center text-stone-600 group-hover:bg-[#18181B] group-hover:text-white transition-all shrink-0">
-                      <ArrowUpRight className="w-4 h-4" />
-                    </div>
-                  </div>
+                  ) : (
+                    <ul className="divide-y divide-border/65">
+                      {courses.slice(0, 5).map((course) => (
+                        <li key={course.id}>
+                          <button
+                            type="button"
+                            onClick={() => navigate("/library")}
+                            className="group flex w-full items-center justify-between gap-4 px-5 py-3.5 text-left transition-colors hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-2 text-[11.5px] text-muted-foreground flex-wrap">
+                                <span className="font-medium text-foreground/75">
+                                  {course.subject || "Médecine"}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">
+                                  {course.wordCount.toLocaleString("fr-FR")} mots
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>{formatCourseDate(course.updatedAt)}</span>
+                              </div>
+                              <p className="text-[14px] font-medium text-foreground truncate group-hover:text-primary transition-colors">
+                                {course.title}
+                              </p>
+                            </div>
+                            <ArrowUpRight
+                              className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
-            </div>
+            </section>
 
-            {/* PROTOCOLE DE RÉVISION DU JOUR */}
-            <div className="rounded-2xl bg-white dark:bg-[#181615] border border-[#EAE4DC] dark:border-stone-800 p-5 sm:px-6">
-              <div className="flex items-center justify-between mb-3.5">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-[#D96B43]" />
-                  <h3 className="text-sm font-bold text-[#18181B] dark:text-white">
-                    Protocole de révision du jour
-                  </h3>
-                </div>
-                <span className="text-[11px] font-mono text-stone-500 tabular-nums">
-                  {dailyGoals.filter((g) => g.done).length} / {dailyGoals.length} complétés
-                </span>
-              </div>
+            {/* B. Quiet 3-Pillar Studio Strip (Core DawJang Pillars only; secondary tools stay in ••• and Sidebar) */}
+            <section aria-label="Piliers du studio" className="space-y-3">
+              <h2 className="px-0.5 text-[14px] font-semibold tracking-[-0.01em] text-foreground">
+                Ateliers principaux
+              </h2>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                {dailyGoals.map((goal) => (
-                  <div
-                    key={goal.id}
-                    onClick={() => navigate(goal.route)}
-                    className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-2.5 cursor-pointer transition-all ${
-                      goal.done
-                        ? "bg-[#FAF8F5] dark:bg-stone-900/40 border-[#EAE4DC] text-stone-400"
-                        : "bg-white dark:bg-stone-900 border-[#E2DDD5] hover:border-[#D96B43]"
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      <button
-                        type="button"
-                        onClick={(e) => toggleGoal(goal.id, e)}
-                        className={`mt-0.5 w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                          goal.done
-                            ? "bg-[#D96B43] text-white"
-                            : "border border-stone-300 hover:border-[#D96B43]"
-                        }`}
-                      >
-                        {goal.done && <Check className="w-3 h-3 stroke-[3]" />}
-                      </button>
-                      <span
-                        className={`font-medium leading-snug ${
-                          goal.done ? "line-through" : "text-[#18181B] dark:text-stone-200"
-                        }`}
-                      >
-                        {goal.label}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* ------------------------------------------------------------------
-              COLONNE DROITE (4 COLS) : AVATAR PROFIL + LV, SEUIL XP BOOSTÉ, CARROUSEL DES 100 BADGES & RÉGULARITÉ
-          ------------------------------------------------------------------ */}
-          <aside className="lg:col-span-4 space-y-5">
-            {/* CARTE 1 : PROFIL UTILISATEUR (AVEC PHOTO + BADGE LV.), SEUIL XP REHAUSSÉ & VITRINE DES 100 BADGES */}
-            <div className="rounded-2xl bg-white dark:bg-[#181615] border border-[#EAE4DC] dark:border-stone-800 p-5 sm:p-6 shadow-2xs space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => navigate("/settings")}
-                    title="Modifier la photo de profil et le cursus"
-                    className="relative shrink-0 cursor-pointer group"
-                  >
-                    <div className="w-14 h-14 rounded-2xl bg-[#18181B] text-white border-2 border-[#E2D9C8] dark:border-stone-700 group-hover:border-[#D96B43] flex items-center justify-center font-bold text-base shadow-xs overflow-hidden transition-all">
-                      {profile.avatarUrl || avatarUrl ? (
-                        <img
-                          src={(profile.avatarUrl || avatarUrl) as string}
-                          alt={profile.fullName}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span>{userInitials}</span>
-                      )}
-                    </div>
-                    <span className="absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded-full bg-[#18181B] border border-white/20 text-white font-mono text-[10px] font-bold shadow-2xs">
-                      LV.{level}
-                    </span>
-                    <PlanTierIconBadge
-                      tier={planBadge.tier}
-                      size="xs"
-                      className="absolute -bottom-1 -right-1.5 ring-2 ring-white dark:ring-[#181615]"
-                    />
-                  </div>
-
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#D96B43] truncate">
-                        {profile.fullName}
-                      </span>
-                      <span className="text-[10px] font-mono text-stone-400">
-                        • {profile.studyLevel}
-                      </span>
-                    </div>
-                    <h3 className="text-sm sm:text-base font-bold text-[#18181B] dark:text-white leading-tight truncate mt-0.5">
-                      {rankTitle}
-                    </h3>
-                    <p className="text-[11px] text-stone-500 mt-0.5 truncate">
-                      Prochain palier dans{" "}
-                      <strong className="font-mono text-stone-700 dark:text-stone-300 tabular-nums">
-                        {xpRemainingToLevelUp.toLocaleString("fr-FR")} XP
-                      </strong>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FAF8F5] dark:bg-stone-900 border border-[#EAE4DC] dark:border-stone-800 text-xs font-mono font-bold text-[#18181B] dark:text-stone-200 shrink-0 tabular-nums">
-                  <Flame className="w-3.5 h-3.5 text-[#D96B43]" />
-                  <span>{streakDays} j</span>
-                </div>
-              </div>
-
-              {/* Jauge d'expérience sur le nouveau seuil rehaussé */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-stone-500">Expérience LV. {level}</span>
-                  <span className="font-bold text-[#18181B] dark:text-white tabular-nums">
-                    {xpInCurrentLevel.toLocaleString("fr-FR")} /{" "}
-                    {xpRequiredForNextLevel.toLocaleString("fr-FR")} XP (
-                    {levelProgressPercent}%)
-                  </span>
-                </div>
-
-                <div className="w-full h-2.5 rounded-full bg-[#F0ECE3] dark:bg-stone-800 overflow-hidden p-0.5">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#C85A32] to-[#E07A5F] transition-all duration-700"
-                    style={{ width: `${levelProgressPercent}%` }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between text-[11px] font-mono pt-0.5 text-stone-500">
-                  <span>XP totaux cumulés</span>
-                  <span className="font-bold text-[#18181B] dark:text-stone-200 tabular-nums">
-                    {totalXp.toLocaleString("fr-FR")} XP
-                  </span>
-                </div>
-              </div>
-
-              {/* MINI-CARROUSEL DES 100 BADGES HÉRALDIQUES INTÉGRÉ À LA CARTE GAMIFICATION */}
-              <div className="pt-4 border-t border-[#F2EDE6] dark:border-stone-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Shield className="w-3.5 h-3.5 text-[#D96B43]" />
-                    <span className="text-xs font-bold text-[#18181B] dark:text-white">
-                      Distinctions ({unlockedBadges.length} / 100)
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {threePillars.map((pillar) => {
+                  const Icon = pillar.icon;
+                  return (
                     <button
+                      key={pillar.route}
                       type="button"
-                      onClick={() =>
-                        setBadgeSlideIndex((prev) =>
-                          prev === 0 ? spotlightBadges.length - 1 : prev - 1
-                        )
-                      }
-                      className="w-6 h-6 rounded-lg border border-[#EAE4DC] dark:border-stone-800 flex items-center justify-center text-stone-500 hover:text-black"
-                      title="Badge précédent"
+                      onClick={() => navigate(pillar.route)}
+                      className="group flex flex-col justify-between gap-4 rounded-2xl border border-border/80 bg-card/90 p-4 text-left transition-colors duration-150 hover:border-primary/40 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBadgeSlideIndex(
-                          (prev) => (prev + 1) % spotlightBadges.length
-                        )
-                      }
-                      className="w-6 h-6 rounded-lg border border-[#EAE4DC] dark:border-stone-800 flex items-center justify-center text-stone-500 hover:text-black"
-                      title="Badge suivant"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-border/80 bg-secondary/60 text-foreground transition-colors group-hover:border-primary/35 group-hover:text-primary">
+                          <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                        </span>
+                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                          {pillar.meta}
+                        </span>
+                      </div>
 
-                {/* Carte du badge actif dans le carrousel avec son Blason Héraldique SVG unique */}
-                {spotlightBadges[badgeSlideIndex] && (
-                  <div
-                    onClick={() => setIsBadgeModalOpen(true)}
-                    className="p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800 hover:border-[#D96B43] transition-all cursor-pointer space-y-2.5"
-                  >
-                    <div className="flex items-center gap-3">
-                      <AcademicBadgeCrest
-                        badge={spotlightBadges[badgeSlideIndex]}
-                        size="sm"
-                      />
-                      <div className="flex-1 min-w-0">
+                      <div className="space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-[#18181B] dark:text-white truncate">
-                            {spotlightBadges[badgeSlideIndex].name}
-                          </p>
-                          <span className="text-[10px] font-mono font-bold text-[#D96B43] shrink-0">
-                            +{spotlightBadges[badgeSlideIndex].xpBonus} XP
+                          <span className="text-[14px] font-semibold text-foreground">
+                            {pillar.title}
                           </span>
+                          <ArrowUpRight
+                            className="h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                            aria-hidden="true"
+                          />
                         </div>
-                        <p className="text-[11px] text-stone-500 truncate mt-0.5">
-                          {spotlightBadges[badgeSlideIndex].requirementText}
+                        <p className="text-[12.5px] leading-snug text-muted-foreground">
+                          {pillar.detail}
                         </p>
                       </div>
-                    </div>
-
-                    <div className="w-full h-1.5 rounded-full bg-[#E8E2D9] dark:bg-stone-800 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          spotlightBadges[badgeSlideIndex].unlocked
-                            ? "bg-emerald-600"
-                            : "bg-[#D96B43]"
-                        }`}
-                        style={{
-                          width: `${spotlightBadges[badgeSlideIndex].progress}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setIsBadgeModalOpen(true)}
-                  className="w-full py-2 rounded-xl bg-[#F4EFE6] dark:bg-stone-900 hover:bg-[#EAE1D3] text-xs font-bold text-[#18181B] dark:text-stone-200 flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <Award className="w-3.5 h-3.5 text-[#D96B43]" />
-                  <span>Explorer le Panthéon des 100 Badges</span>
-                </button>
-              </div>
-            </div>
-
-            {/* CARTE 2 : CANVAS DE RÉGULARITÉ (28J) */}
-            <div className="rounded-2xl bg-white dark:bg-[#181615] border border-[#EAE4DC] dark:border-stone-800 p-5 sm:p-6 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-[#18181B] dark:text-white">
-                    Canvas de régularité (28j)
-                  </h3>
-                  <p className="text-[11px] text-stone-500 mt-0.5">
-                    {hoveredDay
-                      ? `${hoveredDay.dateLabel} : ${hoveredDay.count} actions validées`
-                      : "Survolez un jour pour inspecter votre volume d'étude"}
-                  </p>
-                </div>
-                <span className="text-xs font-mono font-bold text-[#D96B43] tabular-nums">
-                  96% actif
-                </span>
-              </div>
-
-              <div className="grid grid-cols-7 gap-2 text-center">
-                {["L", "M", "M", "J", "V", "S", "D"].map((d, i) => (
-                  <span
-                    key={i}
-                    className="text-[10px] font-mono font-semibold text-stone-400"
-                  >
-                    {d}
-                  </span>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-7 gap-2">
-                {activityMatrix.map((day, idx) => {
-                  const cellStyle = {
-                    0: "bg-[#F4F1EA] dark:bg-stone-900 border-[#EAE4DC] dark:border-stone-800",
-                    1: "bg-[#F2D6C9] dark:bg-[#D96B43]/30 border-[#E5BFA8]",
-                    2: "bg-[#E29578] dark:bg-[#D96B43]/60 border-[#D96B43]/50",
-                    3: "bg-[#D96B43] border-[#B8532E] text-white",
-                  }[day.intensity];
-
-                  return (
-                    <div
-                      key={idx}
-                      onMouseEnter={() => setHoveredDay(day)}
-                      onMouseLeave={() => setHoveredDay(null)}
-                      className={`h-8 rounded-lg border transition-all duration-150 flex items-center justify-center text-[10px] font-mono cursor-pointer hover:scale-110 ${cellStyle} ${
-                        day.isToday ? "ring-2 ring-[#18181B] dark:ring-white" : ""
-                      }`}
-                    >
-                      {day.isToday && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                      )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
-            </div>
+            </section>
+          </div>
+
+          {/* RIGHT COLUMN (4 COLS): CALM FOCUS RAIL */}
+          <aside className="lg:col-span-4 space-y-6 min-w-0">
+            {/* A. Persisted Daily Objectives with Progressive-Disclosure ••• Menu */}
+            <section
+              aria-label="Objectifs du jour"
+              className="rounded-2xl border border-border/80 bg-card/95 overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/75 px-4 py-3.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-[14px] font-semibold text-foreground truncate">
+                    Objectifs du jour
+                  </h2>
+                  <span className="font-mono text-[11.5px] text-muted-foreground tabular-nums">
+                    {completedGoalsCount}/{dailyGoals.length}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAddingGoal((v) => !v)}
+                    aria-label="Ajouter un objectif du jour"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+
+                  <Popover open={goalsMenuOpen} onOpenChange={setGoalsMenuOpen}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="Options des objectifs"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      sideOffset={6}
+                      className="w-52 rounded-xl border border-border/90 bg-card p-1.5 shadow-lg z-[60]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDailyGoals((prev) => prev.filter((g) => !g.done));
+                          setGoalsMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium text-foreground hover:bg-secondary"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                        <span>Masquer les terminés</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDailyGoals(DEFAULT_DAILY_GOALS);
+                          setGoalsMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium text-foreground hover:bg-secondary"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                        <span>Réinitialiser le protocole</span>
+                      </button>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+
+              {/* Hairline daily completion bar (GPU scaleX) */}
+              {dailyGoals.length > 0 && (
+                <div className="h-[2px] w-full bg-secondary/70 overflow-hidden">
+                  <div
+                    className="h-full w-full origin-left bg-primary transition-transform duration-300"
+                    style={{
+                      transform: `scaleX(${completedGoalsCount / dailyGoals.length})`,
+                    }}
+                  />
+                </div>
+              )}
+
+              {addingGoal && (
+                <form
+                  onSubmit={handleAddGoal}
+                  className="flex items-center gap-2 border-b border-border/75 bg-secondary/35 px-4 py-2.5"
+                >
+                  <input
+                    type="text"
+                    value={newGoalText}
+                    onChange={(e) => setNewGoalText(e.target.value)}
+                    placeholder="Ex. Réviser les anémies hémolytiques"
+                    autoFocus
+                    className="min-w-0 flex-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground focus:border-foreground/40 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-8 rounded-lg bg-foreground px-3 text-[12px] font-medium text-background hover:opacity-90 shrink-0"
+                  >
+                    Ajouter
+                  </button>
+                </form>
+              )}
+
+              {dailyGoals.length === 0 ? (
+                <div className="px-4 py-6 text-center text-[12.5px] text-muted-foreground">
+                  Tous vos objectifs sont cochés. Ajoutez-en un nouveau avec +.
+                </div>
+              ) : (
+                <ul className="divide-y divide-border/60">
+                  {dailyGoals.map((goal) => (
+                    <li
+                      key={goal.id}
+                      className="group flex items-start gap-3 px-4 py-3 transition-colors hover:bg-secondary/35"
+                    >
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={goal.done}
+                        aria-label={goal.label}
+                        onClick={() => handleToggleGoal(goal.id)}
+                        className={cn(
+                          "mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition-colors",
+                          goal.done
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-card hover:border-foreground/40"
+                        )}
+                      >
+                        {goal.done && <Check className="h-3 w-3 stroke-[3]" aria-hidden="true" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          goal.route ? navigate(goal.route) : handleToggleGoal(goal.id)
+                        }
+                        className={cn(
+                          "min-w-0 flex-1 text-left text-[13px] leading-snug transition-colors",
+                          goal.done
+                            ? "line-through text-muted-foreground"
+                            : "text-foreground group-hover:text-primary"
+                        )}
+                      >
+                        {goal.label}
+                      </button>
+
+                      {!goal.route && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGoal(goal.id)}
+                          aria-label="Supprimer cet objectif"
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 text-muted-foreground hover:text-destructive transition-opacity"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* B. Honest 28-Day Activity Ledger */}
+            <section
+              aria-label="Régularité sur 28 jours"
+              className="rounded-2xl border border-border/80 bg-card/95 p-4 sm:p-5 space-y-3.5"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-foreground">
+                    Régularité · 28 jours
+                  </h2>
+                  <p className="text-[12px] text-muted-foreground mt-0.5 tabular-nums">
+                    {hoveredCell
+                      ? `${hoveredCell.shortDate} · ${hoveredCell.actions} action${
+                          hoveredCell.actions > 1 ? "s" : ""
+                        }`
+                      : `${activeDaysCount} jour${activeDaysCount > 1 ? "s" : ""} actif${
+                          activeDaysCount > 1 ? "s" : ""
+                        } ce mois`}
+                  </p>
+                </div>
+                <span className="font-mono text-[11.5px] font-medium text-muted-foreground tabular-nums">
+                  {Math.round((activeDaysCount / 28) * 100)}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5 text-center">
+                {activity28d.slice(0, 7).map((cell) => (
+                  <span
+                    key={`wd-${cell.isoDate}`}
+                    className="font-mono text-[10px] font-medium text-muted-foreground/80"
+                  >
+                    {cell.dayLetter}
+                  </span>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5">
+                {activity28d.map((cell) => {
+                  const tone = {
+                    0: "bg-secondary/75 border-border/60",
+                    1: "bg-primary/25 border-primary/30",
+                    2: "bg-primary/55 border-primary/60",
+                    3: "bg-primary border-primary",
+                  }[cell.level];
+
+                  return (
+                    <button
+                      key={cell.isoDate}
+                      type="button"
+                      onClick={() => {
+                        playDragonSound("click");
+                        const stage = resolveDragonStageNumber(level);
+                        emitDragonEvent({
+                          tier: 1,
+                          kind: cell.actions === 0 ? "encourage" : "xp",
+                          mood: cell.actions === 0 ? "skeptical" : "proudCoach",
+                          prop: "checklist",
+                          presentationMode: "verdict",
+                          isSpeaking: true,
+                          triggerType: cell.actions === 0 ? "wrong" : "react",
+                          stage,
+                          level,
+                          rankTitle,
+                          title: `${cell.shortDate} · ${cell.actions} action${cell.actions > 1 ? "s" : ""}`,
+                          quip:
+                            cell.actions === 0
+                              ? "Journée blanche sur le radar. Deux séries aujourd'hui et on efface l'ardoise !"
+                              : cell.actions >= 5
+                              ? "Grosse garde ce jour-là ! C'est exactement ce rythme qui fait la différence."
+                              : "Journée active enregistrée. La régularité construit l'endurance clinique.",
+                          xpDelta: 0,
+                          soundCue: cell.actions === 0 ? "skeptical" : "proud",
+                        });
+                      }}
+                      onMouseEnter={() => setHoveredCell(cell)}
+                      onMouseLeave={() => setHoveredCell(null)}
+                      onFocus={() => setHoveredCell(cell)}
+                      onBlur={() => setHoveredCell(null)}
+                      aria-label={`${cell.shortDate} : ${cell.actions} action${
+                        cell.actions > 1 ? "s" : ""
+                      }`}
+                      className={cn(
+                        "h-7 rounded-md border transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        tone,
+                        cell.isToday &&
+                          "ring-1.5 ring-offset-1 ring-foreground ring-offset-card"
+                      )}
+                    />
+                  );
+                })}
+              </div>
+            </section>
           </aside>
         </div>
       </div>
 
-      {/* Modale complète des 100 Badges */}
+      {/* Panthéon des 100 Distinctions accessible depuis la bande de cadence ou le menu ••• */}
       <BadgeDisplayModal
         isOpen={isBadgeModalOpen}
         onClose={() => setIsBadgeModalOpen(false)}
-        badges={badges}
-        totalXp={totalXp}
-        level={level}
-        rankTitle={rankTitle}
+        initialSection={badgeModalSection}
       />
     </div>
   );

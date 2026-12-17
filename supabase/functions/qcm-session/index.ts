@@ -3,6 +3,15 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { requireAuth } from "../_shared/auth-guard.ts";
 import { validateQcmSessionInputs } from "../_shared/medical-input-guard.ts";
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function normalizeUuidOrNull(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return UUID_REGEX.test(trimmed) ? trimmed : null;
+}
+
 /**
  * Calculateur de score déterministe côté serveur pour une épreuve QCM.
  * Aucun score client (explicitScore) n'est jamais accepté.
@@ -224,7 +233,8 @@ serve(async (req) => {
     // =========================================================================
 
     if (action === "saveQuiz") {
-      const { quizData, title, subject } = body;
+      const quizData = body.quizData || body.quiz;
+      const { title, subject } = body;
       if (!quizData) return json({ error: "quizData est requis" }, 400);
 
       const quizValidation = validateQcmSessionInputs({ questions: quizData.questions || [], title });
@@ -235,6 +245,41 @@ serve(async (req) => {
       const questionsList = quizData.questions || [];
       const uniqueHash = computeUniqueHash(questionsList);
 
+      const candidateId = normalizeUuidOrNull(body.quizId) || normalizeUuidOrNull(quizData.id);
+      const recordId = candidateId || crypto.randomUUID();
+      const finalTitle = title || quizData.title || "Quiz Sans Titre";
+      const finalSubject = subject || quizData.subject || "Médecine";
+      const nowIso = new Date().toISOString();
+
+      // Si une série avec le même UUID existe déjà pour cet utilisateur (ex: + Questions ou réponses mises à jour), on met à jour au lieu de faire échouer l'INSERT !
+      const { data: existingById } = candidateId
+        ? await supabaseUser
+            .from("user_quizzes")
+            .select("id")
+            .eq("id", recordId)
+            .eq("user_id", userId)
+            .maybeSingle()
+        : { data: null };
+
+      if (existingById) {
+        const { data: updated, error: updateErr } = await supabaseUser
+          .from("user_quizzes")
+          .update({
+            title: finalTitle,
+            subject: finalSubject,
+            quiz: { ...quizData, id: recordId },
+            unique_hash: uniqueHash,
+            updated_at: nowIso,
+          })
+          .eq("id", recordId)
+          .eq("user_id", userId)
+          .select()
+          .single();
+
+        if (updateErr) throw updateErr;
+        return json(updated, 200);
+      }
+
       const { data: existingQuiz } = await supabaseUser
         .from("user_quizzes")
         .select("id, title, created_at")
@@ -243,19 +288,21 @@ serve(async (req) => {
         .maybeSingle();
 
       if (existingQuiz) {
-        return json(
-          {
-            message: "Quiz déjà enregistré",
-            id: existingQuiz.id,
-            isDuplicate: true,
-          },
-          200,
-        );
+        const { data: updatedDup, error: dupErr } = await supabaseUser
+          .from("user_quizzes")
+          .update({
+            title: finalTitle,
+            subject: finalSubject,
+            quiz: { ...quizData, id: existingQuiz.id },
+            updated_at: nowIso,
+          })
+          .eq("id", existingQuiz.id)
+          .eq("user_id", userId)
+          .select()
+          .single();
+        if (dupErr) throw dupErr;
+        return json(updatedDup, 200);
       }
-
-      const recordId = body.quizId || quizData.id || crypto.randomUUID();
-      const finalTitle = title || quizData.title || "Quiz Sans Titre";
-      const finalSubject = subject || quizData.subject || "Médecine";
 
       const { data, error } = await supabaseUser
         .from("user_quizzes")
@@ -264,10 +311,10 @@ serve(async (req) => {
           user_id: userId,
           title: finalTitle,
           subject: finalSubject,
-          quiz: quizData,
+          quiz: { ...quizData, id: recordId },
           unique_hash: uniqueHash,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          created_at: nowIso,
+          updated_at: nowIso,
         })
         .select()
         .single();
@@ -288,8 +335,8 @@ serve(async (req) => {
     }
 
     if (action === "getQuizById") {
-      const qId = body.quizId || sessionId;
-      if (!qId) return json({ error: "quizId obligatoire" }, 400);
+      const qId = normalizeUuidOrNull(body.quizId || sessionId);
+      if (!qId) return json({ error: "quizId UUID valide obligatoire" }, 400);
 
       const { data, error } = await supabaseUser
         .from("user_quizzes")
@@ -303,8 +350,13 @@ serve(async (req) => {
     }
 
     if (action === "deleteQuiz") {
-      const qId = body.quizId || sessionId;
-      if (!qId) return json({ error: "quizId obligatoire" }, 400);
+      const rawId = body.quizId || sessionId;
+      if (!rawId) return json({ error: "quizId obligatoire" }, 400);
+      const qId = normalizeUuidOrNull(rawId);
+      if (!qId) {
+        // ID local historique non-UUID (jamais persisté en base) -> succès immédiat sans 500
+        return json({ success: true, deletedId: rawId, skippedLocalId: true }, 200);
+      }
 
       const { error } = await supabaseUser
         .from("user_quizzes")

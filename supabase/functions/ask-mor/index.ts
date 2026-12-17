@@ -274,7 +274,7 @@ serve(async (req) => {
         answer,
         sources,
         meta: {
-          model: data.model || 'google/gemini-2.5-flash',
+          model: data.model || 'google/gemini-3.7-flash',
           tokens: data.usage?.total_tokens || 0,
         }
       }),

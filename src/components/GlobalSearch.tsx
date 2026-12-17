@@ -234,10 +234,10 @@ export function GlobalSearch() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="group w-full flex items-center justify-between gap-2 rounded-xl border border-[#DAD0BE] dark:border-stone-800 bg-[#FBF9F4] dark:bg-stone-900/80 hover:bg-white dark:hover:bg-stone-900 hover:border-[#D96B43]/60 px-3 py-1.5 text-[12px] text-muted-foreground transition-all duration-150 shadow-2xs"
+        className="group w-full flex items-center justify-between gap-2 rounded-xl border border-border bg-card hover:border-primary/60 px-3 py-1.5 text-[12px] text-muted-foreground transition-colors duration-150 shadow-2xs"
       >
         <span className="flex items-center gap-2 min-w-0">
-          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75 group-hover:text-[#D96B43] transition-colors" />
+          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75 group-hover:text-primary transition-colors" />
           <span className="truncate group-hover:text-foreground transition-colors">
             Recherche rapide…
           </span>

@@ -2,7 +2,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
+import { useTheme } from "@/components/ThemeProvider";
+import { STUDIO_THEMES, type StudioThemeId } from "@/lib/studioThemes";
 import { supabase } from "@/integrations/supabase/client";
 import {
   User,
@@ -32,6 +33,7 @@ import {
   LogOut,
   Volume2,
   EyeOff,
+  Palette,
   Target,
   Timer,
   CreditCard,
@@ -62,8 +64,27 @@ import {
   resolveUserPlanBadge,
   syncUserProfileWithBackend,
 } from "@/components/UserAvatar";
-import { PrestigeRewardsModal } from "@/components/gamification/BadgeDisplay";
+import {
+  PrestigeRewardsModal,
+  type PrimaryModalSection,
+} from "@/components/gamification/BadgeDisplay";
 import { useGamification } from "@/hooks/useGamification";
+import {
+  DawJangDragonMascot,
+  getDragonStageForLevel,
+} from "@/components/mascot/DawJangDragonMascot";
+import {
+  DRAGON_PREFS_CHANGED_EVENT,
+  getDragonPreferences,
+  setDragonPreferences,
+  type DragonIntensity,
+} from "@/lib/dragonPreferences";
+import {
+  DRAGON_SOUND_CHANGED_EVENT,
+  isDragonSoundEnabled,
+  playDragonSound,
+  setDragonSoundEnabled,
+} from "@/lib/dragonAudio";
 import {
   DawJangDragonIcon,
   DawJangWordmark,
@@ -140,7 +161,7 @@ export default function Settings() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, resolvedMode, studioTheme, setStudioTheme } = useTheme();
   const { preferences, updatePreferences } = useUserPreferences();
   const [systemNotifPerm, setSystemNotifPerm] = useState(getNotificationPermissionStatus);
 
@@ -179,8 +200,21 @@ export default function Settings() {
     }
   };
 
-  const [activeSection, setActiveSection] =
-    useState<SettingsSectionId>("profile");
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(() => {
+    if (typeof window !== "undefined") {
+      const param = new URLSearchParams(window.location.search).get("section");
+      if (
+        param === "profile" ||
+        param === "study" ||
+        param === "appearance" ||
+        param === "data" ||
+        param === "security"
+      ) {
+        return param;
+      }
+    }
+    return "profile";
+  });
   const [profile, setProfile] =
     useState<StudentProfileSN>(getSavedStudentProfile);
   const {
@@ -195,9 +229,26 @@ export default function Settings() {
   );
 
   const [rewardsModalOpen, setRewardsModalOpen] = useState(false);
+  const [rewardsModalSection, setRewardsModalSection] =
+    useState<PrimaryModalSection>("distinctions");
+  const [dragonPrefs, setDragonPrefsState] = useState(getDragonPreferences);
+  const [dragonSoundOn, setDragonSoundOn] = useState(isDragonSoundEnabled);
   const [isSaving, setIsSaving] = useState(false);
   const [localDataDialogOpen, setLocalDataDialogOpen] = useState(false);
   const [isClearingLocalData, setIsClearingLocalData] = useState(false);
+
+  useEffect(() => {
+    const syncPrefs = () => setDragonPrefsState(getDragonPreferences());
+    const syncSound = () => setDragonSoundOn(isDragonSoundEnabled());
+    window.addEventListener(DRAGON_PREFS_CHANGED_EVENT, syncPrefs);
+    window.addEventListener(DRAGON_SOUND_CHANGED_EVENT, syncSound);
+    return () => {
+      window.removeEventListener(DRAGON_PREFS_CHANGED_EVENT, syncPrefs);
+      window.removeEventListener(DRAGON_SOUND_CHANGED_EVENT, syncSound);
+    };
+  }, []);
+
+  const dragonStage = getDragonStageForLevel(liveGamificationStats.level);
 
   // États Sécurité / Mot de passe
   const [newPassword, setNewPassword] = useState("");
@@ -538,7 +589,7 @@ export default function Settings() {
       );
       if (Array.isArray(rawCourses)) {
         const seen = new Set<string>();
-        const deduped = rawCourses.filter((c: any) => {
+        const deduped = rawCourses.filter((c: { title?: string }) => {
           const key = (c.title || "").trim().toLowerCase();
           if (seen.has(key)) return false;
           seen.add(key);
@@ -1131,45 +1182,241 @@ export default function Settings() {
           )}
 
           {/* =================================================================
-              SECTION 3 : APPARENCE, CONFORT DE LECTURE & NOTIFICATIONS
+              SECTION 3 : APPARENCE, THÈMES DU STUDIO & NOTIFICATIONS
              ================================================================= */}
           {activeSection === "appearance" && (
             <div className="space-y-6 animate-in fade-in duration-200">
               <Card>
                 <CardHeader className="pb-4">
-                  <CardTitle className="text-[16px]">
-                    Thème & Ambiance Visuelle DawJang
-                  </CardTitle>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle className="text-[16px] flex items-center gap-2">
+                      <Palette className="h-4 w-4 text-primary" />
+                      Thème & Ambiance du Studio
+                    </CardTitle>
+                    <Badge variant="secondary" className="text-[11px] font-medium">
+                      Studio uniquement · Page d'accueil préservée
+                    </Badge>
+                  </div>
                   <CardDescription>
-                    Basculez entre le thème papier chaud (jour) et le thème obsidienne (nuit).
+                    Choisissez le mode d'éclairage et la palette de couleurs appliquée uniformément à tout votre espace de révision DawJang.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
-                  <div className="grid grid-cols-3 gap-3">
-                    {[
-                      { id: "light", label: "Clair Éditorial", icon: Sun },
-                      { id: "dark", label: "Sombre Obsidienne", icon: Moon },
-                      { id: "system", label: "Automatique", icon: Monitor },
-                    ].map((t) => {
-                      const Icon = t.icon;
-                      const active = theme === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setTheme(t.id)}
-                          className={cn(
-                            "rounded-xl border p-4 flex flex-col items-center gap-2 transition-all",
-                            active
-                              ? "border-primary bg-primary/10 text-primary font-semibold shadow-sm"
-                              : "border-border bg-background text-muted-foreground hover:text-foreground"
-                          )}
-                        >
-                          <Icon className="h-5 w-5" />
-                          <span className="text-[12.5px]">{t.label}</span>
-                        </button>
-                      );
-                    })}
+                  {/* 1. Mode d'éclairage (Clair / Sombre / Système) */}
+                  <div className="space-y-2.5">
+                    <label className="text-[13px] font-semibold text-foreground block">
+                      Mode d'éclairage
+                    </label>
+                    <div className="grid grid-cols-3 gap-3">
+                      {(
+                        [
+                          { id: "light", label: "Clair", icon: Sun },
+                          { id: "dark", label: "Sombre", icon: Moon },
+                          { id: "system", label: "Automatique", icon: Monitor },
+                        ] as const
+                      ).map((t) => {
+                        const Icon = t.icon;
+                        const active = theme === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setTheme(t.id)}
+                            aria-pressed={active}
+                            className={cn(
+                              "rounded-xl border p-3.5 flex flex-col items-center gap-2 transition-[border-color,background-color,color,transform] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              active
+                                ? "border-primary bg-primary/10 text-primary font-semibold shadow-2xs"
+                                : "border-border bg-background text-muted-foreground hover:border-foreground/25 hover:text-foreground"
+                            )}
+                          >
+                            <Icon className="h-5 w-5" />
+                            <span className="text-[12.5px]">{t.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Galerie des 7 thèmes de couleur 2026 (Studio uniquement) */}
+                  <div className="space-y-3 pt-4 border-t border-border/60">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <label className="text-[13.5px] font-semibold text-foreground block">
+                          Palette de couleur du Studio
+                        </label>
+                        <p className="text-[12px] text-muted-foreground mt-0.5">
+                          Aperçu en direct en mode {resolvedMode === "dark" ? "sombre" : "clair"}. S'applique instantanément à chaque page du Studio.
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] font-medium text-primary">
+                        {STUDIO_THEMES.find((item) => item.id === studioTheme)?.name}
+                      </span>
+                    </div>
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Palette de couleur du Studio"
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+                    >
+                      {STUDIO_THEMES.map((item) => {
+                        const selected = studioTheme === item.id;
+                        const [pageBg, sideBg, cardBg, accentHex] =
+                          resolvedMode === "dark" ? item.previewDark : item.previewLight;
+                        const inkColor =
+                          resolvedMode === "dark" ? "rgba(255,255,255,0.82)" : "rgba(18,22,26,0.82)";
+                        const mutedInk =
+                          resolvedMode === "dark" ? "rgba(255,255,255,0.22)" : "rgba(18,22,26,0.16)";
+                        const borderStroke =
+                          resolvedMode === "dark" ? "rgba(255,255,255,0.11)" : "rgba(18,22,26,0.10)";
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => {
+                              setStudioTheme(item.id as StudioThemeId);
+                              notify.success(
+                                `Thème « ${item.name} » activé`,
+                                "Toute l'interface du Studio a été mise à jour."
+                              );
+                            }}
+                            className={cn(
+                              "group relative flex flex-col gap-3 rounded-2xl border p-3.5 text-left transition-[border-color,box-shadow,transform] duration-150 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              selected
+                                ? "border-primary bg-primary/[0.045] ring-1 ring-primary/35 shadow-sm"
+                                : "border-border bg-card hover:border-foreground/25 hover:shadow-2xs"
+                            )}
+                          >
+                            {/* Miniature interactive du Studio aux vraies couleurs du thème */}
+                            <div
+                              aria-hidden="true"
+                              className="relative flex h-[78px] w-full overflow-hidden rounded-xl border"
+                              style={{
+                                backgroundColor: pageBg,
+                                borderColor: borderStroke,
+                              }}
+                            >
+                              {/* Mini Sidebar */}
+                              <div
+                                className="flex w-[27%] flex-col justify-between border-r p-2"
+                                style={{
+                                  backgroundColor: sideBg,
+                                  borderColor: borderStroke,
+                                }}
+                              >
+                                <div className="flex items-center gap-1">
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: accentHex }}
+                                  />
+                                  <span
+                                    className="h-1.5 w-8 rounded-full"
+                                    style={{ backgroundColor: inkColor, opacity: 0.75 }}
+                                  />
+                                </div>
+                                <div className="space-y-1.5">
+                                  <span
+                                    className="block h-2 w-full rounded"
+                                    style={{ backgroundColor: accentHex, opacity: 0.28 }}
+                                  />
+                                  <span
+                                    className="block h-1.5 w-4/5 rounded"
+                                    style={{ backgroundColor: mutedInk }}
+                                  />
+                                  <span
+                                    className="block h-1.5 w-3/5 rounded"
+                                    style={{ backgroundColor: mutedInk }}
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Mini Espace de travail */}
+                              <div className="flex flex-1 flex-col justify-between p-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className="h-2 w-20 rounded-full"
+                                    style={{ backgroundColor: inkColor, opacity: 0.72 }}
+                                  />
+                                  <span
+                                    className="h-3.5 w-11 rounded-md"
+                                    style={{ backgroundColor: accentHex }}
+                                  />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <div
+                                    className="rounded-md border p-1.5 space-y-1"
+                                    style={{
+                                      backgroundColor: cardBg,
+                                      borderColor: borderStroke,
+                                    }}
+                                  >
+                                    <span
+                                      className="block h-1.5 w-8 rounded-full"
+                                      style={{ backgroundColor: accentHex }}
+                                    />
+                                    <span
+                                      className="block h-1 w-full rounded-full"
+                                      style={{ backgroundColor: mutedInk }}
+                                    />
+                                  </div>
+                                  <div
+                                    className="rounded-md border p-1.5 space-y-1"
+                                    style={{
+                                      backgroundColor: cardBg,
+                                      borderColor: borderStroke,
+                                    }}
+                                  >
+                                    <span
+                                      className="block h-1.5 w-10 rounded-full"
+                                      style={{ backgroundColor: inkColor, opacity: 0.55 }}
+                                    />
+                                    <span
+                                      className="block h-1 w-4/5 rounded-full"
+                                      style={{ backgroundColor: mutedInk }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Détails du thème + 4 pastilles d'harmonie */}
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[13.5px] font-semibold text-foreground leading-tight">
+                                  {item.name}
+                                </span>
+                                {selected ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[10.5px] font-semibold text-primary-foreground shrink-0">
+                                    <Check className="h-3 w-3 stroke-[2.6]" aria-hidden="true" />
+                                    <span>Actif</span>
+                                  </span>
+                                ) : (
+                                  <span className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                                    {[pageBg, sideBg, accentHex].map((hex, i) => (
+                                      <span
+                                        key={`${item.id}-sw-${i}`}
+                                        className="h-3 w-3 rounded-full border border-black/15 dark:border-white/20"
+                                        style={{ backgroundColor: hex }}
+                                      />
+                                    ))}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] font-medium text-muted-foreground">
+                                {item.inspiration}
+                              </p>
+                              <p className="text-[11.5px] text-muted-foreground/90 leading-snug">
+                                {item.tagline}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* Taille typographique du Rédacteur & des Résumés */}
@@ -1261,6 +1508,158 @@ export default function Settings() {
                 </CardContent>
               </Card>
 
+              {/* COMPAGNON DRAGON & RÉGLAGES GRANULAIRES GAMIFICATION */}
+              <Card>
+                <CardHeader className="pb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <DawJangDragonMascot
+                        level={liveGamificationStats.level}
+                        mood="proudCoach"
+                        prop="stethoscope"
+                        size="md"
+                        className="h-14 w-14 shrink-0"
+                        interactive
+                      />
+                      <div className="min-w-0">
+                        <CardTitle className="text-[16px] flex items-center gap-2">
+                          <span>Compagnon Dragon DawJang</span>
+                          <Badge variant="outline" className="font-mono text-[10.5px]">
+                            Stade {dragonStage.stage}/5 · {dragonStage.shortName}
+                          </Badge>
+                        </CardTitle>
+                        <CardDescription>
+                          Ajustez précisément la présence du Dragon, ses réactions pédagogiques et son retour audio.
+                        </CardDescription>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playDragonSound("click");
+                        setRewardsModalSection("dragon");
+                        setRewardsModalOpen(true);
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border-b-[3px] border-black/25 bg-primary px-3.5 text-[12px] font-semibold text-primary-foreground transition-[opacity,transform] duration-100 hover:opacity-90 active:translate-y-[2px] active:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Ouvrir Mon Dragon</span>
+                    </button>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="space-y-4">
+                  {/* Intensité des annonces */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13.5px] font-semibold text-foreground">
+                        Intensité des interventions du Dragon
+                      </span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        Mode silence clinique toujours actif en Examen Blanc
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            id: "complete" as DragonIntensity,
+                            label: "Complète",
+                            desc: "Verdicts, combos, étapes et évolutions.",
+                          },
+                          {
+                            id: "discrete" as DragonIntensity,
+                            label: "Discrète",
+                            desc: "Uniquement séries terminées et paliers.",
+                          },
+                          {
+                            id: "exams_only" as DragonIntensity,
+                            label: "Examens seuls",
+                            desc: "Uniquement remises d'examens et évolutions.",
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = dragonPrefs.intensity === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              playDragonSound("click");
+                              setDragonPrefsState(
+                                setDragonPreferences({ intensity: opt.id })
+                              );
+                            }}
+                            className={cn(
+                              "rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              active
+                                ? "border-primary bg-primary/10 text-foreground"
+                                : "border-border/80 bg-background/50 text-muted-foreground hover:border-foreground/30 hover:text-foreground"
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[13px] font-semibold text-foreground">
+                                {opt.label}
+                              </span>
+                              {active && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                            </div>
+                            <p className="mt-0.5 text-[11.5px] text-muted-foreground leading-snug">
+                              {opt.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Audio & Réactions aux erreurs */}
+                  <div className="space-y-3 pt-3 border-t border-border/60">
+                    <div className="flex items-center justify-between rounded-xl border border-border/80 bg-background/50 p-3.5">
+                      <div className="space-y-0.5 pr-4">
+                        <span className="text-[13.5px] font-semibold text-foreground flex items-center gap-2">
+                          <Volume2 className="h-4 w-4 text-primary" />
+                          Audio synthétique du Dragon
+                        </span>
+                        <p className="text-[12px] text-muted-foreground">
+                          Signaux courts Web Audio sur les verdicts, combos et clics tactiles (coupé pendant le chrono d'examen).
+                        </p>
+                      </div>
+                      <Switch
+                        checked={dragonSoundOn}
+                        onCheckedChange={(checked) => {
+                          setDragonSoundEnabled(checked);
+                          setDragonSoundOn(checked);
+                          if (checked) playDragonSound("click");
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl border border-border/80 bg-background/50 p-3.5">
+                      <div className="space-y-0.5 pr-4">
+                        <span className="text-[13.5px] font-semibold text-foreground flex items-center gap-2">
+                          <Target className="h-4 w-4 text-primary" />
+                          Réactions empathiques aux pièges & erreurs
+                        </span>
+                        <p className="text-[12px] text-muted-foreground">
+                          Affiche un encouragement discret du Dragon lorsqu'un QCM est manqué ou une carte est remise « À revoir » (anti-spam 5,5 s).
+                        </p>
+                      </div>
+                      <Switch
+                        checked={dragonPrefs.errorReactions}
+                        onCheckedChange={(checked) => {
+                          playDragonSound("click");
+                          setDragonPrefsState(
+                            setDragonPreferences({ errorReactions: checked })
+                          );
+                        }}
+                      />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
               <Card>
                 <CardHeader className="pb-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1270,7 +1669,7 @@ export default function Settings() {
                         Centre de Notifications DawJang
                       </CardTitle>
                       <CardDescription>
-                        Toutes vos alertes s’affichent nativement dans DawJang (avec bouton Copier et accès direct), sans dépendre du navigateur.
+                        Toutes vos alertes s’affichent discrètement dans l’application et restent consultables en entier dans votre centre de notifications.
                       </CardDescription>
                     </div>
                     <Button
@@ -1619,9 +2018,13 @@ export default function Settings() {
 
       <PrestigeRewardsModal
         open={rewardsModalOpen}
-        onOpenChange={setRewardsModalOpen}
+        onOpenChange={(open) => {
+          setRewardsModalOpen(open);
+          if (!open) setRewardsModalSection("distinctions");
+        }}
         profile={profile}
         avatarUrl={avatarUrl}
+        initialSection={rewardsModalSection}
       />
     </div>
   );

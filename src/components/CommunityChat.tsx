@@ -30,6 +30,10 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { WhatsAppWidget } from "@/components/TelegramWidget";
 import { DawJangDragonIcon } from "@/components/landing/HippocampusLogo";
+import { recordStudyAction, useGamification } from "@/hooks/useGamification";
+import { getDragonStageForLevel } from "@/components/mascot/DawJangDragonMascot";
+import { DragonPageCompanionStrip } from "@/components/mascot/DragonPageCompanionStrip";
+import { BadgeDisplayModal } from "@/components/gamification/BadgeDisplay";
 
 export const WHATSAPP_CHANNEL_URL =
   "https://whatsapp.com/channel/0029Vb9DSDxAYlUE4HhmiN3b";
@@ -180,6 +184,9 @@ export function CommunityChat({ className }: { className?: string }) {
   const [dispatches, setDispatches] = useState<AdminDispatch[]>(INITIAL_DISPATCHES);
   const [banner, setBanner] = useState<SystemBannerState>(DEFAULT_SYSTEM_BANNER);
   const [readIds, setReadIds] = useState<string[]>([]);
+  const [dragonModalOpen, setDragonModalOpen] = useState(false);
+  const { level, rankTitle } = useGamification();
+  const dragonStage = getDragonStageForLevel(level);
 
   // Filtres de lecture
   const [activeFilter, setActiveFilter] = useState<"all" | DispatchCategory>("all");
@@ -236,9 +243,16 @@ export function CommunityChat({ className }: { className?: string }) {
   };
 
   const markAllAsRead = () => {
+    const hadUnread = dispatches.some((d) => !readIds.includes(d.id));
     const allIds = dispatches.map((d) => d.id);
     setReadIds(allIds);
     localStorage.setItem(READ_DISPATCHES_KEY, JSON.stringify(allIds));
+    if (hadUnread) {
+      recordStudyAction({
+        type: "community_help",
+        label: "Notes de version & veille académique à jour",
+      });
+    }
     toast({
       title: "Journal à jour",
       description: "Toutes les annonces ont été marquées comme lues.",
@@ -329,6 +343,10 @@ export function CommunityChat({ className }: { className?: string }) {
         actionUrl: formActionUrl.trim() || undefined,
       };
       persistDispatches([created, ...dispatches]);
+      recordStudyAction({
+        type: "community_help",
+        label: created.title,
+      });
       toast({
         title: "Annonce officielle diffusée",
         description: "Votre message est maintenant publié en tête de page.",
@@ -568,6 +586,16 @@ export function CommunityChat({ className }: { className?: string }) {
           )}
         </div>
       </header>
+
+      {/* BANDEAU STATUT DRAGON & RANG COMMUNAUTAIRE */}
+      <DragonPageCompanionStrip
+        title={`Votre compagnon · Stade ${dragonStage.stage}/5 (${dragonStage.shortName})`}
+        message={`Rang actuel : ${rankTitle} (NV.${level}). Consultez vos distinctions ou partagez les mises à jour avec votre promotion.`}
+        mood="proudCoach"
+        prop="trophy"
+        actionLabel="Ouvrir Mon Dragon"
+        onAction={() => setDragonModalOpen(true)}
+      />
 
       {/* =====================================================================
           3. CONSOLE DE PUBLICATION ADMINISTRATEUR (MASQUÉE AUX ÉTUDIANTS)
@@ -937,6 +965,12 @@ export function CommunityChat({ className }: { className?: string }) {
           </div>
         </aside>
       </div>
+
+      <BadgeDisplayModal
+        isOpen={dragonModalOpen}
+        onClose={() => setDragonModalOpen(false)}
+        initialSection="dragon"
+      />
     </div>
   );
 }

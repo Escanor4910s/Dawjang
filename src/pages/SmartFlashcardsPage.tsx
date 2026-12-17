@@ -156,14 +156,14 @@ const FloatingDawJangEmblem: React.FC<{
   activeTier: 1 | 2 | 3;
 }> = ({ status, movesLeft, maxMoves, activeTier }) => {
   const ringStyle = {
-    idle: "border-[#E6DCD0] dark:border-stone-700 shadow-[0_10px_28px_rgba(24,24,27,0.08)]",
+    idle: "border-border dark:border-stone-700 shadow-[0_10px_28px_rgba(24,24,27,0.08)]",
     correct: "border-emerald-500 shadow-[0_10px_30px_rgba(16,185,129,0.28)] scale-105",
     partial: "border-amber-500 shadow-[0_10px_30px_rgba(245,158,11,0.28)]",
     incorrect: "border-rose-500 shadow-[0_10px_30px_rgba(244,63,94,0.28)]",
   }[status];
 
   const badgeDotColor = {
-    idle: "bg-[#D96B43]",
+    idle: "bg-primary",
     correct: "bg-emerald-500",
     partial: "bg-amber-500",
     incorrect: "bg-rose-500",
@@ -179,10 +179,10 @@ const FloatingDawJangEmblem: React.FC<{
     <div className="flex flex-col items-center justify-center mb-5 select-none">
       <div className="relative flex items-center justify-center">
         <div
-          className={`w-16 h-16 rounded-2xl bg-white dark:bg-[#1C1917] border-2 ${ringStyle} p-2.5 flex items-center justify-center text-[#18181B] dark:text-stone-100 transition-all duration-500 animate-bounce`}
+          className={`w-16 h-16 rounded-2xl bg-card border-2 ${ringStyle} p-2.5 flex items-center justify-center text-[#18181B] dark:text-stone-100 transition-all duration-500 animate-bounce`}
           style={{ animationDuration: "3.4s" }}
         >
-          <DawJangLogo className="w-full h-full text-[#D96B43]" />
+          <DawJangLogo className="w-full h-full text-primary" />
           <span
             className={`absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-stone-900 ${badgeDotColor}`}
           />
@@ -190,8 +190,8 @@ const FloatingDawJangEmblem: React.FC<{
       </div>
 
       <div className="mt-2 flex items-center gap-2 flex-wrap justify-center">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-sm">
-          <Shield className="w-3 h-3 text-[#D96B43]" />
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-card border border-border dark:border-stone-800 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-sm">
+          <Shield className="w-3 h-3 text-primary" />
           <span>
             Coups :{" "}
             <strong className="text-[#18181B] dark:text-white">
@@ -200,7 +200,7 @@ const FloatingDawJangEmblem: React.FC<{
           </span>
         </div>
 
-        <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#D96B43]/15 text-[#C85A32] dark:text-[#E8845C] text-[10px] font-mono font-bold">
+        <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/15 text-primary text-[10px] font-mono font-bold">
           <TrendingUp className="w-3 h-3" />
           <span>{tierLabel}</span>
         </div>
@@ -1026,7 +1026,7 @@ export const SmartFlashcardsPage: React.FC = () => {
   }, [activeQueue, sessionLogs]);
 
   return (
-    <div className="min-h-screen w-full flex flex-col justify-between bg-[#FAF8F5] dark:bg-[#121110] text-[#18181B] dark:text-stone-100 relative overflow-x-hidden">
+    <div className="min-h-screen w-full flex flex-col justify-between bg-background text-[#18181B] dark:text-stone-100 relative overflow-x-hidden">
       {/* ====================================================================
           1. BARRE SUPÉRIEURE DAWJANG STUDIO ACADÉMIQUE
       ==================================================================== */}
@@ -1042,7 +1042,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   setIsExitModalOpen(true);
                 }
               }}
-              className="w-9 h-9 rounded-xl bg-white dark:bg-stone-900 hover:bg-stone-100 border border-[#E6DCD0] dark:border-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200 transition-all shadow-sm shrink-0"
+              className="w-9 h-9 rounded-xl bg-white dark:bg-stone-900 hover:bg-stone-100 border border-border dark:border-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200 transition-all shadow-sm shrink-0"
               title="Retour à l'espace Flashcards"
             >
               <X className="w-4 h-4" />
@@ -1050,10 +1050,10 @@ export const SmartFlashcardsPage: React.FC = () => {
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#D96B43]">
+                <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-primary">
                   STUDIO SMART FLASHCARDS • 8 MODALITÉS DYNAMIQUES
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[#F3ECE2] dark:bg-stone-800 text-stone-700 dark:text-stone-300">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-secondary dark:bg-stone-800 text-stone-700 dark:text-stone-300">
                   Session #{activeDeckEntry.sessionsCompleted + 1}
                 </span>
               </div>
@@ -1071,10 +1071,10 @@ export const SmartFlashcardsPage: React.FC = () => {
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all shadow-sm ${
                 viewMode === "builder"
                   ? "bg-[#18181B] text-white border-[#18181B]"
-                  : "bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-[#E6DCD0] dark:border-stone-800 hover:border-[#D96B43]"
+                  : "bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-border dark:border-stone-800 hover:border-primary"
               }`}
             >
-              <Upload className="w-3.5 h-3.5 text-[#D96B43]" />
+              <Upload className="w-3.5 h-3.5 text-primary" />
               <span className="hidden sm:inline">Constructeur</span>
             </button>
 
@@ -1084,10 +1084,10 @@ export const SmartFlashcardsPage: React.FC = () => {
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all shadow-sm ${
                 viewMode === "library"
                   ? "bg-[#18181B] text-white border-[#18181B]"
-                  : "bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-[#E6DCD0] dark:border-stone-800 hover:border-[#D96B43]"
+                  : "bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-border dark:border-stone-800 hover:border-primary"
               }`}
             >
-              <Library className="w-3.5 h-3.5 text-[#D96B43]" />
+              <Library className="w-3.5 h-3.5 text-primary" />
               <span className="hidden sm:inline">
                 Bibliothèque Smart ({libraryDecks.length})
               </span>
@@ -1098,8 +1098,8 @@ export const SmartFlashcardsPage: React.FC = () => {
               onClick={() => setViewMode("arena")}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all shadow-sm ${
                 viewMode === "arena"
-                  ? "bg-[#D96B43] text-white border-[#D96B43]"
-                  : "bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-[#E6DCD0] dark:border-stone-800 hover:border-[#D96B43]"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200 border-border dark:border-stone-800 hover:border-primary"
               }`}
             >
               <Play className="w-3.5 h-3.5 fill-current" />
@@ -1109,7 +1109,7 @@ export const SmartFlashcardsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
-              className="w-10 h-10 rounded-xl bg-white dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800 hover:border-[#D96B43] flex items-center justify-center text-stone-700 dark:text-stone-200 shadow-sm transition-colors"
+              className="w-10 h-10 rounded-xl bg-white dark:bg-stone-900 border border-border dark:border-stone-800 hover:border-primary flex items-center justify-center text-stone-700 dark:text-stone-200 shadow-sm transition-colors"
               title="Paramètres de session"
             >
               <Settings className="w-4 h-4" />
@@ -1128,10 +1128,10 @@ export const SmartFlashcardsPage: React.FC = () => {
                   key={idx}
                   className={`h-2.5 rounded-full transition-all duration-300 ${
                     isCurrent
-                      ? "bg-white dark:bg-stone-900 border-2 border-[#18181B] dark:border-[#D96B43]"
+                      ? "bg-white dark:bg-stone-900 border-2 border-[#18181B] dark:border-primary"
                       : isDone
-                      ? "bg-[#D96B43]"
-                      : "bg-[#E8E2D9] dark:bg-stone-800"
+                      ? "bg-primary"
+                      : "bg-secondary dark:bg-stone-800"
                   }`}
                 />
               );
@@ -1145,15 +1145,15 @@ export const SmartFlashcardsPage: React.FC = () => {
       ==================================================================== */}
       {viewMode === "summary" && (
         <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-8 py-8 animate-in fade-in">
-          <div className="rounded-2xl bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 p-6 sm:p-8 shadow-md space-y-7">
+          <div className="rounded-2xl bg-card border border-border dark:border-stone-800 p-6 sm:p-8 shadow-md space-y-7">
             {/* En-tête du Bilan */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#EFEAE2] dark:border-stone-800 pb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border dark:border-stone-800 pb-6">
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-[#FAF8F5] dark:bg-stone-900 border-2 border-[#D96B43] p-2.5 flex items-center justify-center text-[#18181B] dark:text-white shadow-sm">
+                <div className="w-16 h-16 rounded-2xl bg-background dark:bg-stone-900 border-2 border-primary p-2.5 flex items-center justify-center text-[#18181B] dark:text-white shadow-sm">
                   <DawJangLogo className="w-full h-full" />
                 </div>
                 <div>
-                  <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#D96B43]">
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-primary">
                     BILAN DE FIN DE SESSION • SESSION #{activeDeckEntry.sessionsCompleted}
                   </span>
                   <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#18181B] dark:text-white">
@@ -1165,8 +1165,8 @@ export const SmartFlashcardsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="px-5 py-3 rounded-2xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] text-center shrink-0">
-                <span className="text-3xl font-serif font-extrabold text-[#D96B43]">
+              <div className="px-5 py-3 rounded-2xl bg-background dark:bg-stone-900 border border-border text-center shrink-0">
+                <span className="text-3xl font-serif font-extrabold text-primary">
                   {sessionStats.scorePct}%
                 </span>
                 <p className="text-[11px] font-mono uppercase text-stone-500">
@@ -1177,7 +1177,7 @@ export const SmartFlashcardsPage: React.FC = () => {
 
             {/* 4 Cartes de statistiques de la session */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-              <div className="p-4 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800">
+              <div className="p-4 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800">
                 <p className="text-[11px] font-mono text-stone-500 uppercase">
                   Réussite 1er coup
                 </p>
@@ -1185,7 +1185,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   {sessionStats.correct} / {sessionStats.total}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800">
+              <div className="p-4 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800">
                 <p className="text-[11px] font-mono text-stone-500 uppercase">
                   Réussite partielle
                 </p>
@@ -1193,7 +1193,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   {sessionStats.partial}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800">
+              <div className="p-4 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800">
                 <p className="text-[11px] font-mono text-stone-500 uppercase">
                   À renforcer
                 </p>
@@ -1201,7 +1201,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   {sessionStats.incorrect}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800">
+              <div className="p-4 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800">
                 <p className="text-[11px] font-mono text-stone-500 uppercase">
                   Chapitres balayés
                 </p>
@@ -1214,21 +1214,21 @@ export const SmartFlashcardsPage: React.FC = () => {
             {/* Détail de la couverture par section du cours */}
             <div className="space-y-3">
               <h3 className="font-serif text-base font-bold text-[#18181B] dark:text-white flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-[#D96B43]" />
+                <BookOpen className="w-4 h-4 text-primary" />
                 Récapitulatif chronologique des sections du cours étudiées
               </h3>
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {sessionLogs.map((log, i) => (
                   <div
                     key={i}
-                    className="p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800 flex items-center justify-between gap-3 text-xs"
+                    className="p-3.5 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800 flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-[#D96B43]">
+                        <span className="font-mono font-bold text-primary">
                           {log.courseSection}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-white dark:bg-stone-800 border border-[#E6DCD0] text-[10px] font-medium">
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-stone-800 border border-border text-[10px] font-medium">
                           Posée en :{" "}
                           {MODALITY_METADATA.find((m) => m.id === log.modality)?.label}
                         </span>
@@ -1259,32 +1259,32 @@ export const SmartFlashcardsPage: React.FC = () => {
             </div>
 
             {/* BOUTONS D'ACTION DE FIN DE SESSION (RETOUR DASHBOARD / ESPACE DE TRAVAIL / SESSION N+1) */}
-            <div className="pt-4 border-t border-[#EFEAE2] dark:border-stone-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="pt-4 border-t border-border dark:border-stone-800 flex flex-col sm:flex-row items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 w-full sm:w-auto flex-wrap">
                 <button
                   type="button"
                   onClick={() => navigate("/dashboard")}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#E6DCD0] dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 text-xs font-bold text-[#18181B] dark:text-white transition-colors"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-border dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 text-xs font-bold text-[#18181B] dark:text-white transition-colors"
                 >
-                  <LayoutDashboard className="w-4 h-4 text-[#D96B43]" />
+                  <LayoutDashboard className="w-4 h-4 text-primary" />
                   Tableau de bord
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigate("/flashcards")}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#E6DCD0] dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 text-xs font-bold text-[#18181B] dark:text-white transition-colors"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-border dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 text-xs font-bold text-[#18181B] dark:text-white transition-colors"
                 >
-                  <Layers className="w-4 h-4 text-[#D96B43]" />
+                  <Layers className="w-4 h-4 text-primary" />
                   Espace Flashcards
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setViewMode("library")}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#E6DCD0] dark:border-stone-700 bg-[#FAF8F5] dark:bg-stone-800 text-xs font-bold text-stone-700 dark:text-stone-200"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-border dark:border-stone-700 bg-background dark:bg-stone-800 text-xs font-bold text-stone-700 dark:text-stone-200"
                 >
-                  <Library className="w-4 h-4 text-[#D96B43]" />
+                  <Library className="w-4 h-4 text-primary" />
                   Bibliothèque Smart
                 </button>
               </div>
@@ -1292,7 +1292,7 @@ export const SmartFlashcardsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleStartEvolvedSession(activeDeckEntry)}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-white text-xs sm:text-sm font-bold transition-colors shadow-sm"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs sm:text-sm font-bold transition-colors shadow-sm"
               >
                 <RefreshCw className="w-4 h-4" />
                 Session Suivante (Formes Permutées & Niveau +1)
@@ -1307,10 +1307,10 @@ export const SmartFlashcardsPage: React.FC = () => {
       ==================================================================== */}
       {viewMode === "library" && (
         <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6 animate-in fade-in">
-          <div className="rounded-2xl bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 p-6 sm:p-8 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#EFEAE2] dark:border-stone-800 pb-5">
+          <div className="rounded-2xl bg-card border border-border dark:border-stone-800 p-6 sm:p-8 shadow-sm space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border dark:border-stone-800 pb-5">
               <div>
-                <span className="text-[11px] font-mono uppercase tracking-widest text-[#D96B43] font-bold">
+                <span className="text-[11px] font-mono uppercase tracking-widest text-primary font-bold">
                   MÉMOIRE ADAPTATIVE ANTI-RÉPÉTITION
                 </span>
                 <h2 className="font-serif text-2xl font-bold text-[#18181B] dark:text-white mt-0.5">
@@ -1323,7 +1323,7 @@ export const SmartFlashcardsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setViewMode("builder")}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-white text-xs font-bold shrink-0 transition-colors"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs font-bold shrink-0 transition-colors"
               >
                 <Plus className="w-4 h-4" />
                 Ajouter un cours à la bibliothèque
@@ -1338,11 +1338,11 @@ export const SmartFlashcardsPage: React.FC = () => {
                 return (
                   <div
                     key={entry.id}
-                    className="p-5 rounded-2xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800 flex flex-col justify-between gap-4 hover:border-[#D96B43] transition-all"
+                    className="p-5 rounded-2xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800 flex flex-col justify-between gap-4 hover:border-primary transition-all"
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="px-2.5 py-0.5 rounded-md bg-[#D96B43]/15 text-[#C85A32] font-mono text-[10px] font-bold uppercase">
+                        <span className="px-2.5 py-0.5 rounded-md bg-primary/15 text-primary font-mono text-[10px] font-bold uppercase">
                           {entry.subjectTag}
                         </span>
                         <div className="flex items-center gap-2">
@@ -1383,14 +1383,14 @@ export const SmartFlashcardsPage: React.FC = () => {
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between pt-3 border-t border-[#E6DCD0]/60 dark:border-stone-800">
+                    <div className="flex items-center justify-between pt-3 border-t border-border/60 dark:border-stone-800">
                       <span className="text-xs font-mono font-bold text-stone-700 dark:text-stone-300">
                         Maîtrise : {entry.averageMastery}%
                       </span>
                       <button
                         type="button"
                         onClick={() => handleStartEvolvedSession(entry)}
-                        className="px-4 py-2 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-white text-xs font-bold transition-colors"
+                        className="px-4 py-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs font-bold transition-colors"
                       >
                         Lancer Session Évolutive →
                       </button>
@@ -1410,9 +1410,9 @@ export const SmartFlashcardsPage: React.FC = () => {
         <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-8 py-6 space-y-6">
           {/* Accès rapide aux paquets déjà prêts dans la Bibliothèque Smart */}
           {libraryDecks.length > 0 && (
-            <div className="rounded-2xl bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="rounded-2xl bg-card border border-border dark:border-stone-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <span className="text-[10.5px] font-mono uppercase tracking-widest text-[#D96B43] font-bold">
+                <span className="text-[10.5px] font-mono uppercase tracking-widest text-primary font-bold">
                   PRÊT À L'ENTRAÎNEMENT • {libraryDecks.length} PAQUET(S) ENREGISTRÉ(S)
                 </span>
                 <h3 className="font-serif text-lg font-bold text-[#18181B] dark:text-white">
@@ -1426,14 +1426,14 @@ export const SmartFlashcardsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setViewMode("library")}
-                  className="px-3.5 py-2.5 rounded-xl border border-[#E6DCD0] dark:border-stone-700 bg-[#FAF8F5] dark:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-[#D96B43]"
+                  className="px-3.5 py-2.5 rounded-xl border border-border dark:border-stone-700 bg-background dark:bg-stone-800 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:border-primary"
                 >
                   Changer de paquet ({libraryDecks.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => handleStartEvolvedSession(activeDeckEntry)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-white text-xs font-bold transition-colors shadow-xs"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs font-bold transition-colors shadow-xs"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                   <span>Lancer l'Arène Smart →</span>
@@ -1442,13 +1442,13 @@ export const SmartFlashcardsPage: React.FC = () => {
             </div>
           )}
 
-          <div className="rounded-2xl bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 p-6 sm:p-8 shadow-sm space-y-6">
-            <div className="flex items-center gap-3.5 border-b border-[#EFEAE2] dark:border-stone-800 pb-5">
-              <div className="w-12 h-12 rounded-2xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] p-2 flex items-center justify-center text-[#18181B] dark:text-white">
+          <div className="rounded-2xl bg-card border border-border dark:border-stone-800 p-6 sm:p-8 shadow-sm space-y-6">
+            <div className="flex items-center gap-3.5 border-b border-border dark:border-stone-800 pb-5">
+              <div className="w-12 h-12 rounded-2xl bg-background dark:bg-stone-900 border border-border p-2 flex items-center justify-center text-[#18181B] dark:text-white">
                 <DawJangLogo className="w-full h-full" />
               </div>
               <div>
-                <span className="text-[11px] font-mono uppercase tracking-widest text-[#D96B43] font-bold">
+                <span className="text-[11px] font-mono uppercase tracking-widest text-primary font-bold">
                   CONSTRUCTEUR DE SESSION ADAPTATIVE (8 MODES)
                 </span>
                 <h2 className="font-serif text-2xl font-bold text-[#18181B] dark:text-white">
@@ -1467,7 +1467,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   value={newCourseTitle}
                   onChange={(e) => setNewCourseTitle(e.target.value)}
                   placeholder="Ex: Anémies par déficits enzymatiques / Cardiologie..."
-                  className="w-full h-11 px-4 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] text-sm focus:outline-none focus:border-[#D96B43]"
+                  className="w-full h-11 px-4 rounded-xl bg-background dark:bg-stone-900 border border-border text-sm focus:outline-none focus:border-primary"
                 />
 
                 {savedLibraryCourses.length > 0 && (
@@ -1488,7 +1488,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                           });
                         }
                       }}
-                      className="w-full h-10 px-3 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] text-xs font-medium text-[#18181B] dark:text-stone-200 focus:outline-none focus:border-[#D96B43]"
+                      className="w-full h-10 px-3 rounded-xl bg-background dark:bg-stone-900 border border-border text-xs font-medium text-[#18181B] dark:text-stone-200 focus:outline-none focus:border-primary"
                     >
                       <option value="">-- Sélectionner un cours de ma Bibliothèque --</option>
                       {savedLibraryCourses.map((c) => (
@@ -1500,14 +1500,14 @@ export const SmartFlashcardsPage: React.FC = () => {
                   </div>
                 )}
 
-                <label className="group flex flex-col items-center justify-center border-2 border-dashed border-[#D96B43]/40 hover:border-[#D96B43] rounded-2xl p-6 cursor-pointer bg-[#FAF8F5] dark:bg-stone-900/50 transition-all">
+                <label className="group flex flex-col items-center justify-center border-2 border-dashed border-primary/40 hover:border-primary rounded-2xl p-6 cursor-pointer bg-background dark:bg-stone-900/50 transition-all">
                   <input
                     type="file"
                     accept=".pdf,.docx,.txt,.md"
                     onChange={handleFileUpload}
                     className="hidden"
                   />
-                  <Upload className="w-7 h-7 text-[#D96B43] mb-2 group-hover:scale-110 transition-transform" />
+                  <Upload className="w-7 h-7 text-primary mb-2 group-hover:scale-110 transition-transform" />
                   <span className="text-sm font-bold text-[#18181B] dark:text-white">
                     Importer un PDF ou Word (.docx)
                   </span>
@@ -1528,17 +1528,17 @@ export const SmartFlashcardsPage: React.FC = () => {
                   value={courseText}
                   onChange={(e) => setCourseText(e.target.value)}
                   placeholder="Collez ici le texte de votre cours, choisissez un cours de votre bibliothèque ou importez un fichier à gauche..."
-                  className="w-full p-4 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] text-xs sm:text-sm font-mono focus:outline-none focus:border-[#D96B43]"
+                  className="w-full p-4 rounded-xl bg-background dark:bg-stone-900 border border-border text-xs sm:text-sm font-mono focus:outline-none focus:border-primary"
                 />
               </div>
             </div>
 
-            <div className="flex justify-end pt-4 border-t border-[#EFEAE2]">
+            <div className="flex justify-end pt-4 border-t border-border">
               <button
                 type="button"
                 disabled={isGenerating}
                 onClick={handleGenerateSmartDeck}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#18181B] hover:bg-[#D96B43] text-white font-bold text-sm transition-colors shadow-sm"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground font-bold text-sm transition-colors shadow-sm"
               >
                 <Sparkles className="w-4 h-4" />
                 {isGenerating
@@ -1577,11 +1577,11 @@ export const SmartFlashcardsPage: React.FC = () => {
           )}
 
           {/* CARTE PRINCIPALE DAWJANG */}
-          <div className="w-full rounded-2xl bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 shadow-[0_10px_35px_rgba(24,24,27,0.05)] p-5 sm:p-8 transition-all">
+          <div className="w-full rounded-2xl bg-card border border-border dark:border-stone-800 shadow-[0_10px_35px_rgba(24,24,27,0.05)] p-5 sm:p-8 transition-all">
             {/* En-tête interne : Matière + Tags + Section chronologique du cours */}
-            <div className="flex items-center justify-between gap-2 mb-6 flex-wrap border-b border-[#EFEAE2] dark:border-stone-800 pb-3.5">
+            <div className="flex items-center justify-between gap-2 mb-6 flex-wrap border-b border-border dark:border-stone-800 pb-3.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#D96B43]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-primary">
                   <FolderOpen className="w-3.5 h-3.5" />
                   {currentCard.subjectTag || "HÉMATOLOGIE"}
                 </span>
@@ -1589,7 +1589,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                 {(currentCard.customTags || []).map((t, idx) => (
                   <span
                     key={idx}
-                    className="px-2 py-0.5 rounded-md bg-[#FAF8F5] dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-300"
+                    className="px-2 py-0.5 rounded-md bg-background dark:bg-stone-800 border border-border dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-300"
                   >
                     {t}
                   </span>
@@ -1615,21 +1615,21 @@ export const SmartFlashcardsPage: React.FC = () => {
                       onChange={(e) => setTagDraft(e.target.value)}
                       onBlur={() => setIsAddingTag(false)}
                       placeholder="Nom du tag..."
-                      className="px-2 py-0.5 rounded-md border border-[#D96B43] text-xs bg-transparent text-[#18181B] dark:text-stone-100 focus:outline-none"
+                      className="px-2 py-0.5 rounded-md border border-primary text-xs bg-transparent text-[#18181B] dark:text-stone-100 focus:outline-none"
                     />
                   </form>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setIsAddingTag(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#E6DCD0] dark:border-stone-700 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-[#FAF8F5] dark:hover:bg-stone-800 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border dark:border-stone-700 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-background dark:hover:bg-stone-800 transition-colors"
                   >
                     <Plus className="w-3 h-3" />
                     Ajouter des tags
                   </button>
                 )}
 
-                <span className="hidden md:inline-flex px-2.5 py-0.5 rounded-md bg-[#FAF8F5] dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 text-xs font-semibold text-[#18181B] dark:text-stone-200">
+                <span className="hidden md:inline-flex px-2.5 py-0.5 rounded-md bg-background dark:bg-stone-800 border border-border dark:border-stone-700 text-xs font-semibold text-[#18181B] dark:text-stone-200">
                   {currentCard.courseSection}
                 </span>
 
@@ -1666,7 +1666,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsReportModalOpen(true)}
-                  className="text-stone-400 hover:text-[#D96B43] p-1 transition-colors"
+                  className="text-stone-400 hover:text-primary p-1 transition-colors"
                   title="Signaler cette carte"
                 >
                   <Flag className="w-4 h-4" />
@@ -1682,7 +1682,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                 </h2>
 
                 {isFlipped ? (
-                  <div className="pt-6 border-t border-[#EFEAE2] max-w-2xl mx-auto text-left space-y-3 animate-in fade-in">
+                  <div className="pt-6 border-t border-border max-w-2xl mx-auto text-left space-y-3 animate-in fade-in">
                     <p className="text-sm sm:text-base text-stone-700 dark:text-stone-200 leading-relaxed">
                       {config.swapQuestionAnswer ? effectivePrompt : currentCard.answer}
                     </p>
@@ -1694,7 +1694,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                       triggerSound("click", config.soundEffects);
                       setIsFlipped(true);
                     }}
-                    className="text-sm font-bold text-[#D96B43] hover:underline"
+                    className="text-sm font-bold text-primary hover:underline"
                   >
                     Afficher la réponse complète
                   </button>
@@ -1710,7 +1710,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     className={`inline-flex items-center px-3 py-1 rounded-full text-[11px] font-mono font-bold uppercase tracking-wider ${
                       activeMcqChallenge.isCensure
                         ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-400/40"
-                        : "bg-[#D96B43]/15 text-[#C85A32] dark:text-[#E8845C] border border-[#D96B43]/30"
+                        : "bg-primary/15 text-primary border border-primary/30"
                     }`}
                   >
                     {activeMcqChallenge.instructionBadge}
@@ -1738,15 +1738,15 @@ export const SmartFlashcardsPage: React.FC = () => {
                             : showRed
                             ? "bg-rose-50/90 border-rose-400 text-rose-900"
                             : isChecked
-                            ? "bg-[#D96B43]/10 border-[#D96B43] text-[#18181B] dark:text-white shadow-xs"
-                            : "bg-white dark:bg-stone-900 border-[#E6DCD0] hover:border-[#D96B43]"
+                            ? "bg-primary/10 border-primary text-[#18181B] dark:text-white shadow-xs"
+                            : "bg-white dark:bg-stone-900 border-border hover:border-primary"
                         }`}
                       >
                         <div className="flex items-start gap-3">
                           <span
                             className={`w-6 h-6 rounded-md border flex items-center justify-center text-xs font-mono font-bold shrink-0 mt-0.5 ${
                               isChecked
-                                ? "bg-[#D96B43] border-[#D96B43] text-white"
+                                ? "bg-primary border-primary text-primary-foreground"
                                 : "border-stone-300 dark:border-stone-700 text-stone-500"
                             }`}
                           >
@@ -1775,7 +1775,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                       type="button"
                       disabled={pickedMcqIds.length === 0}
                       onClick={handleValidateMcqSelection}
-                      className="px-6 py-2.5 rounded-full bg-[#18181B] hover:bg-[#D96B43] disabled:opacity-40 text-white text-xs font-bold transition-colors shadow-xs"
+                      className="px-6 py-2.5 rounded-full bg-foreground text-background hover:bg-primary hover:text-primary-foreground disabled:opacity-40 text-xs font-bold transition-colors shadow-xs"
                     >
                       Valider ma sélection ({pickedMcqIds.length})
                     </button>
@@ -1812,7 +1812,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                             ? "bg-emerald-50/90 border-emerald-400 text-emerald-900"
                             : showRed
                             ? "bg-rose-50/90 border-rose-400 text-rose-900"
-                            : "bg-white dark:bg-stone-900 border-[#E6DCD0] hover:border-[#D96B43]"
+                            : "bg-white dark:bg-stone-900 border-border hover:border-primary"
                         }`}
                       >
                         <div className="flex items-center gap-3">
@@ -1837,7 +1837,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   <span
                     className={`inline-flex items-center justify-center min-w-[115px] px-3 py-1 mx-1 rounded-md border text-xs sm:text-sm font-semibold align-middle transition-all ${
                       !pickedWordBank
-                        ? "border-dashed border-[#D96B43] bg-[#FAF8F5] dark:bg-stone-800 text-[#D96B43]"
+                        ? "border-dashed border-primary bg-background dark:bg-stone-800 text-primary"
                         : evalState === "correct" || evalState === "partial" || pickedWordBank
                         ? "bg-emerald-100 border-emerald-500 text-emerald-800"
                         : "bg-rose-100 border-rose-400 text-rose-700"
@@ -1871,7 +1871,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                       <span
                         className={`inline-flex items-center justify-center min-w-[115px] px-3 py-1 mx-1 rounded-md border text-xs sm:text-sm font-semibold align-middle transition-all ${
                           !pickedSecondWordBank
-                            ? "border-dashed border-stone-400 bg-[#FAF8F5] dark:bg-stone-800 text-stone-400"
+                            ? "border-dashed border-stone-400 bg-background dark:bg-stone-800 text-stone-400"
                             : "bg-emerald-100 border-emerald-500 text-emerald-800"
                         }`}
                       >
@@ -1882,7 +1882,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   )}
                 </p>
 
-                <div className="flex flex-wrap items-center justify-center gap-3 pt-4 border-t border-[#EFEAE2] dark:border-stone-800">
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-4 border-t border-border dark:border-stone-800">
                   {wordBankChoices.map((word, idx) => {
                     const isPicked =
                       pickedWordBank === word || pickedSecondWordBank === word;
@@ -1898,7 +1898,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                       return (
                         <div
                           key={idx}
-                          className="h-9 w-28 rounded-lg bg-[#E6E2DC]/80 dark:bg-stone-800/70 border border-dashed border-[#D4C9BC] dark:border-stone-700"
+                          className="h-9 w-28 rounded-lg bg-[#E6E2DC]/80 dark:bg-stone-800/70 border border-dashed border-border dark:border-stone-700"
                         />
                       );
                     }
@@ -1914,7 +1914,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                             ? "bg-emerald-100 border-emerald-500 text-emerald-900 font-bold"
                             : wasWrong
                             ? "bg-rose-100/80 border-rose-300 text-rose-800 line-through opacity-65"
-                            : "bg-white dark:bg-stone-900 border-[#E6DCD0] dark:border-stone-700 hover:border-[#D96B43]"
+                            : "bg-white dark:bg-stone-900 border-border dark:border-stone-700 hover:border-primary"
                         }`}
                       >
                         {word}
@@ -1969,10 +1969,10 @@ export const SmartFlashcardsPage: React.FC = () => {
                         }}
                         className={`min-h-[165px] p-4 rounded-xl border-2 border-dashed transition-all duration-200 ${
                           isDragOverThis
-                            ? "border-[#D96B43] bg-[#D96B43]/10 scale-[1.01] shadow-md"
+                            ? "border-primary bg-primary/10 scale-[1.01] shadow-md"
                             : selectedCatItemId
-                            ? "border-[#D96B43]/70 bg-[#D96B43]/5 cursor-pointer"
-                            : "border-[#E6DCD0] dark:border-stone-700 bg-[#FAF8F5]/50"
+                            ? "border-primary/70 bg-primary/5 cursor-pointer"
+                            : "border-border dark:border-stone-700 bg-background/50"
                         }`}
                       >
                         <p className="text-xs sm:text-sm font-bold text-center text-[#18181B] dark:text-stone-200 mb-3.5">
@@ -2004,7 +2004,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                                 }}
                                 className={`inline-flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg border text-xs transition-all select-none ${
                                   evalState === "idle"
-                                    ? "bg-white dark:bg-stone-800 border-[#E6DCD0] text-[#18181B] dark:text-stone-100 shadow-sm cursor-grab"
+                                    ? "bg-white dark:bg-stone-800 border-border text-[#18181B] dark:text-stone-100 shadow-sm cursor-grab"
                                     : isRight
                                     ? "bg-emerald-50 border-emerald-400 text-emerald-800 font-semibold w-full"
                                     : "bg-rose-50 border-rose-300 text-rose-800 w-full"
@@ -2041,7 +2041,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   })}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-4 border-t border-[#EFEAE2]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-4 border-t border-border">
                   {shuffledCategorizeItems.map((item, idx) => {
                     const isPlaced = !!catPlacements[item.id];
                     const isSelected = selectedCatItemId === item.id;
@@ -2077,10 +2077,10 @@ export const SmartFlashcardsPage: React.FC = () => {
                         }
                         className={`px-3.5 py-2.5 rounded-lg border text-xs font-medium flex items-center gap-2 transition-all select-none cursor-grab active:cursor-grabbing ${
                           isBeingDragged
-                            ? "opacity-40 scale-95 border-[#D96B43]"
+                            ? "opacity-40 scale-95 border-primary"
                             : isSelected
-                            ? "border-[#D96B43] bg-[#D96B43]/10 text-[#C85A32] ring-2 ring-[#D96B43]/20"
-                            : "border-[#E6DCD0] bg-white dark:bg-stone-800 hover:border-[#D96B43] shadow-sm"
+                            ? "border-primary bg-primary/10 text-primary ring-2 ring-primary/20"
+                            : "border-border bg-white dark:bg-stone-800 hover:border-primary shadow-sm"
                         }`}
                       >
                         <span className="text-stone-400 font-mono font-bold shrink-0">
@@ -2106,7 +2106,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     onChange={(e) => setFillBlankText(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleVerifyFillBlank()}
                     placeholder="Terme 1..."
-                    className="inline-block px-3 py-1 mx-1 rounded-lg border-2 border-[#D96B43] bg-[#FAF8F5] dark:bg-stone-900 text-sm font-semibold focus:outline-none"
+                    className="inline-block px-3 py-1 mx-1 rounded-lg border-2 border-primary bg-background dark:bg-stone-900 text-sm font-semibold focus:outline-none"
                   />{" "}
                   {activeClozeChallenge.sentenceMiddle}
                   {activeClozeChallenge.hasSecondBlank && (
@@ -2119,7 +2119,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                         onChange={(e) => setFillSecondBlankText(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && handleVerifyFillBlank()}
                         placeholder="Terme 2..."
-                        className="inline-block px-3 py-1 mx-1 rounded-lg border-2 border-[#D96B43] bg-[#FAF8F5] dark:bg-stone-900 text-sm font-semibold focus:outline-none"
+                        className="inline-block px-3 py-1 mx-1 rounded-lg border-2 border-primary bg-background dark:bg-stone-900 text-sm font-semibold focus:outline-none"
                       />{" "}
                       {activeClozeChallenge.sentenceAfter}
                     </>
@@ -2160,11 +2160,11 @@ export const SmartFlashcardsPage: React.FC = () => {
                             isDone
                               ? "bg-emerald-50 border-emerald-400 text-emerald-800"
                               : isSelected
-                              ? "border-[#D96B43] bg-[#D96B43]/10"
-                              : "border-[#E6DCD0] hover:border-[#D96B43]/50"
+                              ? "border-primary bg-primary/10"
+                              : "border-border hover:border-primary/50"
                           }`}
                         >
-                          <span className="font-mono text-xs font-bold text-[#D96B43] shrink-0 mt-0.5">
+                          <span className="font-mono text-xs font-bold text-primary shrink-0 mt-0.5">
                             {idx + 1}.
                           </span>
                           <span>{p.left}</span>
@@ -2207,7 +2207,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                           className={`w-full text-left p-3.5 rounded-xl border text-xs sm:text-sm transition-all flex items-start gap-2.5 ${
                             isTaken
                               ? "bg-emerald-50 border-emerald-400 text-emerald-800"
-                              : "border-[#E6DCD0] hover:border-[#D96B43]"
+                              : "border-border hover:border-primary"
                           }`}
                         >
                           <span className="font-mono text-xs font-bold text-stone-500 shrink-0 mt-0.5">
@@ -2234,7 +2234,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   value={openAnswerText}
                   onChange={(e) => setOpenAnswerText(e.target.value)}
                   placeholder="Rédigez votre réponse analytique et clinique..."
-                  className="w-full p-3.5 rounded-xl border border-[#E6DCD0] bg-[#FAF8F5] text-sm focus:outline-none focus:border-[#D96B43]"
+                  className="w-full p-3.5 rounded-xl border border-border bg-background text-sm focus:outline-none focus:border-primary"
                 />
                 {evalState === "idle" && (
                   <div className="flex justify-end">
@@ -2281,7 +2281,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   delay: "en 3 jours",
                   icon: Laugh,
                   status: "correct" as const,
-                  bg: "bg-[#EFECE6] hover:bg-[#E5DFD5] text-[#18181B]",
+                  bg: "bg-secondary hover:bg-secondary text-[#18181B]",
                 },
               ].map((rate) => {
                 const IconComp = rate.icon;
@@ -2315,19 +2315,19 @@ export const SmartFlashcardsPage: React.FC = () => {
               <div className="flex items-center gap-1.5 flex-wrap">
                 {currentModality === "categorize" && (
                   <>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
                       1
                     </kbd>
                     <span>-</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
                       4
                     </kbd>
                     <span>pour sélectionner l'élément,</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
                       A
                     </kbd>
                     <span>-</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
                       B
                     </kbd>
                     <span>pour sélectionner une catégorie</span>
@@ -2335,11 +2335,11 @@ export const SmartFlashcardsPage: React.FC = () => {
                 )}
                 {currentModality === "true_false" && (
                   <>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
                       A
                     </kbd>
                     <span>(Vrai) ou</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
                       B
                     </kbd>
                     <span>(Faux) pour répondre</span>
@@ -2347,11 +2347,11 @@ export const SmartFlashcardsPage: React.FC = () => {
                 )}
                 {(currentModality === "multiple_choice" || currentModality === "word_bank") && (
                   <>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
                       1
                     </kbd>
                     <span>-</span>
-                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
+                    <kbd className="px-1.5 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300">
                       4
                     </kbd>
                     <span>pour répondre</span>
@@ -2360,7 +2360,7 @@ export const SmartFlashcardsPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-1.5">
-                <kbd className="px-2 py-0.5 bg-white dark:bg-stone-800 border border-[#E6DCD0] dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
+                <kbd className="px-2 py-0.5 bg-white dark:bg-stone-800 border border-border dark:border-stone-700 rounded text-[10px] font-mono font-semibold text-stone-700 dark:text-stone-300 shadow-2xs">
                   Enter
                 </kbd>
                 <span>poursuivre</span>
@@ -2370,8 +2370,8 @@ export const SmartFlashcardsPage: React.FC = () => {
 
           {/* Explication plus approfondie */}
           {showDeepDive && evalState !== "idle" && (
-            <div className="w-full mt-6 bg-white dark:bg-[#1C1917] rounded-2xl border border-[#E6DCD0] p-5 sm:p-7 shadow-md space-y-5 animate-in fade-in">
-              <p className="text-xs font-mono font-bold uppercase tracking-wider text-center text-[#D96B43]">
+            <div className="w-full mt-6 bg-card rounded-2xl border border-border p-5 sm:p-7 shadow-md space-y-5 animate-in fade-in">
+              <p className="text-xs font-mono font-bold uppercase tracking-wider text-center text-primary">
                 Explication plus approfondie • {currentCard.courseSection}
               </p>
 
@@ -2407,7 +2407,7 @@ export const SmartFlashcardsPage: React.FC = () => {
       ==================================================================== */}
       {viewMode === "arena" && evalState !== "idle" && (
         <footer
-          className={`w-full bg-white dark:bg-[#1C1917] border-t-2 px-4 sm:px-8 py-4 shadow-[0_-10px_30px_rgba(0,0,0,0.04)] animate-in slide-in-from-bottom-4 ${
+          className={`w-full bg-card border-t-2 px-4 sm:px-8 py-4 shadow-[0_-10px_30px_rgba(0,0,0,0.04)] animate-in slide-in-from-bottom-4 ${
             evalState === "correct"
               ? "border-emerald-500"
               : evalState === "partial"
@@ -2440,7 +2440,7 @@ export const SmartFlashcardsPage: React.FC = () => {
             </div>
 
             {evalState === "incorrect" && (
-              <div className="pl-3 border-l-2 border-[#E6DCD0] text-xs sm:text-sm space-y-1">
+              <div className="pl-3 border-l-2 border-border text-xs sm:text-sm space-y-1">
                 <p className="font-bold text-stone-700 text-xs">Réponse attendue</p>
                 <p className="text-stone-600">{currentCard.deepDive.expectedSummary}</p>
               </div>
@@ -2450,7 +2450,7 @@ export const SmartFlashcardsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowDeepDive((prev) => !prev)}
-                className="px-5 py-2.5 rounded-full border border-[#E6DCD0] text-xs sm:text-sm font-semibold hover:bg-[#FAF8F5]"
+                className="px-5 py-2.5 rounded-full border border-border text-xs sm:text-sm font-semibold hover:bg-background"
               >
                 {showDeepDive ? "Masquer" : "Expliquer"}
               </button>
@@ -2458,7 +2458,7 @@ export const SmartFlashcardsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleContinue}
-                className="px-10 sm:px-14 py-2.5 rounded-full bg-[#18181B] hover:bg-[#D96B43] text-white text-xs sm:text-sm font-semibold transition-all"
+                className="px-10 sm:px-14 py-2.5 rounded-full bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs sm:text-sm font-semibold transition-all"
               >
                 {stepIdx + 1 < activeQueue.length
                   ? "Continuer"
@@ -2474,8 +2474,8 @@ export const SmartFlashcardsPage: React.FC = () => {
       ==================================================================== */}
       {isSettingsOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 w-full max-w-xl rounded-2xl shadow-2xl p-6 sm:p-7 max-h-[90vh] overflow-y-auto space-y-6">
-            <div className="flex items-center justify-between border-b border-[#EFEAE2] dark:border-stone-800 pb-4">
+          <div className="bg-card border border-border dark:border-stone-800 w-full max-w-xl rounded-2xl shadow-2xl p-6 sm:p-7 max-h-[90vh] overflow-y-auto space-y-6">
+            <div className="flex items-center justify-between border-b border-border dark:border-stone-800 pb-4">
               <h2 className="font-serif text-xl font-bold text-[#18181B] dark:text-stone-100">
                 Paramètres
               </h2>
@@ -2501,8 +2501,8 @@ export const SmartFlashcardsPage: React.FC = () => {
                   }
                   className={`p-3.5 rounded-xl border text-left transition-all ${
                     config.engineMode === "fluid"
-                      ? "border-[#D96B43] bg-[#D96B43]/10 shadow-sm"
-                      : "border-[#E6DCD0] dark:border-stone-700 bg-[#FAF8F5]/50 dark:bg-stone-900/40 hover:border-stone-400"
+                      ? "border-primary bg-primary/10 shadow-sm"
+                      : "border-border dark:border-stone-700 bg-background/50 dark:bg-stone-900/40 hover:border-stone-400"
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1.5">
@@ -2512,7 +2512,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     <span
                       className={`w-4 h-4 rounded-full border flex items-center justify-center ${
                         config.engineMode === "fluid"
-                          ? "border-[#D96B43] bg-[#D96B43]"
+                          ? "border-primary bg-primary"
                           : "border-stone-400"
                       }`}
                     >
@@ -2536,8 +2536,8 @@ export const SmartFlashcardsPage: React.FC = () => {
                   }
                   className={`p-3.5 rounded-xl border text-left transition-all ${
                     config.engineMode === "spaced_repetition"
-                      ? "border-[#D96B43] bg-[#D96B43]/10 shadow-sm"
-                      : "border-[#E6DCD0] dark:border-stone-700 bg-[#FAF8F5]/50 dark:bg-stone-900/40 hover:border-stone-400"
+                      ? "border-primary bg-primary/10 shadow-sm"
+                      : "border-border dark:border-stone-700 bg-background/50 dark:bg-stone-900/40 hover:border-stone-400"
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1.5">
@@ -2547,7 +2547,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     <span
                       className={`w-4 h-4 rounded-full border flex items-center justify-center ${
                         config.engineMode === "spaced_repetition"
-                          ? "border-[#D96B43] bg-[#D96B43]"
+                          ? "border-primary bg-primary"
                           : "border-stone-400"
                       }`}
                     >
@@ -2564,7 +2564,7 @@ export const SmartFlashcardsPage: React.FC = () => {
             </div>
 
             {/* 2. ACCORDÉON TYPES DE QUESTIONS (8 MODES) */}
-            <div className="rounded-xl border border-[#E6DCD0] dark:border-stone-800 bg-[#FAF8F5]/60 dark:bg-stone-900/40 overflow-hidden">
+            <div className="rounded-xl border border-border dark:border-stone-800 bg-background/60 dark:bg-stone-900/40 overflow-hidden">
               <div
                 role="button"
                 tabIndex={0}
@@ -2587,7 +2587,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     <span className="text-xs sm:text-sm font-bold text-[#18181B] dark:text-stone-100">
                       Types de questions
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#D96B43]/15 text-[#C85A32] dark:text-[#E8845C] text-[10px] font-mono font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-mono font-bold">
                       {config.enabledModalities.length}/8
                     </span>
                   </div>
@@ -2611,16 +2611,16 @@ export const SmartFlashcardsPage: React.FC = () => {
                       enabledModalities: MODALITY_METADATA.map((m) => m.id),
                     }));
                   }}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-[#D96B43] hover:bg-[#D96B43]/10 transition-colors shrink-0"
+                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-primary hover:bg-primary/10 transition-colors shrink-0"
                 >
                   Réinitialiser
                 </button>
               </div>
 
               {isModalitiesExpanded && (
-                <div className="p-3.5 pt-1 space-y-3 border-t border-[#EFEAE2] dark:border-stone-800">
-                  <div className="px-3 py-2 rounded-lg bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800 text-[11px] text-stone-600 dark:text-stone-400 flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-[#D96B43] shrink-0" />
+                <div className="p-3.5 pt-1 space-y-3 border-t border-border dark:border-stone-800">
+                  <div className="px-3 py-2 rounded-lg bg-background dark:bg-stone-900 border border-border dark:border-stone-800 text-[11px] text-stone-600 dark:text-stone-400 flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
                     <span>
                       Des types de questions plus variés pour une meilleure ancrage mnésique et clinique.
                     </span>
@@ -2649,8 +2649,8 @@ export const SmartFlashcardsPage: React.FC = () => {
                           }}
                           className={`p-2.5 rounded-xl border text-left transition-all ${
                             isActive
-                              ? "border-[#D96B43] bg-white dark:bg-stone-800 text-[#18181B] dark:text-stone-100 shadow-xs"
-                              : "border-[#E6DCD0] dark:border-stone-800 bg-stone-100/60 dark:bg-stone-900 text-stone-400 opacity-60"
+                              ? "border-primary bg-white dark:bg-stone-800 text-[#18181B] dark:text-stone-100 shadow-xs"
+                              : "border-border dark:border-stone-800 bg-stone-100/60 dark:bg-stone-900 text-stone-400 opacity-60"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
@@ -2658,7 +2658,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                               {m.label}
                             </span>
                             {isActive && (
-                              <Check className="w-3.5 h-3.5 text-[#D96B43] shrink-0" />
+                              <Check className="w-3.5 h-3.5 text-primary shrink-0" />
                             )}
                           </div>
                           <span className="text-[10px] text-stone-500 dark:text-stone-400 block truncate mt-0.5">
@@ -2678,7 +2678,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                 <label className="text-xs font-medium text-stone-600 dark:text-stone-400">
                   Flashcards par cycle
                 </label>
-                <div className="h-11 rounded-xl border border-[#E6DCD0] dark:border-stone-800 flex items-center justify-between px-4 bg-white dark:bg-stone-900">
+                <div className="h-11 rounded-xl border border-border dark:border-stone-800 flex items-center justify-between px-4 bg-white dark:bg-stone-900">
                   <button
                     type="button"
                     onClick={() =>
@@ -2719,7 +2719,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                   onChange={(e) =>
                     setConfig((c) => ({ ...c, sortBy: e.target.value as any }))
                   }
-                  className="w-full h-11 rounded-xl border border-[#E6DCD0] dark:border-stone-800 bg-white dark:bg-stone-900 px-3 text-xs sm:text-sm font-medium focus:outline-none focus:border-[#D96B43]"
+                  className="w-full h-11 rounded-xl border border-border dark:border-stone-800 bg-white dark:bg-stone-900 px-3 text-xs sm:text-sm font-medium focus:outline-none focus:border-primary"
                 >
                   <option value="chronological_course">
                     Ordre chronologique (De l'intro à la conclusion)
@@ -2733,7 +2733,7 @@ export const SmartFlashcardsPage: React.FC = () => {
             {/* 4. NOMBRE DE COUPS AUTORISÉS */}
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-stone-600 dark:text-stone-400 flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5 text-[#D96B43]" />
+                <Shield className="w-3.5 h-3.5 text-primary" />
                 Nombre de coups autorisés par carte
               </label>
               <div className="grid grid-cols-3 gap-2.5">
@@ -2744,8 +2744,8 @@ export const SmartFlashcardsPage: React.FC = () => {
                     onClick={() => setConfig((c) => ({ ...c, maxMovesPerCard: m }))}
                     className={`h-10 rounded-xl border-2 text-xs font-bold transition-all ${
                       config.maxMovesPerCard === m
-                        ? "border-[#D96B43] bg-[#D96B43]/10 text-[#C85A32] dark:text-[#E8845C]"
-                        : "border-[#E6DCD0] dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:border-stone-400"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:border-stone-400"
                     }`}
                   >
                     {m} {m > 1 ? "coups" : "coup"}
@@ -2756,7 +2756,7 @@ export const SmartFlashcardsPage: React.FC = () => {
 
             {/* 5. SWITCHES ROTATION & EFFETS SONORES */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800">
+              <div className="flex items-center justify-between p-3.5 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800">
                 <div className="pr-3">
                   <p className="text-xs sm:text-sm font-bold text-[#18181B] dark:text-stone-100">
                     Rotation des formes & Escalade de difficulté
@@ -2774,7 +2774,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     }))
                   }
                   className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
-                    config.difficultyEscalation ? "bg-[#D96B43]" : "bg-stone-300 dark:bg-stone-700"
+                    config.difficultyEscalation ? "bg-primary" : "bg-stone-300 dark:bg-stone-700"
                   }`}
                 >
                   <div
@@ -2785,7 +2785,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                 </button>
               </div>
 
-              <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800">
+              <div className="flex items-center justify-between p-3.5 rounded-xl bg-background dark:bg-stone-900 border border-border dark:border-stone-800">
                 <div className="pr-3">
                   <p className="text-xs sm:text-sm font-bold text-[#18181B] dark:text-stone-100">
                     Effets sonores
@@ -2803,7 +2803,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     }))
                   }
                   className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
-                    config.soundEffects ? "bg-[#D96B43]" : "bg-stone-300 dark:bg-stone-700"
+                    config.soundEffects ? "bg-primary" : "bg-stone-300 dark:bg-stone-700"
                   }`}
                 >
                   <div
@@ -2821,7 +2821,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                 setIsSettingsOpen(false);
                 resetCardInteraction();
               }}
-              className="w-full py-3.5 rounded-full bg-[#18181B] dark:bg-stone-100 hover:bg-[#D96B43] dark:hover:bg-[#D96B43] text-white dark:text-[#18181B] dark:hover:text-white text-sm font-bold transition-colors shadow-sm"
+              className="w-full py-3.5 rounded-full bg-foreground hover:bg-primary text-primary-foreground dark:text-[#18181B] dark:hover:text-primary-foreground text-sm font-bold transition-colors shadow-sm"
             >
               Enregistrer
             </button>
@@ -2834,10 +2834,10 @@ export const SmartFlashcardsPage: React.FC = () => {
       ==================================================================== */}
       {isExitModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1C1917] border border-[#E6DCD0] dark:border-stone-800 w-full max-w-md rounded-2xl shadow-2xl p-6 sm:p-7 text-center space-y-5">
+          <div className="bg-card border border-border dark:border-stone-800 w-full max-w-md rounded-2xl shadow-2xl p-6 sm:p-7 text-center space-y-5">
             {/* Badge de série */}
-            <div className="mx-auto w-20 h-24 rounded-full bg-[#FAF8F5] dark:bg-stone-900 border border-[#E6DCD0] dark:border-stone-800 flex flex-col items-center justify-center shadow-xs">
-              <Flame className="w-8 h-8 text-[#D96B43] mb-0.5 animate-pulse" />
+            <div className="mx-auto w-20 h-24 rounded-full bg-background dark:bg-stone-900 border border-border dark:border-stone-800 flex flex-col items-center justify-center shadow-xs">
+              <Flame className="w-8 h-8 text-primary mb-0.5 animate-pulse" />
               <span className="text-3xl font-extrabold text-[#18181B] dark:text-stone-100">
                 {streakDays}
               </span>
@@ -2865,16 +2865,16 @@ export const SmartFlashcardsPage: React.FC = () => {
                     <div
                       className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
                         item.today
-                          ? "border-2 border-dashed border-[#D96B43] bg-[#D96B43]/15 text-[#C85A32]"
+                          ? "border-2 border-dashed border-primary bg-primary/15 text-primary"
                           : item.done
-                          ? "bg-[#D96B43] text-white"
+                          ? "bg-primary text-primary-foreground"
                           : "bg-stone-100 dark:bg-stone-800 text-stone-400"
                       }`}
                     >
                       {item.done ? (
                         <Flame className="w-4 h-4 fill-current" />
                       ) : item.today ? (
-                        <span className="w-2 h-2 rounded-full bg-[#D96B43]" />
+                        <span className="w-2 h-2 rounded-full bg-primary" />
                       ) : (
                         <span className="text-[10px] font-mono">II</span>
                       )}
@@ -2894,7 +2894,7 @@ export const SmartFlashcardsPage: React.FC = () => {
               </div>
               <div className="w-full h-2 rounded-full bg-stone-100 dark:bg-stone-800 overflow-hidden">
                 <div
-                  className="h-full bg-[#D96B43] transition-all duration-300"
+                  className="h-full bg-primary transition-all duration-300"
                   style={{
                     width: `${
                       activeQueue.length > 0
@@ -2927,7 +2927,7 @@ export const SmartFlashcardsPage: React.FC = () => {
                     localStorage.setItem("dawjang_skip_smart_exit_modal", String(val));
                   }
                 }}
-                className="w-4 h-4 rounded border-[#E6DCD0] text-[#D96B43] focus:ring-[#D96B43]"
+                className="w-4 h-4 rounded border-border text-primary focus:ring-primary"
               />
               <span>Ne plus me demander avant de quitter</span>
             </label>
@@ -2936,14 +2936,14 @@ export const SmartFlashcardsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleConfirmExitPage}
-                className="py-3 px-4 rounded-full border border-[#E6DCD0] dark:border-stone-700 text-xs font-semibold text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+                className="py-3 px-4 rounded-full border border-border text-xs font-semibold text-foreground hover:bg-secondary transition-colors"
               >
                 Quitter la session
               </button>
               <button
                 type="button"
                 onClick={() => setIsExitModalOpen(false)}
-                className="py-3 px-4 rounded-full bg-[#18181B] dark:bg-stone-100 hover:bg-[#D96B43] dark:hover:bg-[#D96B43] text-white dark:text-[#18181B] dark:hover:text-white text-xs font-semibold transition-colors shadow-sm"
+                className="py-3 px-4 rounded-full bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs font-semibold transition-colors shadow-sm"
               >
                 Poursuivre l'apprentissage
               </button>

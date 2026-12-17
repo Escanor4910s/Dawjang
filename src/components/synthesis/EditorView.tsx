@@ -1,5 +1,5 @@
 // src/components/synthesis/EditorView.tsx
-import React, { useRef, useState, useEffect, useMemo } from "react";
+import React, { useRef, useState, useEffect, useMemo, useCallback } from "react";
 import {
   ArrowLeft,
   Bold,
@@ -10,7 +10,6 @@ import {
   Copy,
   Download,
   FileDown,
-  FileCode2,
   Columns2,
   Eye,
   GraduationCap,
@@ -18,18 +17,24 @@ import {
   ListTree,
   ZoomIn,
   ZoomOut,
-  RotateCcw,
   PenLine,
   AlertTriangle,
   CheckCircle2,
   Stethoscope,
-  Sparkles,
+  MoreHorizontal,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cleanAndStructureMarkdown } from "@/utils/formatters";
-import { DOCTRINE_STYLES, DOCTRINE_LABELS } from "@/config/doctrineConfig";
+import { DOCTRINE_LABELS } from "@/config/doctrineConfig";
 import { DoctrineRenderer } from "@/components/synthesis/DoctrineRenderer";
 import { HarvardEditor, HarvardRenderer } from "@/components/synthesis/HarvardEditor";
 import { ArvaEditor } from "@/components/synthesis/ArvaEditor";
@@ -43,7 +48,9 @@ import { useNavigate } from "react-router-dom";
 import { ObjectiveExamSummaryView } from "@/components/MedicalSummaryCard";
 import { tryParseObjectiveExamData } from "@/lib/objectiveExamEngine";
 import { exportArgonSummaryToPDF } from "@/utils/argonPdfExport";
-import { toast } from "sonner";
+import { notify } from "@/lib/notificationHub";
+import { estimateReadingMinutes } from "@/lib/studioLibraryHelpers";
+import { cn } from "@/lib/utils";
 
 export interface EditorSummaryItem {
   id: string;
@@ -58,7 +65,11 @@ export interface EditorSummaryItem {
 interface EditorViewProps {
   summary: EditorSummaryItem;
   onBack: () => void;
-  onSave: (updatedHtml: string, updatedTitle: string) => void;
+  onSave: (
+    updatedHtml: string,
+    updatedTitle: string,
+    options?: { silent?: boolean }
+  ) => void;
   onExportPDF: () => void;
   onExportWord: () => void;
   onRecalibrate?: () => void;
@@ -81,12 +92,17 @@ export const EditorView: React.FC<EditorViewProps> = ({
   onRecalibrate,
 }) => {
   const directTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const sheetContainerRef = useRef<HTMLDivElement>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{ content: string; title: string } | null>(null);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+
   const [title, setTitle] = useState(summary.title);
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [copied, setCopied] = useState(false);
   const [displayMode, setDisplayMode] = useState<EditorDisplayMode>("formatted");
   const [showOutline, setShowOutline] = useState(false);
+  const [showAnnotateBar, setShowAnnotateBar] = useState(false);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
   const navigate = useNavigate();
 
@@ -130,17 +146,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
       return "world_number_one";
     }
     return "objectives_verbatim";
-  }, [summary.doctrineLabel, markdownSource, parsedDriveData]);
-
-  const activeStyle =
-    DOCTRINE_STYLES[activeDoctrineKey] || DOCTRINE_STYLES.objectives_verbatim;
+  }, [summary.doctrineLabel, parsedDriveData]);
 
   const [wordCount, setWordCount] = useState(() => {
     const plain = normalizedInitialMarkdown.replace(/[#*`>|]/g, " ");
     return Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length);
   });
 
-  // Extraction automatique du sommaire (sections ## ou ===)
+  // Extraction automatique du sommaire (sections ##)
   const sectionHeadings = useMemo(() => {
     const normalized = normalizeArgonAndObjectivesMarkdown(markdownSource);
     const matches = Array.from(normalized.matchAll(/^##\s+(.+)$/gm));
@@ -157,12 +170,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
         return;
       }
 
-      const cleanTitle = rawTitle
-        .replace(/^(?:OBJECTIF\s*\d+\s*[:.\-–—]?\s*)/i, (match) => match)
-        .replace(/^\d+\.\s*/, "")
-        .trim();
-
-      const dedupKey = String(cleanTitle || "")
+      const cleanTitle = rawTitle.replace(/^\d+\.\s*/, "").trim();
+      const dedupKey = cleanTitle
         .toLowerCase()
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
@@ -172,7 +181,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       if (seen.has(dedupKey) || cleanTitle.length < 3) return;
       seen.add(dedupKey);
 
-      const slug = String(rawTitle || "")
+      const slug = rawTitle
         .toLowerCase()
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
@@ -197,49 +206,90 @@ export const EditorView: React.FC<EditorViewProps> = ({
     }
   };
 
+  // Ne réinitialise l'état interne que si on ouvre une autre synthèse (évite de casser le curseur pendant la frappe)
+  const loadedSummaryIdRef = useRef<string>(summary.id);
   useEffect(() => {
-    const cleaned = normalizeArgonAndObjectivesMarkdown(
-       sanitizeAndFormatForDawJang(cleanAndStructureMarkdown(summary.htmlContent))
-    );
-    setMarkdownSource(cleaned);
-    setTitle(summary.title);
-    const plain = cleaned.replace(/[#*`>|]/g, " ");
-    setWordCount(Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length));
+    if (loadedSummaryIdRef.current !== summary.id) {
+      loadedSummaryIdRef.current = summary.id;
+      const cleaned = normalizeArgonAndObjectivesMarkdown(
+        sanitizeAndFormatForDawJang(cleanAndStructureMarkdown(summary.htmlContent))
+      );
+      setMarkdownSource(cleaned);
+      setTitle(summary.title);
+      const plain = cleaned.replace(/[#*`>|]/g, " ");
+      setWordCount(Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length));
+    }
   }, [summary.id, summary.htmlContent, summary.title]);
 
-  const triggerSave = (newContent: string, newTitle: string) => {
+  // Sauvegarde immédiate des changements en attente (ex. fin d'édition ou unmount)
+  const flushPendingSave = useCallback((silent = true) => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (pending) {
+      pendingSaveRef.current = null;
+      onSaveRef.current(pending.content, pending.title, { silent });
+      setSaveState("saved");
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPendingSave(true);
+    };
+  }, [flushPendingSave]);
+
+  // Autosave avec debounce 850ms : zéro spam de notifications ou de requêtes DB à chaque touche
+  const scheduleAutoSave = useCallback((newContent: string, newTitle: string) => {
     setSaveState("saving");
-    const plain = newContent
-      .replace(/<[^>]*>/g, " ")
-      .replace(/[#*`>|]/g, " ");
-    const count = Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length);
-    setWordCount(count);
-    onSave(newContent, newTitle);
-    setTimeout(() => setSaveState("saved"), 400);
-  };
+    const plain = newContent.replace(/<[^>]*>/g, " ").replace(/[#*`>|]/g, " ");
+    setWordCount(Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length));
+
+    pendingSaveRef.current = { content: newContent, title: newTitle };
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      const pending = pendingSaveRef.current;
+      if (!pending) return;
+      pendingSaveRef.current = null;
+      onSaveRef.current(pending.content, pending.title, { silent: true });
+      setSaveState("saved");
+    }, 850);
+  }, []);
 
   const handleMarkdownChange = (nextMd: string) => {
     setMarkdownSource(nextMd);
-    triggerSave(nextMd, title);
+    scheduleAutoSave(nextMd, title);
   };
 
-  /**
-   * Applique une mise en forme (Gras **...**, Italique *...*, Surlignage ==...==, Encadrés)
-   * soit dans l'éditeur actif (direct_edit / split / markdown),
-   * soit directement sur le texte sélectionné dans la feuille de lecture ("formatted") !
-   */
+  const handleTitleChange = (nextTitle: string) => {
+    setTitle(nextTitle);
+    scheduleAutoSave(markdownSource, nextTitle);
+  };
+
+  const switchDisplayMode = (nextMode: EditorDisplayMode) => {
+    flushPendingSave(true);
+    setDisplayMode(nextMode);
+  };
+
   const applyFormattingToSelection = (
     prefix: string,
     suffix: string,
     placeholder: string
   ) => {
-    // Cas 1 : Un textarea d'édition est visible (direct_edit, split, markdown)
     const activeEl = document.activeElement as HTMLTextAreaElement | null;
     const textarea =
       (activeEl && activeEl.tagName === "TEXTAREA" ? activeEl : null) ||
       directTextareaRef.current;
 
-    if (textarea && (displayMode === "direct_edit" || displayMode === "split" || displayMode === "markdown")) {
+    if (
+      textarea &&
+      (displayMode === "direct_edit" || displayMode === "split" || displayMode === "markdown")
+    ) {
       const start = textarea.selectionStart ?? 0;
       const end = textarea.selectionEnd ?? 0;
       const selected = markdownSource.slice(start, end) || placeholder;
@@ -260,7 +310,6 @@ export const EditorView: React.FC<EditorViewProps> = ({
       return;
     }
 
-    // Cas 2 : L'étudiant est en mode Lecture ("formatted") et a sélectionné un mot/passage à l'écran
     const windowSel = window.getSelection();
     const selectedText = windowSel ? windowSel.toString().trim() : "";
 
@@ -275,19 +324,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
           markdownSource.slice(idx + selectedText.length);
         handleMarkdownChange(updated);
         windowSel?.removeAllRanges();
-        toast.success("Mise en forme appliquée et sauvegardée");
         return;
       }
     }
 
-    // Cas 3 : Aucune sélection trouvée en mode Lecture -> basculer en Édition Directe et insérer
-    setDisplayMode("direct_edit");
-    toast.info("Mode Édition Directe activé — sélectionnez le texte à formater.");
+    switchDisplayMode("direct_edit");
+    notify.info(
+      "Mode édition activé",
+      "Sélectionnez un passage pour appliquer la mise en forme."
+    );
   };
 
   const insertClinicalBlock = (blockTemplate: string) => {
     const textarea = directTextareaRef.current;
-    if (textarea && (displayMode === "direct_edit" || displayMode === "split" || displayMode === "markdown")) {
+    if (
+      textarea &&
+      (displayMode === "direct_edit" || displayMode === "split" || displayMode === "markdown")
+    ) {
       const start = textarea.selectionStart ?? markdownSource.length;
       const end = textarea.selectionEnd ?? markdownSource.length;
       const selected = markdownSource.slice(start, end).trim();
@@ -304,11 +357,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
         "\n\n" +
         markdownSource.slice(end);
       handleMarkdownChange(updated);
-      toast.success("Encadré clinique inséré à la position du curseur");
       return;
     }
 
-    // Si un texte est sélectionné en mode Lecture ("formatted"), l'encadrer directement
     const windowSel = window.getSelection();
     const selectedText = windowSel ? windowSel.toString().trim() : "";
     const labelMatch = blockTemplate.match(/^\[\s*([^:]+):/);
@@ -322,30 +373,32 @@ export const EditorView: React.FC<EditorViewProps> = ({
           markdownSource.slice(idx + selectedText.length);
         handleMarkdownChange(updated);
         windowSel?.removeAllRanges();
-        toast.success(`Passage converti en encadré « ${labelMatch[1].trim()} »`);
         return;
       }
     }
 
-    // Sinon, ouvrir le mode Édition Directe pour que l'utilisateur rédige son encadré à l'endroit voulu
-    setDisplayMode("direct_edit");
-    toast.info("Mode Édition Directe activé — placez votre curseur ou sélectionnez une phrase pour l'encadrer.");
+    switchDisplayMode("direct_edit");
+    notify.info(
+      "Mode édition activé",
+      "Placez le curseur à l'endroit souhaité pour insérer l'encadré."
+    );
   };
 
-  const handleZoomOut = () =>
-    setZoomPercent((prev) => Math.max(80, prev - 10));
-  const handleZoomIn = () =>
-    setZoomPercent((prev) => Math.min(150, prev + 10));
-  const handleZoomReset = () => setZoomPercent(100);
-
-  const handleCopyPlain = () => {
-    navigator.clipboard.writeText(markdownSource || "");
-    setCopied(true);
-    toast.success("Contenu copié dans le presse-papiers");
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyPlain = async () => {
+    try {
+      await navigator.clipboard.writeText(markdownSource || "");
+      setCopied(true);
+      notify.success("Copié", "Le texte de la synthèse a été copié.", {
+        category: "study",
+      });
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      notify.error("Copie impossible", "Accès au presse-papiers refusé.");
+    }
   };
 
   const handlePrimaryPdfExport = () => {
+    flushPendingSave(true);
     const isArgonOrObjectives =
       activeDoctrineKey === "drive_objective_strategy" ||
       activeDoctrineKey === "objectives_verbatim" ||
@@ -362,568 +415,542 @@ export const EditorView: React.FC<EditorViewProps> = ({
             ? "objectives_audit"
             : "objectives_only",
       });
-      toast.success("Export PDF Argon généré avec succès");
+      notify.success("PDF téléchargé", `« ${title || summary.title} » exporté.`, {
+        category: "study",
+      });
     } else {
       onExportPDF();
     }
   };
 
-  const readingTimeMin = Math.max(1, Math.ceil(wordCount / 200));
+  const readingTimeMin = estimateReadingMinutes(wordCount);
+  const showFormattingStrip =
+    displayMode === "direct_edit" || displayMode === "split" || showAnnotateBar;
+
+  const renderDocumentBody = () => {
+    if (activeDoctrineKey === "drive_objective_strategy" && parsedDriveData) {
+      return (
+        <ObjectiveExamSummaryView
+          data={parsedDriveData}
+          onExportPDF={handlePrimaryPdfExport}
+          onLaunchQCM={(qcmList) => {
+            navigate("/quiz", {
+              state: { targetedQcm: qcmList, subject: summary.subject },
+            });
+          }}
+        />
+      );
+    }
+    if (
+      activeDoctrineKey === "objectives_verbatim" ||
+      activeDoctrineKey === "drive_objective_strategy"
+    ) {
+      return <ObjectivesRenderer markdown={markdownSource} />;
+    }
+    if (activeDoctrineKey === "harvard_method") {
+      return <HarvardRenderer markdown={markdownSource} />;
+    }
+    if (activeDoctrineKey === "arva") {
+      return <ArvaRenderer markdown={markdownSource} />;
+    }
+    return <DoctrineRenderer markdown={markdownSource} doctrine={activeDoctrineKey} />;
+  };
 
   return (
-    <div className="space-y-4 animate-in fade-in duration-200">
-      {/* BARRE D'OUTILS SUPÉRIEURE ÉDITORIALE UNIFIÉE */}
-      <div className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E6DFD3] dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md px-3.5 py-2.5 shadow-[0_8px_28px_-10px_rgba(24,24,27,0.08)] print:hidden">
-        {/* Gauche : Retour + Modes d'affichage + Outils d'édition & Zoom */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onBack}
-            className="gap-1.5 text-[#52525B] dark:text-zinc-300 hover:text-[#18181B] dark:hover:text-white hover:bg-[#F5F2EB] dark:hover:bg-zinc-800 rounded-xl h-8 px-2.5 text-xs font-semibold"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Bibliothèque</span>
-          </Button>
+    <div className="space-y-5">
+      {/* =====================================================================
+          BARRE SUPÉRIEURE ÉPURÉE (READWISE / CRAFT STYLE, ZÉRO SURCHARGE)
+         ===================================================================== */}
+      <div className="sticky top-2 z-30 rounded-2xl border border-border/80 bg-card/95 backdrop-blur-md shadow-sm print:hidden">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2">
+          {/* Gauche : Retour + Modes + Sommaire */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                flushPendingSave(true);
+                onBack();
+              }}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Résumés</span>
+            </button>
 
-          <div className="h-4 w-px bg-[#EAE4DC] dark:bg-zinc-800 hidden sm:block" />
+            <div className="h-4 w-px bg-border/80 hidden sm:block shrink-0" />
 
-          {/* Sélecteur de Mode : Lecture | Éditer | Split */}
-          <div className="flex items-center gap-0.5 rounded-xl bg-[#FAF8F5] dark:bg-zinc-800/80 p-1 border border-[#E6DFD3] dark:border-zinc-700">
-            <button
-              type="button"
-              onClick={() => setDisplayMode("formatted")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-all ${
-                displayMode === "formatted"
-                  ? "bg-[#881337] text-white shadow-2xs"
-                  : "text-[#52525B] hover:text-[#18181B] dark:text-zinc-300 dark:hover:text-white"
-              }`}
-              title="Feuille Magistrale Formatée (Sélectionnez du texte pour mettre en gras ou surligner)"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Lecture</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setDisplayMode(
-                  displayMode === "direct_edit" ? "formatted" : "direct_edit"
-                )
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-all ${
-                displayMode === "direct_edit"
-                  ? "bg-[#881337] text-white shadow-2xs"
-                  : "text-[#52525B] hover:text-[#18181B] dark:text-zinc-300 dark:hover:text-white"
-              }`}
-              title="Modifier directement le texte et la mise en forme"
-            >
-              <PenLine className="h-3.5 w-3.5" />
-              <span>Modifier</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDisplayMode("split")}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-all ${
-                displayMode === "split"
-                  ? "bg-[#18181B] text-white dark:bg-white dark:text-zinc-900 shadow-2xs"
-                  : "text-[#52525B] hover:text-[#18181B] dark:text-zinc-300 dark:hover:text-white"
-              }`}
-              title="Éditeur Côte-à-Côte (Texte + Rendu Direct)"
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Côte-à-Côte</span>
-            </button>
-            {activeDoctrineKey === "harvard_method" && (
+            {/* Sélecteur de mode sobre */}
+            <div className="inline-flex items-center rounded-xl bg-muted/70 p-0.5 border border-border/60 shrink-0">
               <button
                 type="button"
-                onClick={() => setDisplayMode("harvard_blocks")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-all ${
-                  displayMode === "harvard_blocks"
-                    ? "bg-[#D96B43] text-white shadow-2xs"
-                    : "text-[#D96B43] hover:bg-[#D96B43]/10"
-                }`}
+                onClick={() => switchDisplayMode("formatted")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                  displayMode === "formatted"
+                    ? "bg-card text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
               >
-                <GraduationCap className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Harvard</span>
+                <Eye className="h-3.5 w-3.5" />
+                <span>Lecture</span>
               </button>
-            )}
-            {activeDoctrineKey === "arva" && (
               <button
                 type="button"
-                onClick={() => setDisplayMode("arva_blocks")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-all ${
-                  displayMode === "arva_blocks"
-                    ? "bg-[#D96B43] text-white shadow-2xs"
-                    : "text-[#D96B43] hover:bg-[#D96B43]/10"
-                }`}
+                onClick={() =>
+                  switchDisplayMode(
+                    displayMode === "direct_edit" ? "formatted" : "direct_edit"
+                  )
+                }
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                  displayMode === "direct_edit"
+                    ? "bg-card text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
               >
-                <GraduationCap className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">ARVA</span>
+                <PenLine className="h-3.5 w-3.5" />
+                <span>Éditer</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchDisplayMode("split")}
+                className={cn(
+                  "hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                  displayMode === "split"
+                    ? "bg-card text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Côte-à-côte</span>
+              </button>
+              {activeDoctrineKey === "harvard_method" && (
+                <button
+                  type="button"
+                  onClick={() => switchDisplayMode("harvard_blocks")}
+                  className={cn(
+                    "hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                    displayMode === "harvard_blocks"
+                      ? "bg-card text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  <span>Harvard</span>
+                </button>
+              )}
+              {activeDoctrineKey === "arva" && (
+                <button
+                  type="button"
+                  onClick={() => switchDisplayMode("arva_blocks")}
+                  className={cn(
+                    "hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                    displayMode === "arva_blocks"
+                      ? "bg-card text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  <span>ARVA</span>
+                </button>
+              )}
+            </div>
+
+            {sectionHeadings.length > 1 && displayMode === "formatted" && (
+              <button
+                type="button"
+                onClick={() => setShowOutline((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer shrink-0",
+                  showOutline
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted"
+                )}
+                title="Afficher le sommaire"
+              >
+                <ListTree className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Plan ({sectionHeadings.length})</span>
               </button>
             )}
           </div>
 
-          {/* Contrôles de Zoom (- / 100% / +) */}
-          <div className="flex items-center gap-0.5 rounded-xl bg-[#FAF8F5] dark:bg-zinc-800 p-1 border border-[#E6DFD3] dark:border-zinc-700">
-            <button
-              type="button"
-              onClick={handleZoomOut}
-              disabled={zoomPercent <= 80}
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-zinc-700 text-[#52525B] dark:text-zinc-300 disabled:opacity-40 transition-colors"
-              title="Dézoomer (-10%)"
-            >
-              <ZoomOut className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomReset}
-              className="px-2 py-0.5 rounded-md font-mono text-[11px] font-bold text-[#18181B] dark:text-zinc-200 hover:bg-white dark:hover:bg-zinc-700 transition-colors min-w-[44px] text-center"
-              title="Réinitialiser le zoom à 100%"
-            >
-              {zoomPercent}%
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomIn}
-              disabled={zoomPercent >= 150}
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-zinc-700 text-[#52525B] dark:text-zinc-300 disabled:opacity-40 transition-colors"
-              title="Zoomer (+10%)"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {/* Droite : Statut calme + Annoter + Export PDF + Menu ••• */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="hidden lg:inline-flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums mr-1">
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  saveState === "saved" ? "bg-emerald-500" : "bg-amber-500 animate-pulse"
+                )}
+              />
+              {saveState === "saved"
+                ? `${wordCount.toLocaleString("fr-FR")} mots · ~${readingTimeMin} min`
+                : "Enregistrement…"}
+            </span>
 
-          {/* Barre d'Outils de Mise en Gras, Surlignage & Encadrés (Active en Lecture ET en Édition) */}
-          <div className="flex items-center gap-0.5 rounded-xl bg-[#FAF8F5] dark:bg-zinc-800 p-1 border border-[#E6DFD3] dark:border-zinc-700">
-            <button
-              type="button"
-              onClick={() =>
-                applyFormattingToSelection("**", "**", "terme clé en gras")
-              }
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white dark:hover:bg-zinc-700 text-[#18181B] dark:text-zinc-200 text-[11px] font-bold transition-colors"
-              title="Mettre la sélection en Gras (**texte**)"
-            >
-              <Bold className="h-3.5 w-3.5 text-[#881337] dark:text-rose-400" />
-              <span className="hidden xl:inline">Gras</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                applyFormattingToSelection("*", "*", "texte en italique")
-              }
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-zinc-700 text-[#18181B] dark:text-zinc-200 transition-colors"
-              title="Mettre la sélection en Italique (*texte*)"
-            >
-              <Italic className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                applyFormattingToSelection("==", "==", "passage surligné")
-              }
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100/80 hover:bg-amber-200/90 text-amber-950 text-[11px] font-semibold transition-colors"
-              title="Surligner le texte sélectionné (==texte==)"
-            >
-              <Highlighter className="h-3.5 w-3.5 text-amber-700" />
-              <span className="hidden xl:inline">Surligner</span>
-            </button>
-            <div className="h-3.5 w-px bg-[#E6DFD3] dark:bg-zinc-700 mx-0.5 hidden md:block" />
-            <button
-              type="button"
-              onClick={() =>
-                insertClinicalBlock(
-                  "[ RAPPEL CLINIQUE : Précisez ici la corrélation sémiologique ou physiopathologique essentielle. ]"
-                )
-              }
-              className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-rose-50 text-[#881337] dark:text-rose-300 text-[11px] font-medium transition-colors"
-              title="Insérer un encadré Rappel Clinique"
-            >
-              <Stethoscope className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">+ Rappel</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                insertClinicalBlock(
-                  "[ AVERTISSEMENT / PIÈGE : Attention au distracteur classique d'examen sur ce point. ]"
-                )
-              }
-              className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-amber-50 text-amber-800 dark:text-amber-300 text-[11px] font-medium transition-colors"
-              title="Insérer un encadré Piège d'examen"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">+ Piège</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                insertClinicalBlock(
-                  "[ RÈGLE D'OR : Réflexe clinique ou diagnostique de première intention à retenir absolument. ]"
-                )
-              }
-              className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-emerald-50 text-emerald-800 dark:text-emerald-300 text-[11px] font-medium transition-colors"
-              title="Insérer un encadré Règle d'Or"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">+ Règle d'Or</span>
-            </button>
-          </div>
-
-          {sectionHeadings.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowOutline((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11.5px] font-semibold transition-all ${
-                showOutline
-                  ? "border-[#881337] bg-[#881337]/10 text-[#881337]"
-                  : "border-[#E6DFD3] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 text-[#52525B] dark:text-zinc-300 hover:border-[#881337]/50"
-              }`}
-              title="Afficher le sommaire interactif des objectifs"
-            >
-              <ListTree className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">
-                Plan ({sectionHeadings.length})
-              </span>
-            </button>
-          )}
-        </div>
-
-        {/* Droite : Statut de sauvegarde + Actions d'Export Unifiées (Sans doublon) */}
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] text-[#71717A] mr-1">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                saveState === "saved"
-                  ? "bg-emerald-600"
-                  : "bg-amber-500 animate-pulse"
-              }`}
-            />
-            {saveState === "saved"
-              ? `${wordCount.toLocaleString("fr-FR")} mots · ~${readingTimeMin} min`
-              : "Sauvegarde..."}
-          </span>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCopyPlain}
-            className="h-8 gap-1.5 text-xs rounded-xl border-[#E6DFD3] dark:border-zinc-700"
-            title="Copier le texte de la synthèse"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
+            {displayMode === "formatted" && (
+              <button
+                type="button"
+                onClick={() => setShowAnnotateBar((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer",
+                  showAnnotateBar
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border/80 bg-background text-muted-foreground hover:text-foreground"
+                )}
+                title="Afficher les outils de surlignage et d'encadrés"
+              >
+                <Highlighter className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Annoter</span>
+              </button>
             )}
-            <span className="hidden md:inline">{copied ? "Copié" : "Copier"}</span>
-          </Button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onExportWord}
-            className="h-8 gap-1.5 text-xs rounded-xl border-[#E6DFD3] dark:border-zinc-700"
-            title="Télécharger en format Word (.docx)"
-          >
-            <FileDown className="h-3.5 w-3.5" />
-            <span>DOCX</span>
-          </Button>
+            <Button
+              size="sm"
+              onClick={handlePrimaryPdfExport}
+              className="h-8 gap-1.5 text-xs rounded-lg bg-foreground text-background hover:bg-primary hover:text-primary-foreground font-semibold px-3 active:scale-[0.98]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>PDF</span>
+            </Button>
 
-          {/* Bouton Principal Unique d'Export PDF (uniquement sur clic de l'étudiant) */}
-          <Button
-            size="sm"
-            onClick={handlePrimaryPdfExport}
-            className="h-8 gap-1.5 text-xs rounded-xl bg-gradient-to-r from-[#881337] to-[#6B112D] hover:from-[#9F1239] hover:to-[#881337] text-white font-semibold shadow-xs px-3.5"
-            title="Télécharger le PDF Haute Précision (à votre demande uniquement)"
-          >
-            <Download className="h-3.5 w-3.5 text-amber-300" />
-            <span>Télécharger PDF</span>
-          </Button>
-
-          {/* Option secondaire discrète pour ouvrir le Studio de mise en page PDF avancée */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onExportPDF}
-            className="h-8 w-8 p-0 rounded-xl border-[#E6DFD3] dark:border-zinc-700 text-[#52525B]"
-            title="Paramètres avancés d'impression / Studio PDF"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </Button>
+            {/* Menu ••• unifié pour les actions secondaires et le confort de lecture */}
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Plus d'options"
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-border/80 bg-background text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 rounded-xl p-1">
+                <div className="flex items-center justify-between px-2.5 py-2 text-xs">
+                  <span className="text-muted-foreground">Taille du texte</span>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setZoomPercent((p) => Math.max(85, p - 10))}
+                      disabled={zoomPercent <= 85}
+                      aria-label="Réduire la taille du texte"
+                      className="p-1 rounded hover:bg-muted disabled:opacity-40 cursor-pointer"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setZoomPercent(100)}
+                      className="font-mono text-[11px] font-medium px-1.5 tabular-nums hover:text-primary cursor-pointer"
+                    >
+                      {zoomPercent}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setZoomPercent((p) => Math.min(135, p + 10))}
+                      disabled={zoomPercent >= 135}
+                      aria-label="Augmenter la taille du texte"
+                      className="p-1 rounded hover:bg-muted disabled:opacity-40 cursor-pointer"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={onExportPDF}
+                  className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Studio PDF avancé
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={onExportWord}
+                  className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                >
+                  <FileDown className="h-3.5 w-3.5" />
+                  Exporter en Word (.docx)
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => void handleCopyPlain()}
+                  className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copied ? "Copié" : "Copier le texte"}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => window.print()}
+                  className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Imprimer
+                </DropdownMenuItem>
+                {onRecalibrate && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={onRecalibrate}
+                      className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Recalibrer / Régénérer
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
+
+        {/* Bandeau contextuel d'annotation / édition (apparaît uniquement si nécessaire) */}
+        {showFormattingStrip && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-t border-border/70 bg-muted/30 rounded-b-2xl">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => applyFormattingToSelection("**", "**", "terme clé")}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-foreground hover:bg-card transition-colors cursor-pointer"
+                title="Gras (**texte**)"
+              >
+                <Bold className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Gras</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyFormattingToSelection("*", "*", "italique")}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-foreground hover:bg-card transition-colors cursor-pointer"
+                title="Italique (*texte*)"
+              >
+                <Italic className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Italique</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyFormattingToSelection("==", "==", "passage surligné")}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-800 dark:text-amber-300 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                title="Surligner (==texte==)"
+              >
+                <Highlighter className="h-3.5 w-3.5" />
+                <span>Surligner</span>
+              </button>
+
+              <div className="h-3.5 w-px bg-border mx-1" />
+
+              <button
+                type="button"
+                onClick={() =>
+                  insertClinicalBlock(
+                    "[ RAPPEL CLINIQUE : Corrélation sémiologique ou physiopathologique clé. ]"
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-card transition-colors cursor-pointer"
+              >
+                <Stethoscope className="h-3.5 w-3.5 text-primary" />
+                <span>Rappel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  insertClinicalBlock(
+                    "[ AVERTISSEMENT / PIÈGE : Distracteur fréquent d'examen à éviter. ]"
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-card transition-colors cursor-pointer"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                <span>Piège</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  insertClinicalBlock(
+                    "[ RÈGLE D'OR : Réflexe clinique de première intention à retenir. ]"
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-card transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Règle d&apos;or</span>
+              </button>
+            </div>
+
+            {displayMode === "direct_edit" && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  flushPendingSave(false);
+                  setDisplayMode("formatted");
+                }}
+                className="h-7 gap-1.5 rounded-lg text-xs bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Terminer</span>
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* SOMMAIRE INTERACTIF DES SECTIONS (SI ACTIVÉ) */}
-      {showOutline && sectionHeadings.length > 0 && (
-        <div className="max-w-[940px] mx-auto rounded-2xl border border-[#E6DFD3] dark:border-zinc-800 bg-[#FAF8F5] dark:bg-zinc-900/90 p-4 print:hidden animate-in fade-in duration-150">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-[#881337] dark:text-rose-400 font-bold">
-              Plan & Objectifs de la Synthèse ({sectionHeadings.length} sections — cliquer pour naviguer)
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowOutline(false)}
-              className="text-[11px] text-[#71717A] hover:text-[#18181B]"
-            >
-              Masquer
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {sectionHeadings.map((sec) => (
-              <button
-                key={sec.index}
-                type="button"
-                onClick={() => scrollToSection(sec.anchorId)}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-zinc-800/70 border border-[#E6DFD3]/80 dark:border-zinc-700/70 hover:border-[#881337] text-[12.5px] text-left text-[#18181B] dark:text-zinc-200 transition-all"
-              >
-                <span className="font-mono text-[11px] font-bold text-[#881337] shrink-0">
-                  {String(sec.index).padStart(2, "0")}.
-                </span>
-                <span className="truncate">{sec.title}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* MODE 1 : FEUILLE ACADÉMIQUE FORMATÉE AVEC ZOOM & MISE EN FORME PAR SÉLECTION */}
+      {/* =====================================================================
+          MODE 1 : FEUILLE DE LECTURE CENTRÉE + RAIL SOMMAIRE OPTIONNEL
+         ===================================================================== */}
       {displayMode === "formatted" && (
         <div
-          ref={sheetContainerRef}
-          style={{
-            zoom: `${zoomPercent}%`,
-          }}
-          className={`max-w-[940px] mx-auto rounded-3xl border border-[#E6DFD3] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-[0_16px_48px_-14px_rgba(24,24,27,0.08)] p-6 sm:p-10 md:p-12 print:shadow-none print:border-none print:p-0 transition-all ${activeStyle.bg}`}
+          className={cn(
+            "mx-auto w-full",
+            showOutline && sectionHeadings.length > 1
+              ? "max-w-[1080px] grid grid-cols-1 lg:grid-cols-[235px_minmax(0,1fr)] gap-6 items-start"
+              : "max-w-[820px]"
+          )}
         >
-          {/* En-tête Editorial du Document */}
-          <div className="pb-6 mb-7 border-b border-[#EAE4DC] dark:border-zinc-800 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center px-3 py-1 rounded-lg bg-[#881337] text-white text-[11px] font-bold tracking-wide uppercase">
-                  {summary.subject}
-                </span>
-                <Badge
-                  variant="outline"
-                  className="font-mono text-[10.5px] border-[#881337]/30 bg-[#881337]/[0.05] text-[#881337] dark:text-rose-300"
-                >
-                  {DOCTRINE_LABELS[activeDoctrineKey] || summary.doctrineLabel}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-[11px] text-[#71717A]">
-                  Mis à jour le {summary.updatedAt} · {wordCount.toLocaleString("fr-FR")} mots
+          {/* Rail Sommaire discret sur grand écran (ou bloc repliable sur mobile) */}
+          {showOutline && sectionHeadings.length > 1 && (
+            <aside className="lg:sticky lg:top-20 rounded-2xl border border-border/80 bg-card p-4 space-y-2.5 print:hidden max-h-[calc(100dvh-7rem)] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">
+                  Plan ({sectionHeadings.length})
                 </span>
                 <button
                   type="button"
-                  onClick={() => setDisplayMode("direct_edit")}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#881337] hover:underline print:hidden"
+                  onClick={() => setShowOutline(false)}
+                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  <PenLine className="w-3 h-3" />
-                  <span>Éditer le texte</span>
+                  Fermer
                 </button>
               </div>
-            </div>
-
-            <Input
-              value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                triggerSave(markdownSource, e.target.value);
-              }}
-              className="text-2xl sm:text-[30px] font-serif font-bold tracking-tight border-none px-0 h-auto py-1 focus-visible:ring-0 bg-transparent text-[#18181B] dark:text-zinc-100"
-            />
-
-            {/* Astuce interactive discrète */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 print:hidden">
-              <p className="text-[11.5px] text-[#71717A] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#881337]" />
-                <span>
-                  Astuce : surlignez n&apos;importe quel passage avec la souris puis cliquez sur{" "}
-                  <strong>Gras</strong> ou <strong>Surligner</strong> dans la barre supérieure, ou cliquez sur{" "}
-                  <button
-                    type="button"
-                    onClick={() => setDisplayMode("direct_edit")}
-                    className="font-semibold text-[#881337] underline"
-                  >
-                    Modifier
-                  </button>{" "}
-                  pour corriger librement.
-                </span>
-              </p>
-            </div>
-
-            {/* Ruban de navigation rapide vers chaque objectif/section */}
-            {sectionHeadings.length > 0 && (
-              <div className="pt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar print:hidden">
-                <span className="text-[10.5px] font-mono uppercase tracking-wider text-[#71717A] shrink-0 mr-1">
-                  Accès direct ({sectionHeadings.length}) :
-                </span>
+              <nav className="space-y-1">
                 {sectionHeadings.map((sec) => (
                   <button
                     key={sec.index}
                     type="button"
                     onClick={() => scrollToSection(sec.anchorId)}
-                    className="px-2.5 py-1 rounded-lg bg-[#FAF8F5] dark:bg-zinc-800 hover:bg-[#881337] hover:text-white border border-[#E6DFD3] dark:border-zinc-700 text-[11px] font-medium text-[#52525B] dark:text-zinc-300 whitespace-nowrap transition-all max-w-[220px] truncate"
-                    title={sec.title}
+                    className="w-full flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                   >
-                    {sec.index}.{" "}
-                    {sec.title.replace(/^Objectif\s*\d+\s*[:.\-–—]\s*/i, "")}
+                    <span className="font-mono text-[11px] text-primary shrink-0 tabular-nums mt-0.5">
+                      {String(sec.index).padStart(2, "0")}
+                    </span>
+                    <span className="line-clamp-2 leading-snug">
+                      {sec.title.replace(/^Objectif\s*\d+\s*[:.\-–—]\s*/i, "")}
+                    </span>
                   </button>
                 ))}
-              </div>
-            )}
-          </div>
-
-          {/* Rendu Visuel Spécialisé selon la Doctrine Active */}
-          {activeDoctrineKey === "drive_objective_strategy" && parsedDriveData ? (
-            <ObjectiveExamSummaryView
-              data={parsedDriveData}
-              onExportPDF={handlePrimaryPdfExport}
-              onLaunchQCM={(qcmList) => {
-                navigate("/quiz", {
-                  state: { targetedQcm: qcmList, subject: summary.subject },
-                });
-              }}
-            />
-          ) : activeDoctrineKey === "objectives_verbatim" ||
-            activeDoctrineKey === "drive_objective_strategy" ? (
-            <ObjectivesRenderer markdown={markdownSource} />
-          ) : activeDoctrineKey === "harvard_method" ? (
-            <HarvardRenderer markdown={markdownSource} />
-          ) : activeDoctrineKey === "arva" ? (
-            <ArvaRenderer markdown={markdownSource} />
-          ) : (
-            <DoctrineRenderer
-              markdown={markdownSource}
-              doctrine={activeDoctrineKey}
-            />
+              </nav>
+            </aside>
           )}
+
+          {/* Feuille éditoriale centrée (mesure de lecture optimale) */}
+          <article className="rounded-2xl border border-border/80 bg-card shadow-2xs p-6 sm:p-10 md:p-12 print:shadow-none print:border-none print:p-0">
+            {/* En-tête document */}
+            <header className="pb-6 mb-7 border-b border-border/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="px-2.5 py-0.5 rounded-md bg-primary/10 text-primary font-medium">
+                    {summary.subject}
+                  </span>
+                  <span className="text-muted-foreground truncate">
+                    {DOCTRINE_LABELS[activeDoctrineKey] || summary.doctrineLabel}
+                  </span>
+                </div>
+                <span className="text-muted-foreground tabular-nums">
+                  {summary.updatedAt} · {wordCount.toLocaleString("fr-FR")} mots
+                </span>
+              </div>
+
+              <Input
+                value={title}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                aria-label="Titre de la synthèse"
+                className="text-2xl sm:text-[30px] font-serif font-semibold tracking-tight border-none px-0 h-auto py-1 focus-visible:ring-0 bg-transparent text-foreground leading-tight"
+              />
+            </header>
+
+            <div style={{ fontSize: `${zoomPercent}%` }}>{renderDocumentBody()}</div>
+          </article>
         </div>
       )}
 
-      {/* MODE 2 : ÉDITION DIRECTE SUR LA FEUILLE (AVEC APERÇU INSTANTANÉ) */}
+      {/* =====================================================================
+          MODE 2 : ÉDITION DIRECTE CENTRÉE
+         ===================================================================== */}
       {displayMode === "direct_edit" && (
-        <div
-          style={{ zoom: `${zoomPercent}%` }}
-          className="max-w-[940px] mx-auto rounded-3xl border-2 border-[#881337]/30 bg-white dark:bg-zinc-900 shadow-[0_16px_48px_-14px_rgba(136,19,55,0.12)] p-6 sm:p-10 space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#EAE4DC] dark:border-zinc-800">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-md bg-[#881337] text-white font-mono text-[10.5px] font-bold uppercase tracking-wider">
-                  Mode Édition Directe
-                </span>
-                <span className="text-xs text-[#71717A]">
-                  Toutes vos modifications sont sauvegardées automatiquement.
-                </span>
-              </div>
-              <Input
-                value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  triggerSave(markdownSource, e.target.value);
-                }}
-                className="text-xl sm:text-2xl font-serif font-bold tracking-tight border-none px-0 h-auto py-1 mt-1 focus-visible:ring-0 bg-transparent text-[#18181B] dark:text-zinc-100"
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                onClick={() => {
-                  setDisplayMode("formatted");
-                  toast.success("Modifications enregistrées");
-                }}
-                className="h-8 gap-1.5 text-xs rounded-xl bg-[#881337] hover:bg-[#9F1239] text-white font-semibold"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>Terminer l&apos;édition</span>
-              </Button>
-            </div>
+        <div className="max-w-[820px] mx-auto rounded-2xl border border-primary/35 bg-card p-6 sm:p-9 space-y-4">
+          <div className="pb-4 border-b border-border/80 space-y-1">
+            <Input
+              value={title}
+              onChange={(e) => handleTitleChange(e.target.value)}
+              aria-label="Titre de la synthèse"
+              className="text-xl sm:text-2xl font-serif font-semibold tracking-tight border-none px-0 h-auto py-1 focus-visible:ring-0 bg-transparent text-foreground"
+            />
+            <p className="text-xs text-muted-foreground">
+              {saveState === "saving"
+                ? "Enregistrement automatique…"
+                : "Modifications enregistrées automatiquement."}
+            </p>
           </div>
 
           <textarea
             ref={directTextareaRef}
             value={markdownSource}
             onChange={(e) => handleMarkdownChange(e.target.value)}
-            className="w-full min-h-[68vh] resize-y rounded-2xl bg-[#FAF8F5] dark:bg-zinc-800/60 border border-[#E6DFD3] dark:border-zinc-700 p-5 font-sans text-[14.5px] leading-[1.8] text-[#18181B] dark:text-zinc-100 focus:outline-none focus:border-[#881337]"
-            placeholder="Rédigez ou modifiez votre synthèse ici..."
+            style={{ fontSize: `${Math.round(14.5 * (zoomPercent / 100))}px` }}
+            className="w-full min-h-[68vh] resize-y rounded-xl bg-background/60 border border-border p-5 font-sans leading-[1.75] text-foreground focus:outline-none focus:border-primary"
+            placeholder="Rédigez ou corrigez votre synthèse ici…"
           />
         </div>
       )}
 
-      {/* MODE 3 : STUDIO CÔTE-À-CÔTE (ÉDITION GAUCHE + RENDU TEMPS RÉEL DROITE) */}
+      {/* =====================================================================
+          MODE 3 : CÔTE-À-CÔTE (ÉDITION + APERÇU TEMPS RÉEL)
+         ===================================================================== */}
       {displayMode === "split" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 max-w-[1440px] mx-auto">
-          <div className="rounded-2xl border border-[#E6DFD3] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col h-[78vh]">
-            <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#EAE4DC] dark:border-zinc-800">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-[#881337] font-bold">
-                Éditeur Interactif (Gauche)
-              </span>
-              <span className="text-[11px] font-mono text-emerald-700 font-semibold">
-                Synchronisation Temps Réel
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-2xl border border-border/80 bg-card p-5 flex flex-col h-[76vh]">
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-border/70 text-xs">
+              <span className="font-semibold text-foreground">Source Markdown</span>
+              <span className="text-muted-foreground tabular-nums">
+                {saveState === "saving" ? "Enregistrement…" : "Synchronisé"}
               </span>
             </div>
             <textarea
               ref={directTextareaRef}
               value={markdownSource}
               onChange={(e) => handleMarkdownChange(e.target.value)}
-              className="flex-1 w-full resize-none bg-transparent font-sans text-[13.5px] leading-relaxed text-[#18181B] dark:text-zinc-200 focus:outline-none"
-              placeholder="# Titre principal&#10;## Objectif 1..."
+              className="flex-1 w-full resize-none bg-transparent font-sans text-sm leading-relaxed text-foreground focus:outline-none"
+              placeholder="# Titre principal&#10;## Objectif 1…"
             />
           </div>
 
-          <div
-            style={{ zoom: `${zoomPercent}%` }}
-            className={`rounded-2xl border border-[#E6DFD3] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 sm:p-8 overflow-y-auto h-[78vh] ${activeStyle.bg}`}
-          >
-            <div className="pb-3 mb-4 border-b border-[#EAE4DC] dark:border-zinc-800 flex items-center justify-between">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-[#71717A] font-semibold">
-                Aperçu Académique ({DOCTRINE_LABELS[activeDoctrineKey]})
-              </span>
-              <Badge
-                variant="outline"
-                className="text-[10px] border-[#881337]/30 text-[#881337]"
-              >
-                {wordCount} mots
-              </Badge>
+          <div className="rounded-2xl border border-border/80 bg-card p-6 sm:p-8 overflow-y-auto h-[76vh]">
+            <div className="pb-3 mb-4 border-b border-border/70 flex items-center justify-between text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">Aperçu</span>
+              <span className="tabular-nums">{wordCount.toLocaleString("fr-FR")} mots</span>
             </div>
-            {activeDoctrineKey === "objectives_verbatim" ||
-            activeDoctrineKey === "drive_objective_strategy" ? (
-              <ObjectivesRenderer markdown={markdownSource} />
-            ) : activeDoctrineKey === "harvard_method" ? (
-              <HarvardRenderer markdown={markdownSource} />
-            ) : activeDoctrineKey === "arva" ? (
-              <ArvaRenderer markdown={markdownSource} />
-            ) : (
-              <DoctrineRenderer
-                markdown={markdownSource}
-                doctrine={activeDoctrineKey}
-              />
-            )}
+            <div style={{ fontSize: `${zoomPercent}%` }}>{renderDocumentBody()}</div>
           </div>
         </div>
       )}
 
-      {/* MODE 4 : ÉDITEUR PAR BLOCS HARVARD */}
+      {/* MODE 4 : BLOCS HARVARD */}
       {displayMode === "harvard_blocks" && (
-        <div className="max-w-[960px] mx-auto rounded-2xl border border-[#EAE4DC] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xs p-6 sm:p-8">
-          <div className="flex items-center justify-between pb-4 mb-5 border-b border-[#EAE4DC] dark:border-zinc-800">
+        <div className="max-w-[860px] mx-auto rounded-2xl border border-border/80 bg-card p-6 sm:p-8">
+          <div className="flex items-center justify-between pb-4 mb-5 border-b border-border/80">
             <div>
-              <h3 className="text-base font-serif font-bold text-[#18181B] dark:text-zinc-100 flex items-center gap-2">
-                <GraduationCap className="w-5 h-5 text-[#D96B43]" />
-                <span>Atelier Structuré — Méthode de Harvard (4 Piliers)</span>
+              <h3 className="text-base font-serif font-semibold text-foreground flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-primary" />
+                <span>Méthode Harvard (4 piliers)</span>
               </h3>
-              <p className="text-xs text-[#71717A] mt-0.5">
-                Éditez chaque pilier séparément : le document Markdown est assemblé automatiquement.
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Éditez chaque pilier : le document s&apos;assemble automatiquement.
               </p>
             </div>
-            <Badge
-              variant="outline"
-              className="font-mono text-xs border-[#D96B43]/30 text-[#D96B43]"
-            >
-              {wordCount} mots
-            </Badge>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {wordCount.toLocaleString("fr-FR")} mots
+            </span>
           </div>
           <HarvardEditor
             initialMarkdown={markdownSource}
@@ -932,25 +959,22 @@ export const EditorView: React.FC<EditorViewProps> = ({
         </div>
       )}
 
-      {/* MODE 5 : ÉDITEUR PAR BLOCS ARVA */}
+      {/* MODE 5 : BLOCS ARVA */}
       {displayMode === "arva_blocks" && (
-        <div className="max-w-[960px] mx-auto rounded-2xl border border-[#EAE4DC] dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xs p-6 sm:p-8">
-          <div className="flex items-center justify-between pb-4 mb-5 border-b border-[#EAE4DC] dark:border-zinc-800">
+        <div className="max-w-[860px] mx-auto rounded-2xl border border-border/80 bg-card p-6 sm:p-8">
+          <div className="flex items-center justify-between pb-4 mb-5 border-b border-border/80">
             <div>
-              <h3 className="text-base font-serif font-bold text-[#18181B] dark:text-zinc-100 flex items-center gap-2">
-                <GraduationCap className="w-5 h-5 text-[#D96B43]" />
-                <span>Atelier Structuré — Doctrine ARVA (4 Piliers Docimologiques)</span>
+              <h3 className="text-base font-serif font-semibold text-foreground flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-primary" />
+                <span>Doctrine ARVA (4 piliers)</span>
               </h3>
-              <p className="text-xs text-[#71717A] mt-0.5">
-                Éditez la Matrice Active Recall, les Scripts Différentiels, la Vignette Clinique et les Visas.
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Active Recall, scripts différentiels, vignette clinique et visas.
               </p>
             </div>
-            <Badge
-              variant="outline"
-              className="font-mono text-xs border-[#D96B43]/30 text-[#D96B43]"
-            >
-              {wordCount} mots
-            </Badge>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {wordCount.toLocaleString("fr-FR")} mots
+            </span>
           </div>
           <ArvaEditor
             markdown={markdownSource}
@@ -961,4 +985,5 @@ export const EditorView: React.FC<EditorViewProps> = ({
     </div>
   );
 };
+
 export default EditorView;

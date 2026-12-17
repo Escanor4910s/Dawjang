@@ -31,6 +31,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DawJangDragonIcon } from "@/components/landing/HippocampusLogo";
+import { recordStudyAction, useGamification } from "@/hooks/useGamification";
+import { playDragonSound } from "@/lib/dragonAudio";
+import { BadgeDisplayModal } from "@/components/gamification/BadgeDisplay";
+import { DragonPageCompanionStrip } from "@/components/mascot/DragonPageCompanionStrip";
 import { cn } from "@/lib/utils";
 
 export interface TopicGapMetric {
@@ -189,6 +193,8 @@ export default function Stats() {
   const [severityFilter, setSeverityFilter] = useState<
     "all" | "critical" | "fragile"
   >("all");
+  const [cardModalOpen, setCardModalOpen] = useState(false);
+  const { streakDays } = useGamification();
 
   useEffect(() => {
     const viewParam = searchParams.get("view");
@@ -209,8 +215,8 @@ export default function Stats() {
             { title: string; totalQ: number; correctQ: number }
           > = {};
 
-          data.forEach((row: any) => {
-            const rawTitle = row.quiz_title || row.subject || row.title;
+          data.forEach((row: Record<string, unknown>) => {
+            const rawTitle = String(row.quiz_title || row.subject || row.title || "");
             if (!rawTitle) return;
             const clean = normalizeTopicTitle(rawTitle);
             if (!grouped[clean]) {
@@ -524,8 +530,16 @@ export default function Stats() {
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          onClick={() => navigate("/quiz")}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background hover:bg-foreground hover:text-background hover:border-foreground py-2 px-2.5 text-[12px] font-semibold text-foreground transition-all"
+                          onClick={() => {
+                            playDragonSound("click");
+                            recordStudyAction({
+                              type: "weak_spot_targeted",
+                              label: item.title,
+                              subjectKey: item.category,
+                            });
+                            navigate("/quiz");
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-background hover:bg-foreground hover:text-background hover:border-foreground py-2 px-2.5 text-[12px] font-semibold text-foreground transition-colors"
                         >
                           <CheckSquare className="h-3.5 w-3.5 shrink-0" />
                           <span>Rattraper QCM</span>
@@ -533,8 +547,16 @@ export default function Stats() {
 
                         <button
                           type="button"
-                          onClick={() => navigate("/flashcards")}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 hover:bg-primary hover:text-primary-foreground py-2 px-2.5 text-[12px] font-semibold text-primary transition-all"
+                          onClick={() => {
+                            playDragonSound("click");
+                            recordStudyAction({
+                              type: "weak_spot_targeted",
+                              label: item.title,
+                              subjectKey: item.category,
+                            });
+                            navigate("/flashcards");
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 hover:bg-primary hover:text-primary-foreground py-2 px-2.5 text-[12px] font-semibold text-primary transition-colors"
                         >
                           <Layers className="h-3.5 w-3.5 shrink-0" />
                           <span>Flashcards</span>
@@ -574,13 +596,41 @@ export default function Stats() {
             </Button>
           </header>
 
+          {/* BANDEAU COMPAGNON DRAGON — LECTURE DE PROGRESSION */}
+          <DragonPageCompanionStrip
+            title={
+              criticalCount > 3
+                ? "Bilan du Dragon · Points sensibles détectés"
+                : streakDays >= 3
+                ? `Bilan du Dragon · Cadence de ${streakDays} jours`
+                : "Bilan du Dragon · Télémétrie active"
+            }
+            message={
+              criticalCount > 3
+                ? `${criticalCount} chapitres critiques demandent une passe ciblée avant le prochain examen.`
+                : lacunesList.length > 0
+                ? `${lacunesList.length} zone${lacunesList.length > 1 ? "s" : ""} sous 60 % identifiée${lacunesList.length > 1 ? "s" : ""}. Priorisez-les pour consolider votre rang.`
+                : "Excellente régularité clinique : vos courbes restent au-dessus du seuil de maîtrise."
+            }
+            mood={
+              criticalCount > 3
+                ? "skeptical"
+                : streakDays >= 3
+                ? "streakFire"
+                : "proudCoach"
+            }
+            prop="stethoscope"
+            actionLabel="Ma Carte Académique"
+            onAction={() => setCardModalOpen(true)}
+          />
+
           {/* BANNIÈRE D'ALERTE INTERACTIVE VERS LE RAPPORT DE LACUNES */}
           <div
             onClick={() => switchView("lacunes")}
-            className="group cursor-pointer rounded-2xl border border-primary/40 bg-card hover:border-primary p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm transition-all duration-200"
+            className="group cursor-pointer rounded-2xl border border-primary/40 bg-card hover:border-primary p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm transition-colors duration-200"
           >
             <div className="flex items-start sm:items-center gap-4">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/12 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
                 <Target className="h-6 w-6" />
               </div>
               <div className="space-y-1">
@@ -713,6 +763,12 @@ export default function Stats() {
           </Card>
         </div>
       )}
+
+      <BadgeDisplayModal
+        isOpen={cardModalOpen}
+        onClose={() => setCardModalOpen(false)}
+        initialSection="carte"
+      />
     </div>
   );
 }

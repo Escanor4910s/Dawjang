@@ -243,71 +243,95 @@ export const DRIVE_EXAM_ARCHIVES_BANK: AuthenticExamArchiveEntry[] = [
         format: "association",
         subject: "Anémies",
         difficulty: "Intermédiaire",
-        stem: "ASSOCIATION DOCIMOLOGIQUE — Associez chaque profil biologique d'anémie numéroté (1 à 4) au diagnostic étiologique lettré (A à D) qui lui correspond rigoureusement :",
+        stem: "Associez chaque profil clinico-biologique d'anémie numéroté (1 à 5) au diagnostic étiologique lettré (A à E) qui lui correspond exactement :",
+        matchingColumns: {
+          leftColumnTitle: "Profils clinico-biologiques (1–5)",
+          rightColumnTitle: "Diagnostics étiologiques (A–E)",
+          leftItems: [
+            { id: "1", text: "VGM 70 fL, Ferritine 8 ng/mL, CRP normale" },
+            { id: "2", text: "VGM 75 fL, Ferritine 280 ng/mL, CRP 68 mg/L" },
+            { id: "3", text: "VGM 112 fL, Réticulocytes 35 000 /mm³, Glossite de Hunter" },
+            { id: "4", text: "VGM 88 fL, Réticulocytes 210 000 /mm³, Haptoglobine indétectable" },
+            { id: "5", text: "VGM 86 fL, Réticulocytes 28 000 /mm³, Clairance créatinine 18 mL/min" },
+          ],
+          rightItems: [
+            { id: "A", text: "Anémie inflammatoire chronique" },
+            { id: "B", text: "Anémie hémolytique corpusculaire ou auto-immune" },
+            { id: "C", text: "Anémie par carence martiale pure" },
+            { id: "D", text: "Insuffisance rénale chronique par déficit en EPO" },
+            { id: "E", text: "Anémie de Biermer (carence en vitamine B12)" },
+          ],
+        },
         associationPairs: [
           {
             leftIndex: 1,
             leftText: "VGM 70 fL, Ferritine 8 ng/mL, CRP normale",
             rightLetter: "A",
-            rightText: "Anémie par carence martiale pure",
+            rightText: "Anémie inflammatoire chronique",
           },
           {
             leftIndex: 2,
             leftText: "VGM 75 fL, Ferritine 280 ng/mL, CRP 68 mg/L",
             rightLetter: "B",
-            rightText: "Anémie inflammatoire chronique",
+            rightText: "Anémie hémolytique corpusculaire ou auto-immune",
           },
           {
             leftIndex: 3,
             leftText: "VGM 112 fL, Réticulocytes 35 000 /mm³, Glossite de Hunter",
             rightLetter: "C",
-            rightText: "Anémie de Biermer (carence en B12)",
+            rightText: "Anémie par carence martiale pure",
           },
           {
             leftIndex: 4,
             leftText: "VGM 88 fL, Réticulocytes 210 000 /mm³, Haptoglobine indétectable",
             rightLetter: "D",
-            rightText: "Anémie hémolytique corpusculaire ou auto-immune",
+            rightText: "Insuffisance rénale chronique par déficit en EPO",
+          },
+          {
+            leftIndex: 5,
+            leftText: "VGM 86 fL, Réticulocytes 28 000 /mm³, Clairance créatinine 18 mL/min",
+            rightLetter: "E",
+            rightText: "Anémie de Biermer (carence en vitamine B12)",
           },
         ],
         options: [
           {
             letter: "A",
-            text: "Appariement : 1-A  •  2-B  •  3-C  •  4-D",
-            isCorrectSelection: false,
-            truthStatus: "FAUX",
-            detailedWhy: "Ordre simpliste non dérangé interdit en docimologie d'examen.",
+            text: "1-C · 2-A · 3-E · 4-B · 5-D",
+            isCorrectSelection: true,
+            truthStatus: "VRAI",
+            detailedWhy: "Appariement exact : 1-C (carence martiale pure), 2-A (anémie inflammatoire), 3-E (anémie mégaloblastique de Biermer), 4-B (hémolyse régénérative), 5-D (déficit en érythropoïétine).",
           },
           {
             letter: "B",
-            text: "Appariement : 1-A  •  2-D  •  3-B  •  4-C",
+            text: "1-A · 2-C · 3-E · 4-D · 5-B",
             isCorrectSelection: false,
             truthStatus: "FAUX",
-            detailedWhy: "Appariement inexact : l'anémie inflammatoire ne s'associe pas à une haptoglobine effondrée.",
+            detailedWhy: "Inversion entre carence martiale (ferritine effondrée) et anémie inflammatoire (ferritine élevée).",
           },
           {
             letter: "C",
-            text: "Appariement : 1-A  •  2-B  •  3-C  •  4-D (Déplacement officiel)",
-            isCorrectSelection: true,
-            truthStatus: "VRAI",
-            detailedWhy: "Appariement parfait : 1-A (carence martiale), 2-B (inflammation avec ferritine haute), 3-C (macrocytose et signes neuro-digestifs), 4-D (hémolyse régénérative).",
+            text: "1-C · 2-B · 3-A · 4-E · 5-D",
+            isCorrectSelection: false,
+            truthStatus: "FAUX",
+            detailedWhy: "Appariement inexact sur les profils inflammatoire, mégaloblastique et hémolytique.",
           },
           {
             letter: "D",
-            text: "Appariement : 1-C  •  2-A  •  3-D  •  4-B",
+            text: "1-E · 2-A · 3-C · 4-B · 5-D",
             isCorrectSelection: false,
             truthStatus: "FAUX",
-            detailedWhy: "Inversion des causes métaboliques et hémolytiques.",
+            detailedWhy: "Confusion entre microcytose ferriprive (VGM 70 fL) et macrocytose mégaloblastique (VGM 112 fL).",
           },
           {
             letter: "E",
-            text: "Appariement : 1-D  •  2-C  •  3-A  •  4-B",
+            text: "1-C · 2-A · 3-B · 4-E · 5-D",
             isCorrectSelection: false,
             truthStatus: "FAUX",
-            detailedWhy: "Appariement complètement erroné.",
+            detailedWhy: "Inversion entre la glossite de Hunter (Biermer, E) et l'hémolyse régénérative (B).",
           },
         ],
-        globalSynthesis: "Chaque constellation biologique oriente vers une entité précise : Ferritine basse = carence martiale ; Ferritine élevée + CRP haute = inflammation ; Macrocytose + arégénération = mégaloblastose ; Réticulocytes > 120 000 + haptoglobine nulle = hémolyse.",
+        globalSynthesis: "Correspondance exacte : 1-C · 2-A · 3-E · 4-B · 5-D.",
       },
     ],
   },
@@ -317,13 +341,21 @@ export const DRIVE_EXAM_ARCHIVES_BANK: AuthenticExamArchiveEntry[] = [
  * Recherche les annales du Drive les plus pertinentes pour un sujet donné
  */
 export function getDriveExamQuestionsForTopic(topic: string): NormalizedQcmQuestion[] {
-  const norm = (topic || "").toLowerCase();
-  const found = DRIVE_EXAM_ARCHIVES_BANK.find((entry) =>
-    norm.includes(entry.topicKey) || entry.topicKey.includes(norm) || norm.includes("aném") || norm.includes("sang") || norm.includes("hemat")
-  );
-  if (found && found.questions.length > 0) {
-    return found.questions;
-  }
-  // Retourne par défaut les annales d'hématologie/anémies si aucune correspondance directe
-  return DRIVE_EXAM_ARCHIVES_BANK[0]?.questions || [];
+  const norm = (topic || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  if (!norm) return [];
+  const found = DRIVE_EXAM_ARCHIVES_BANK.find((entry) => {
+    const cleanKey = entry.topicKey
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    return (
+      norm.includes(cleanKey) ||
+      /\b(anem|hematolog|ferritin|hemogramme|biermer|carence martiale)/i.test(norm)
+    );
+  });
+  // Zéro contamination inter-matières : ne renvoie JAMAIS d'anémies sur un cours de cardiologie, anatomie, etc.
+  return found && found.questions.length > 0 ? found.questions : [];
 }

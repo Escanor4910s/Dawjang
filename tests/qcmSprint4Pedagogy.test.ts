@@ -111,18 +111,28 @@ describe("Sprint 4 — Accélération Pédagogique 2026 (FSRS-6, Dédup Sémanti
   });
 
   test("ConstructeurQCM intègre Épreuve Faculté 45/60, Indice (I), Mots-clés pivots, Citations, Journal d'erreurs, FSRS-6 & Anki CSV", () => {
-    const src = fs.readFileSync(
-      path.join(ROOT, "src/components/quiz/ConstructeurQCM.tsx"),
-      "utf8"
-    );
-    expect(src).toContain("Épreuve Faculté · 45 QCM / 60 min");
-    expect(src).toContain("Exporter pour Anki (.csv)");
+    const files = [
+      "src/components/quiz/ConstructeurQCM.tsx",
+      "src/components/quiz/constructeur/StudioComposer.tsx",
+      "src/components/quiz/constructeur/QuestionCard.tsx",
+      "src/components/quiz/constructeur/PassationWorkspace.tsx",
+      "src/components/quiz/constructeur/SeriesLibraryView.tsx",
+      "src/hooks/useQcmSeriesStore.ts",
+      "src/hooks/useQcmGeneration.ts",
+      "src/lib/qcmConstructeurHelpers.ts",
+    ];
+    const src = files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
+    expect(src).toContain("Épreuve Faculté (45 QCM / 60 min)");
+    expect(src).toContain("Exporter PDF");
+    expect(src).toContain("Poursuivre la série");
+    expect(src).not.toContain("Exporter pour Anki (.csv)");
     expect(src).toContain("Indice (I)");
     expect(src).toContain("Mots-clés pivots");
     expect(src).toContain("Source du cours");
-    expect(src).toContain("R2C · Erreur Inacceptable");
-    expect(src).toContain("COGNITIVE_ERROR_CAUSES");
-    expect(src).toContain("handleStartFsrsReviewSession");
+    expect(src).toContain("R2C");
+    expect(src).toContain("SIMPLE_ERROR_CAUSES");
+    expect(src).toContain("onLogErrorCause");
+    expect(src).toContain("startFsrsReviewSession");
     expect(src).toContain("deduplicateQuestionsSemantically");
     expect(src).toContain("qcm_fsrs_reviews");
   });

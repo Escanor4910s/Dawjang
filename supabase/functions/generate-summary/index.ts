@@ -25,7 +25,7 @@ import { validateSummaryInputs } from "../_shared/medical-input-guard.ts";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-const MODEL = Deno.env.get("SUMMARY_MODEL") || "google/gemini-2.5-flash"; // qualité max : "google/gemini-2.5-pro"
+const MODEL = Deno.env.get("SUMMARY_MODEL") || "google/gemini-3.7-flash"; // qualité max : "google/gemini-3.8-flash"
 const ENFORCE_PLAN = true;
 const BUCKET = "course-files";
 const DENSITY: Record<string, number> = { essential: 0.25, balanced: 0.35, detailed: 0.5 };
@@ -103,9 +103,10 @@ const SUMMARY_SCHEMA = S({
 // ───────────── APPEL IA (repli intelligent multi-modèles et schémas) ─────────────
 const CANDIDATE_MODELS = [
   MODEL,
-  "google/gemini-2.5-flash",
-  "google/gemini-2.0-flash-001",
-  "google/gemini-flash-1.5",
+  "google/gemini-3.7-flash",
+  "google/gemini-3.8-flash",
+  "google/gemini-3-flash-preview",
+  "openai/gpt-4.1-mini",
 ];
 
 async function callModel(

@@ -1,9 +1,8 @@
 // src/pages/GenerateSummary.tsx
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
-  BookOpen,
   CheckCircle2,
   ClipboardPaste,
   FileUp,
@@ -15,23 +14,15 @@ import {
   Target,
   Trash2,
   Wand2,
-  AlertCircle,
-  Check,
-  FileText,
-  Layers,
   ShieldCheck,
   Eye,
-  Compass,
-  ShieldAlert,
-  FolderPlus,
   X,
-  FileDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { useToast } from "@/hooks/use-toast";
 import { useFileReader } from "@/hooks/useFileReader";
+import { cn } from "@/lib/utils";
+import { cleanUploadedFileTitle, estimateReadingMinutes } from "@/lib/studioLibraryHelpers";
 import { supabase } from "@/integrations/supabase/client";
 import { untypedTable } from "@/lib/untypedDb";
 import { cleanMedicalSourceText } from "@/lib/summaryDocConverter";
@@ -51,6 +42,7 @@ import {
 import { getSavedCourses, type StoredCourse } from "@/pages/Library";
 import { recordStudyAction } from "@/hooks/useGamification";
 import { notify } from "@/lib/notificationHub";
+import { generationTracker } from "@/contexts/GenerationTrackerContext";
 import {
   repairMedicalFormulasInText,
 } from "@/lib/remnoteStructuredEngine";
@@ -200,7 +192,6 @@ async function generateExhaustiveObjectivesSummary(params: {
       subjectHint: subject,
       isExplicitSubjectChoice: Boolean(
         subject &&
-          subject !== "Hématologie" &&
           !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(subject.trim())
       ),
     });
@@ -344,15 +335,18 @@ function looksTruncated(text: string): boolean {
 export default function GenerateSummary() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { toast } = useToast();
   const { readFile } = useFileReader();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const hydratedFromUrlRef = useRef<string | null>(null);
 
-  // Mode de synthèse (UNIQUEMENT les 2 modes purs demandés)
+  // Mode de synthèse (2 modes purs)
   const [selectedMode, setSelectedMode] = useState<PureSynthesisMode>("objectives_verbatim");
 
-  // Onglet de source
+  // Onglet de source & état 3 phases (idle / extracting / selected)
   const [sourceTab, setSourceTab] = useState<SourceTabMode>("upload");
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [isExtractingFile, setIsExtractingFile] = useState(false);
+  const [extractProgressPct, setExtractProgressPct] = useState(0);
 
   // Bibliothèque de cours synchronisée
   const [libraryCourses, setLibraryCourses] = useState<StoredCourse[]>(getSavedCourses);
@@ -366,7 +360,7 @@ export default function GenerateSummary() {
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [uploadedCourseFile, setUploadedCourseFile] = useState<File | null>(null);
   const [uploadedRawText, setUploadedRawText] = useState("");
-  const [batchExamFiles, setBatchExamFiles] = useState<File[]>([]);
+  const [batchExamFiles] = useState<File[]>([]);
 
   // Objectifs du cours (Mode 1 : Fidèle aux objectifs du cours)
   const [objectivesList, setObjectivesList] = useState<string[]>([]);
@@ -402,19 +396,29 @@ export default function GenerateSummary() {
       if (authData?.user) {
         const { data } = await supabase
           .from("courses")
-          .select("id, title, content, subject, created_at")
+          .select("id, title, content, file_name, created_at")
           .eq("user_id", authData.user.id)
           .order("created_at", { ascending: false });
 
         if (data && data.length > 0) {
           const mergedMap = new Map<string, StoredCourse>();
-          data.forEach((row: any) => {
+          (
+            data as Array<{
+              id: string;
+              title?: string | null;
+              content?: string | null;
+              created_at?: string | null;
+            }>
+          ).forEach((row) => {
             if (!row.content || row.content.trim().length < 20) return;
+            const detected = detectSubjectFromCourse(row.title || "", row.content);
+            const subj =
+              detected && detected !== "Médecine Clinique" ? detected : "Médecine";
             mergedMap.set(row.id, {
               id: row.id,
-              code: String(row.subject || "COURS").substring(0, 8).toUpperCase(),
+              code: subj.substring(0, 8).toUpperCase(),
               title: row.title || "Cours sans titre",
-              subject: row.subject || "Médecine",
+              subject: subj,
               updatedAt: row.created_at
                 ? new Date(row.created_at).toLocaleDateString("fr-FR", {
                     day: "2-digit",
@@ -520,11 +524,12 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     [verifyObjectivesSlideWithAI]
   );
 
-  // Prise en charge de ?source=library ou ?courseId=... ou raccourci localStorage
+  // Prise en charge de ?source=library ou ?courseId=... ou raccourci localStorage (1 seule hydratation par clé URL)
   useEffect(() => {
     const sourceParam = searchParams.get("source");
     const courseIdParam = searchParams.get("courseId");
     const modeParam = searchParams.get("mode");
+    const urlHydrationKey = `${sourceParam || ""}|${courseIdParam || ""}|${modeParam || ""}`;
 
     if (modeParam === "drive_objective_strategy" || modeParam === "objectives_verbatim") {
       setSelectedMode(modeParam);
@@ -533,11 +538,16 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       setSourceTab("library");
     }
 
+    if (hydratedFromUrlRef.current === urlHydrationKey) {
+      return;
+    }
+
     try {
       const rawShortcut = localStorage.getItem("hippocampus_active_course_shortcut");
       if (rawShortcut) {
         const shortcutCourse = JSON.parse(rawShortcut) as StoredCourse;
         if (shortcutCourse && shortcutCourse.content) {
+          hydratedFromUrlRef.current = urlHydrationKey;
           const cleaned = repairMedicalFormulasInText(
             cleanMedicalSourceText(shortcutCourse.content)
           );
@@ -547,7 +557,6 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
             subjectHint: shortcutCourse.subject || "",
             isExplicitSubjectChoice: Boolean(
               shortcutCourse.subject &&
-                shortcutCourse.subject !== "Hématologie" &&
                 !/^(m[eé]decine|g[eé]n[eé]ral)/i.test(shortcutCourse.subject.trim())
             ),
           });
@@ -555,7 +564,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           setIsCustomSubjectMode(false);
           setNewSubject(resolvedProfile.subjectLabel || "Auto-détection selon le cours");
           setUploadedRawText(cleaned);
-          setUploadedFileName(`${shortcutCourse.title} (Bibliothèque)`);
+          setUploadedFileName(shortcutCourse.title);
           setSelectedLibraryCourseId(shortcutCourse.id);
           setSourceTab("library");
           scanCourseForObjectives(cleaned);
@@ -570,6 +579,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     if (courseIdParam && libraryCourses.length > 0) {
       const found = libraryCourses.find((c) => c.id === courseIdParam);
       if (found) {
+        hydratedFromUrlRef.current = urlHydrationKey;
         const cleaned = repairMedicalFormulasInText(cleanMedicalSourceText(found.content));
         const resolvedProfile = inferDisciplineProfile({
           courseTitle: found.title || "",
@@ -577,7 +587,6 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           subjectHint: found.subject || "",
           isExplicitSubjectChoice: Boolean(
             found.subject &&
-              found.subject !== "Hématologie" &&
               !/^(m[eé]decine|g[eé]n[eé]ral)/i.test(found.subject.trim())
           ),
         });
@@ -585,11 +594,13 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
         setIsCustomSubjectMode(false);
         setNewSubject(resolvedProfile.subjectLabel || "Auto-détection selon le cours");
         setUploadedRawText(cleaned);
-        setUploadedFileName(`${found.title} (Bibliothèque)`);
+        setUploadedFileName(found.title);
         setSelectedLibraryCourseId(found.id);
         setSourceTab("library");
         scanCourseForObjectives(cleaned);
       }
+    } else if (!courseIdParam) {
+      hydratedFromUrlRef.current = urlHydrationKey;
     }
   }, [searchParams, libraryCourses, scanCourseForObjectives]);
 
@@ -597,6 +608,31 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     if (!uploadedRawText.trim()) return 0;
     return uploadedRawText.trim().split(/\s+/).filter(Boolean).length;
   }, [uploadedRawText]);
+
+  const selectedLibraryCourseObj = useMemo(
+    () => libraryCourses.find((c) => c.id === selectedLibraryCourseId) || null,
+    [libraryCourses, selectedLibraryCourseId]
+  );
+
+  const hasSelectedSource = Boolean(
+    uploadedFileName && (uploadedRawText.trim().length > 0 || uploadedCourseFile)
+  );
+
+  const handleClearSelectedCourse = () => {
+    setUploadedCourseFile(null);
+    setSelectedLibraryCourseId(null);
+    setUploadedFileName(null);
+    setUploadedRawText("");
+    setNewTitle("");
+    setNewSubject("Auto-détection selon le cours");
+    setIsCustomSubjectMode(false);
+    setObjectivesList([]);
+    setRawObjectivesSlideSnippet(null);
+    setHadExplicitObjectivesInCourse(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
 
   const filteredLibraryCourses = useMemo(() => {
     const q = (librarySearchQuery || "").trim().toLowerCase();
@@ -609,9 +645,11 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     );
   }, [libraryCourses, librarySearchQuery]);
 
-  // Lecture d'un fichier uploadé (réinitialise proprement les métadonnées/objectifs du cours précédent)
+  // Lecture d'un fichier uploadé avec état d'extraction et substitution complète de la dropzone
   const processSelectedFile = async (file: File) => {
-    const cleanedTitle = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim();
+    const cleanedTitle = cleanUploadedFileTitle(file.name);
+    setIsExtractingFile(true);
+    setExtractProgressPct(12);
     setUploadedCourseFile(file);
     setSelectedLibraryCourseId(null);
     setUploadedFileName(file.name);
@@ -620,59 +658,49 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     setRawObjectivesSlideSnippet(null);
     setHadExplicitObjectivesInCourse(null);
 
-    const result = await readFile(file);
-    if (result.success && result.content) {
-      const cleaned = repairMedicalFormulasInText(cleanMedicalSourceText(result.content));
-      setUploadedRawText(cleaned);
-
-      const detectedSubject = detectSubjectFromCourse(cleanedTitle, cleaned);
-      setIsCustomSubjectMode(false);
-      setNewSubject(
-        detectedSubject && detectedSubject !== "Médecine Clinique"
-          ? detectedSubject
-          : "Auto-détection selon le cours"
-      );
-
-      scanCourseForObjectives(cleaned);
-      const detected = extractObjectivesFromCourseText(cleaned);
-
-      toast({
-        title: "Support de cours chargé avec succès",
-        description: `${file.name} (${cleaned
-          .split(/\s+/)
-          .filter(Boolean)
-          .length.toLocaleString("fr-FR")} mots · Matière : ${
-          detectedSubject !== "Médecine Clinique" ? detectedSubject : "Auto-détection"
-        }${
-          detected.length > 0
-            ? ` · ${detected.length} objectifs extraits de la diapositive`
-            : " · Vérification des objectifs en cours"
-        }).`,
+    try {
+      const result = await readFile(file, {
+        mode: "courses",
+        onProgress: (p) => {
+          if (typeof p.pct === "number") {
+            setExtractProgressPct(Math.max(15, Math.min(96, p.pct)));
+          }
+        },
       });
-    } else {
-      toast({
-        title: "Erreur de lecture du fichier",
-        description: result.error || "Impossible d'extraire le texte de ce document.",
-        variant: "destructive",
-      });
+      if (result.success && result.content) {
+        const cleaned = repairMedicalFormulasInText(cleanMedicalSourceText(result.content));
+        setUploadedRawText(cleaned);
+
+        const detectedSubject = detectSubjectFromCourse(cleanedTitle, cleaned);
+        setIsCustomSubjectMode(false);
+        setNewSubject(
+          detectedSubject && detectedSubject !== "Médecine Clinique"
+            ? detectedSubject
+            : "Auto-détection selon le cours"
+        );
+
+        scanCourseForObjectives(cleaned);
+        const detected = extractObjectivesFromCourseText(cleaned);
+        const wc = cleaned.split(/\s+/).filter(Boolean).length;
+
+        notify.success(
+          `Cours prêt : ${cleanedTitle}`,
+          `${wc.toLocaleString("fr-FR")} mots${
+            detected.length > 0 ? ` · ${detected.length} objectifs détectés` : ""
+          }.`,
+          { category: "study" }
+        );
+      } else {
+        handleClearSelectedCourse();
+        notify.error(
+          "Lecture impossible",
+          result.error || "Impossible d'extraire le texte de ce document."
+        );
+      }
+    } finally {
+      setIsExtractingFile(false);
+      setExtractProgressPct(0);
     }
-  };
-
-  // Upload en masse d'examens et annales pour le Mode 3 (Protocole Argon)
-  const handleBatchExamsSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      const incoming = Array.from(e.target.files);
-      setBatchExamFiles((prev) => {
-        const existing = new Set(prev.map((f) => f.name));
-        const unique = incoming.filter((f) => !existing.has(f.name));
-        return [...prev, ...unique];
-      });
-      e.target.value = "";
-    }
-  };
-
-  const removeBatchExamFile = (fileName: string) => {
-    setBatchExamFiles((prev) => prev.filter((f) => f.name !== fileName));
   };
 
   const handleSelectLibraryCourse = (course: StoredCourse) => {
@@ -686,31 +714,29 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       subjectHint: course.subject || "",
       isExplicitSubjectChoice: Boolean(
         course.subject &&
-          course.subject !== "Hématologie" &&
           !/^(m[eé]decine|g[eé]n[eé]ral)/i.test(course.subject.trim())
       ),
     });
     setIsCustomSubjectMode(false);
     setNewSubject(resolvedProfile.subjectLabel || "Auto-détection selon le cours");
     setUploadedRawText(cleaned);
-    setUploadedFileName(`${course.title} (Bibliothèque)`);
+    setUploadedFileName(course.title);
     scanCourseForObjectives(cleaned);
 
-    toast({
-      title: "Cours sélectionné depuis la Bibliothèque",
-      description: `« ${course.title} » (${resolvedProfile.subjectLabel}) est prêt à être synthétisé.`,
-    });
+    notify.success(
+      `Cours prêt : ${course.title}`,
+      `${resolvedProfile.subjectLabel} · ${course.wordCount.toLocaleString("fr-FR")} mots.`,
+      { category: "study" }
+    );
   };
 
   // Extraction ou Proposition automatique des objectifs du cours par l'IA
   const handleProposeObjectivesWithAI = async () => {
     if (!uploadedRawText || uploadedRawText.trim().length < 30) {
-      toast({
-        title: "Aucun cours chargé",
-        description:
-          "Importez d'abord un fichier, choisissez un cours de la bibliothèque ou collez votre texte.",
-        variant: "destructive",
-      });
+      notify.error(
+        "Aucun cours chargé",
+        "Importez un fichier, choisissez un cours ou collez votre texte."
+      );
       return;
     }
 
@@ -769,7 +795,6 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           subjectHint: newSubject,
           isExplicitSubjectChoice: Boolean(
             newSubject &&
-              newSubject !== "Hématologie" &&
               !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(newSubject.trim())
           ),
         });
@@ -777,11 +802,11 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       }
 
       setObjectivesList(proposed);
-      toast({
-        title: `${proposed.length} objectifs extraits et validés`,
-        description:
-          "Chaque objectif sera traité individuellement du 1er jusqu'au dernier sans aucune omission.",
-      });
+      notify.success(
+        `${proposed.length} objectifs extraits`,
+        "Chaque objectif sera rédigé individuellement du premier au dernier.",
+        { category: "study" }
+      );
     } finally {
       setIsProposingObjectives(false);
     }
@@ -837,6 +862,15 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     setCurrentStepIndex(1);
     setTotalStepsCount(2);
     setProgressLabel("Lecture intégrale du support de cours...");
+    const argonJobId = `summary-argon-${Date.now()}`;
+    generationTracker.startJob({
+      id: argonJobId,
+      kind: "summary",
+      title,
+      stepLabel: "Lecture intégrale du support de cours…",
+      pct: 10,
+      targetRoute: "/summaries",
+    });
 
     try {
       let courseText = "";
@@ -859,7 +893,6 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       // Recalibre la matière et les objectifs UNIQUEMENT depuis le nouveau cours (zéro fuite d'une matière précédente)
       const isExplicitChoice =
         Boolean(rawSubjectHint) &&
-        rawSubjectHint !== "Hématologie" &&
         !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(rawSubjectHint);
       const resolvedProfile = inferDisciplineProfile({
         courseTitle: title,
@@ -903,6 +936,10 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           setCurrentStepIndex(step);
           setTotalStepsCount(total);
           setProgressLabel(label);
+          generationTracker.updateJob(argonJobId, {
+            pct: Math.min(95, Math.round((step / Math.max(1, total)) * 90)),
+            stepLabel: label,
+          });
         },
       });
 
@@ -912,7 +949,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
 
       const { data: userData } = await supabase.auth.getUser();
       const userId = userData?.user?.id;
-      let insertedRow: any = null;
+      let insertedRow: { id?: string } | null = null;
 
       if (userId) {
         try {
@@ -967,18 +1004,29 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
         label: `Synthèse « ${title} » (Protocole Argon)`,
       });
 
-      toast({
-        title: "Synthèse & Audit générés avec succès !",
-        description: `"${title}" est prêt. Vous pouvez le lire, le modifier et télécharger le PDF officiel à tout moment.`,
+      generationTracker.completeJob(argonJobId, {
+        title,
+        stepLabel: `Synthèse prête (${wc.toLocaleString("fr-FR")} mots)`,
+        targetRoute: `/summary/${createdItem.id}`,
       });
 
-      navigate(`/summary/${createdItem.id}`);
-    } catch (err: any) {
-      toast({
-        title: "Erreur lors de la génération",
-        description: err?.message || "Impossible de générer le rapport.",
-        variant: "destructive",
-      });
+      notify.aiReady(
+        "Synthèse & audit prêts",
+        `« ${title} » (${wc.toLocaleString("fr-FR")} mots) est enregistré dans vos résumés.`,
+        { label: "Ouvrir", to: `/summary/${createdItem.id}` }
+      );
+
+      if (
+        typeof window !== "undefined" &&
+        /\/(summaries\/new|generate-summary)/i.test(window.location.pathname)
+      ) {
+        navigate(`/summary/${createdItem.id}`);
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Impossible de générer le rapport.";
+      generationTracker.failJob(argonJobId, msg);
+      notify.error("Erreur lors de la génération", msg);
     } finally {
       setIsGenerating(false);
       setProgressLabel("");
@@ -993,7 +1041,6 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     const trimmedHint = newSubject.trim();
     const isExplicitHint =
       Boolean(trimmedHint) &&
-      trimmedHint !== "Hématologie" &&
       !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(trimmedHint);
     const resolvedProfile = inferDisciplineProfile({
       courseTitle: title,
@@ -1022,6 +1069,11 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
             .map((o, idx) => `${idx + 1}. ${o}`)
             .join("\n")}`;
 
+    const initialSummaryLabel =
+      selectedMode === "objectives_verbatim"
+        ? `Rédaction intégrale de l'Objectif 1 sur ${effectiveObjectives.length} : « ${effectiveObjectives[0]} »...`
+        : "Croisement avec les annales et rédaction de la Synthèse Unifiée (Protocole Argon)...";
+
     setIsGenerating(true);
     setCurrentStepIndex(1);
     setTotalStepsCount(
@@ -1029,11 +1081,27 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
         ? effectiveObjectives.length
         : 3
     );
-    setProgressLabel(
-      selectedMode === "objectives_verbatim"
-        ? `Rédaction intégrale de l'Objectif 1 sur ${effectiveObjectives.length} : « ${effectiveObjectives[0]} »...`
-        : "Croisement avec les annales et rédaction de la Synthèse Unifiée (Protocole Argon)..."
-    );
+    setProgressLabel(initialSummaryLabel);
+
+    const summaryJobId = `summary-${Date.now()}`;
+    generationTracker.startJob({
+      id: summaryJobId,
+      kind: "summary",
+      title,
+      stepLabel: initialSummaryLabel,
+      pct: 10,
+      targetRoute: "/summaries",
+    });
+
+    const reportSummaryProgress = (step: number, total: number, label: string) => {
+      setCurrentStepIndex(step);
+      setTotalStepsCount(total);
+      setProgressLabel(label);
+      generationTracker.updateJob(summaryJobId, {
+        pct: Math.min(95, Math.max(12, Math.round(((step - 0.15) / Math.max(1, total)) * 92))),
+        stepLabel: label,
+      });
+    };
 
     try {
       let generatedMarkdown = "";
@@ -1068,9 +1136,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           forcedMatiere: resolvedSubject,
           predefinedObjectives: effectiveObjectives.length > 0 ? effectiveObjectives : undefined,
           onProgress: (step, total, label) => {
-            setCurrentStepIndex(step);
-            setTotalStepsCount(total);
-            setProgressLabel(label);
+            reportSummaryProgress(step, total, label);
           },
         });
 
@@ -1082,9 +1148,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
             courseText: effectiveCourseText,
             predefinedObjectives: effectiveObjectives,
             onProgress: (step, total, label) => {
-              setCurrentStepIndex(step);
-              setTotalStepsCount(total);
-              setProgressLabel(label);
+              reportSummaryProgress(step, total, label);
             },
           });
           if (masterResult?.markdown && masterResult.markdown.trim().length > 200) {
@@ -1105,9 +1169,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
               courseText: effectiveCourseText,
               extractedObjectives: effectiveObjectives,
               onProgress: (step, total, label) => {
-                setCurrentStepIndex(step);
-                setTotalStepsCount(total);
-                setProgressLabel(label);
+                reportSummaryProgress(step, total, label);
               },
             });
             if (dualResult?.markdown && dualResult.markdown.trim().length > 200) {
@@ -1156,9 +1218,9 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
             courseText: effectiveCourseText,
             objectives: effectiveObjectives,
             onProgress: (currentObj, totalObjs, objTitle) => {
-              setCurrentStepIndex(currentObj);
-              setTotalStepsCount(totalObjs);
-              setProgressLabel(
+              reportSummaryProgress(
+                currentObj,
+                totalObjs,
                 `Objectif ${currentObj} / ${totalObjs} en cours : « ${objTitle} »`
               );
             },
@@ -1191,7 +1253,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
 
       const { data: userData } = await supabase.auth.getUser();
       const userId = userData?.user?.id;
-      let insertedRow: any = null;
+      let insertedRow: { id?: string } | null = null;
 
       if (userId) {
         try {
@@ -1248,33 +1310,41 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       });
 
       if (selectedMode === "objectives_verbatim" && lastFailedObjectives.length > 0) {
-        toast({
-          title: "Certains objectifs n'ont pas pu être rédigés par l'IA",
-          description: `Objectif(s) ${lastFailedObjectives.join(", ")} : ${
-            lastAcademicEngineError || "service IA indisponible ou quota atteint"
-          } (extraction structurée du cours insérée).`,
-          variant: "destructive",
-        });
+        notify.warning(
+          "Rédaction partielle par l'IA",
+          `Objectif(s) ${lastFailedObjectives.join(", ")} : ${
+            lastAcademicEngineError || "extraction structurée du cours utilisée en secours"
+          }.`
+        );
       }
 
       notify.aiReady(
-        "Synthèse générée avec succès",
-        `Votre fiche « ${title} » (${wc.toLocaleString("fr-FR")} mots · ${
+        "Synthèse prête",
+        `« ${title} » (${wc.toLocaleString("fr-FR")} mots · ${
           selectedMode === "objectives_verbatim"
-            ? `${objectivesList.length}/${objectivesList.length} objectifs traités`
-            : "Synthèse Unifiée (Protocole Argon)"
-        }) est enregistrée et prête à être révisée.`,
+            ? `${effectiveObjectives.length} objectif${effectiveObjectives.length > 1 ? "s" : ""}`
+            : "Synthèse & Audit d'annales"
+        }) est enregistrée.`,
         { label: "Ouvrir la synthèse", to: `/summary/${createdItem.id}` }
       );
 
-      // Redirection directe vers la page dédiée de lecture/édition du résumé
-      navigate(`/summary/${createdItem.id}`);
-    } catch (err: any) {
-      toast({
-        title: "Erreur lors de la génération",
-        description: err?.message || "Impossible de générer la synthèse.",
-        variant: "destructive",
+      generationTracker.completeJob(summaryJobId, {
+        title,
+        stepLabel: `Synthèse prête (${wc.toLocaleString("fr-FR")} mots)`,
+        targetRoute: `/summary/${createdItem.id}`,
       });
+
+      if (
+        typeof window !== "undefined" &&
+        /\/(summaries\/new|generate-summary)/i.test(window.location.pathname)
+      ) {
+        navigate(`/summary/${createdItem.id}`);
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Impossible de générer la synthèse.";
+      generationTracker.failJob(summaryJobId, msg);
+      notify.error("Erreur lors de la génération", msg);
     } finally {
       setIsGenerating(false);
       setProgressLabel("");
@@ -1287,158 +1357,85 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
   }, [isGenerating, currentStepIndex, totalStepsCount]);
 
   return (
-    <div className="min-h-screen w-full pb-16">
-      <div className="container max-w-6xl mx-auto py-6 px-4 sm:px-6 space-y-7">
-        {/* =====================================================================
-            EN-TÊTE STUDIO ACADÉMIQUE (UNIFIÉ AVEC CONSTRUCTEUR QCM & SYNTHÈSES)
-        ===================================================================== */}
-        <header className="w-full space-y-2 pb-5 border-b border-border/80">
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
-            <span>
-              Constructeur de synthèses médicales • Fidèle aux Objectifs &amp; Synthèse Unifiée (Protocole Argon)
-            </span>
-          </div>
+    <div className="min-h-full w-full">
+      <div className="mx-auto w-full max-w-[920px] px-4 sm:px-6 lg:px-8 py-7 sm:py-9 pb-24 space-y-6">
+        {/* EN-TÊTE SOBRE */}
+        <header className="space-y-4 pb-6 border-b border-border/70">
+          <button
+            type="button"
+            onClick={() => navigate("/summaries")}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Retour aux résumés</span>
+          </button>
 
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-0.5">
-            <h1 className="font-serif text-2xl sm:text-[28px] font-bold tracking-tight text-foreground leading-tight shrink-0">
-              Constructeur de Synthèses
-            </h1>
-
-            <nav
-              aria-label="Navigation Synthèses"
-              className="inline-flex flex-nowrap items-center gap-1 p-1.5 rounded-2xl bg-muted/90 border border-border/80 w-fit max-w-full overflow-x-auto shrink-0"
-            >
-              <button
-                type="button"
-                onClick={() => navigate("/summaries")}
-                className="relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 text-muted-foreground hover:text-foreground"
-              >
-                <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                <span>Mes Synthèses</span>
-              </button>
-
-              {[
-                {
-                  id: "objectives_verbatim" as PureSynthesisMode,
-                  label: "1. Fidèle aux Objectifs",
-                  icon: Target,
-                },
-                {
-                  id: "drive_objective_strategy" as PureSynthesisMode,
-                  label: "2. Objectifs & Audit d'Annales (Argon)",
-                  icon: ShieldCheck,
-                },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const isActive = selectedMode === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setSelectedMode(tab.id)}
-                    className={`relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 ${
-                      isActive
-                        ? "bg-card text-foreground shadow-sm border border-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        isActive ? "text-primary" : ""
-                      }`}
-                    />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-        </header>
-
-        {/* ÉTAPE 1 : CHOIX DE L'ARCHITECTURE (2 MODES EXCLUSIFS) */}
-        <section className="rounded-3xl border border-border/80 bg-card p-6 sm:p-8 space-y-5 shadow-sm">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center px-3 py-1 rounded-full bg-primary/10 text-primary text-[11px] font-bold tracking-wider uppercase">
-                1. ARCHITECTURE DE SYNTHÈSE MÉDICALE
-              </span>
-              <span className="text-xs font-mono text-muted-foreground">
-                100 % des Objectifs &amp; Tableaux du cours garantis
-              </span>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight">
+                Nouvelle synthèse
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Choisissez l&apos;approche pédagogique et importez votre support de cours.
+              </p>
             </div>
-            <h2 className="text-xl font-extrabold text-foreground">
-              Choisissez votre mode de rédaction
-            </h2>
-            <p className="text-xs sm:text-sm text-muted-foreground">
-              Sélectionnez l&apos;architecture souhaitée : le Mode 1 traite les objectifs du cours, tandis que le Protocole Argon génère la Synthèse Unifiée complète (Cours + Audit d&apos;annales en masse).
-            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* SÉLECTEUR D'APPROCHE UNIQUE (2 MODES PURS, ZÉRO DOUBLON) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             {[
               {
                 id: "objectives_verbatim" as PureSynthesisMode,
-                title: "Fidèle aux Objectifs",
-                desc: "Extrait la diapositive officielle « Objectifs » du professeur et consacre 1 passe dédiée à chaque objectif du 1er au dernier.",
+                title: "Fidèle aux objectifs",
+                desc: "Extrait la diapositive d'objectifs du cours et rédige chaque point du premier au dernier.",
                 icon: Target,
-                badge: "MODE 1",
               },
               {
                 id: "drive_objective_strategy" as PureSynthesisMode,
-                title: "Objectifs & Audit d'Annales",
-                desc: "Synthèse Unifiée en 4 Parties : Audit d'incidence par sous-partie, Cours exhaustif complet, 5 Pièges Majeurs & Démarche Cas Clinique.",
+                title: "Objectifs & Audit d'annales",
+                desc: "Croise votre cours avec vos sujets d'examens pour dégager incidence, pièges et démarche clinique.",
                 icon: ShieldCheck,
-                badge: "PROTOCOLE ARGON",
-                isHighlight: true,
               },
             ].map((modeCard) => {
               const MIcon = modeCard.icon;
               const active = selectedMode === modeCard.id;
               return (
-                <div
+                <button
                   key={modeCard.id}
+                  type="button"
                   onClick={() => setSelectedMode(modeCard.id)}
-                  className={`p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col justify-between gap-3 ${
+                  className={cn(
+                    "text-left p-4 rounded-2xl border transition-[border-color,background-color,box-shadow] cursor-pointer space-y-1.5",
                     active
-                      ? "border-primary bg-primary/5 shadow-sm ring-1 ring-primary/30"
-                      : "border-border bg-background/50 hover:border-primary/40"
-                  }`}
+                      ? "border-primary bg-primary/[0.05] ring-1 ring-primary/25 shadow-2xs"
+                      : "border-border/80 bg-card hover:border-primary/40"
+                  )}
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <MIcon className="w-4 h-4 text-primary shrink-0" />
-                        <span className="text-xs sm:text-sm font-bold text-foreground">
-                          {modeCard.title}
-                        </span>
-                      </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[9.5px] font-extrabold uppercase ${
-                          modeCard.isHighlight
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        {modeCard.badge}
-                      </span>
-                    </div>
-                    <p className="text-[11.5px] text-muted-foreground leading-relaxed">
-                      {modeCard.desc}
-                    </p>
+                  <div className="flex items-center gap-2">
+                    <MIcon
+                      className={cn(
+                        "h-4 w-4 shrink-0",
+                        active ? "text-primary" : "text-muted-foreground"
+                      )}
+                    />
+                    <span className="text-sm font-semibold text-foreground">
+                      {modeCard.title}
+                    </span>
                   </div>
-                </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {modeCard.desc}
+                  </p>
+                </button>
               );
             })}
           </div>
-        </section>
+        </header>
 
-        {/* ========================================================================
-            SI MODE 3 (PROTOCOLE ARGON) : SCHÉMA AUTONOME SANS DOUBLON DE L'ÉTAPE 1
-        ======================================================================== */}
+        {/* MODE 2 : PROTOCOLE ARGON (COURS + ANNALES) */}
         {selectedMode === "drive_objective_strategy" ? (
           <ObjectiveExamBatchUploader
             defaultCourseFile={uploadedCourseFile}
+            initialLibraryCourse={selectedLibraryCourseObj}
             isGenerating={isGenerating}
             progressLabel={progressLabel}
             onGenerateComplete={handleGenerateFromBatchUploader}
@@ -1451,247 +1448,246 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           />
         ) : (
           <>
-            {/* ====================================================================
-                SI MODE 1 OU MODE 2 : ÉTAPE 2 — SOURCE DU COURS & IDENTIFICATION
-            ==================================================================== */}
-            <section className="rounded-3xl border border-[#E5DEC9] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 sm:p-7 space-y-5 shadow-[0_10px_30px_-14px_rgba(24,24,27,0.05)]">
+            {/* MODE 1 : SOURCE DU COURS (MACHINE À ÉTATS 3 PHASES) */}
+            <section className="rounded-2xl border border-border/80 bg-card p-6 sm:p-7 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="w-7 h-7 rounded-xl bg-[#18181B] text-[#FAF8F5] font-mono text-xs font-bold inline-flex items-center justify-center shadow-2xs">
-                    02
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-[#18181B] dark:text-zinc-100">
-                      Source du Cours &amp; Identification
-                    </h2>
-                    <p className="text-xs text-[#71717A]">
-                      Importez votre polycopié PDF/DOCX, choisissez un cours enregistré ({libraryCourses.length}) ou collez votre texte.
-                    </p>
-                  </div>
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-foreground">
+                    Support de cours
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Importez un document, choisissez un cours enregistré ou collez un extrait.
+                  </p>
                 </div>
 
-                {/* Sélecteur 3 sources */}
-                <div className="inline-flex items-center rounded-xl bg-[#FAF8F5] dark:bg-zinc-800 p-1 border border-[#E5DEC9] dark:border-zinc-700 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => setSourceTab("upload")}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      sourceTab === "upload"
-                        ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-2xs"
-                        : "text-[#71717A] hover:text-[#18181B]"
-                    }`}
-                  >
-                    <FileUp className="h-3.5 w-3.5" />
-                    <span>Fichier (PDF / DOCX)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSourceTab("library")}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      sourceTab === "library"
-                        ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-2xs"
-                        : "text-[#71717A] hover:text-[#18181B]"
-                    }`}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span>Bibliothèque ({libraryCourses.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSourceTab("paste")}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                      sourceTab === "paste"
-                        ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-2xs"
-                        : "text-[#71717A] hover:text-[#18181B]"
-                    }`}
-                  >
-                    <ClipboardPaste className="h-3.5 w-3.5" />
-                    <span>Texte libre</span>
-                  </button>
-                </div>
+                {!hasSelectedSource && !isExtractingFile && (
+                  <div className="inline-flex items-center rounded-xl bg-muted/70 p-1 border border-border/70 self-start sm:self-auto">
+                    {[
+                      { id: "upload" as const, label: "Fichier", icon: FileUp },
+                      {
+                        id: "library" as const,
+                        label: `Mes cours (${libraryCourses.length})`,
+                        icon: FolderOpen,
+                      },
+                      { id: "paste" as const, label: "Texte", icon: ClipboardPaste },
+                    ].map((tab) => {
+                      const Icon = tab.icon;
+                      const active = sourceTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setSourceTab(tab.id)}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer",
+                            active
+                              ? "bg-card text-foreground shadow-2xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              {/* Onglet 1 : Upload Fichier */}
-              {sourceTab === "upload" && (
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDraggingFile(true);
-                  }}
-                  onDragLeave={() => setIsDraggingFile(false)}
-                  onDrop={async (e) => {
-                    e.preventDefault();
-                    setIsDraggingFile(false);
-                    const file = e.dataTransfer.files?.[0];
-                    if (file) await processSelectedFile(file);
-                  }}
-                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl border-2 border-dashed transition-all ${
-                    isDraggingFile
-                      ? "border-[#D96B43] bg-[#D96B43]/10"
-                      : uploadedFileName
-                      ? "border-[#2E6F4E]/45 bg-[#2E6F4E]/[0.05]"
-                      : "border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5]/75 dark:bg-zinc-800/40 hover:border-[#D96B43]/50"
-                  }`}
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div
-                      className={`p-3.5 rounded-2xl shrink-0 ${
-                        uploadedFileName
-                          ? "bg-[#2E6F4E]/15 text-[#2E6F4E]"
-                          : "bg-[#D96B43]/15 text-[#D96B43]"
-                      }`}
-                    >
-                      {uploadedFileName ? (
-                        <CheckCircle2 className="h-5 w-5" />
-                      ) : (
-                        <FileUp className="h-5 w-5" />
-                      )}
+              {/* Phase 2 : Extraction en cours */}
+              {isExtractingFile ? (
+                <div className="rounded-xl border border-border bg-background/70 p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 font-medium text-foreground">
+                      <Loader2 className="h-4 w-4 text-primary animate-spin" />
+                      <span>Extraction du document « {uploadedFileName} »…</span>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#18181B] dark:text-zinc-100 truncate">
-                        {uploadedFileName
-                          ? `Document actif : ${uploadedFileName}`
-                          : "Glissez-déposez un polycopié (.PDF, .DOCX, .PPTX, .TXT)"}
-                      </p>
-                      <p className="text-xs text-[#71717A] mt-0.5">
-                        {sourceWordCount > 0
-                          ? `${sourceWordCount.toLocaleString(
-                              "fr-FR"
-                            )} mots extraits · Lecture intégrale de la 1re à la dernière diapositive`
-                          : "Détection automatique de la diapositive Objectifs, des formules LaTeX et des tableaux cliniques"}
-                      </p>
-                    </div>
-                  </div>
-                  <label className="cursor-pointer inline-flex items-center justify-center gap-2 rounded-xl bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 px-4 py-2.5 text-xs font-semibold hover:bg-[#27272A] transition-all shrink-0 shadow-xs">
-                    <FileUp className="h-3.5 w-3.5 text-[#D96B43]" />
-                    <span>{uploadedFileName ? "Changer de fichier" : "Parcourir..."}</span>
-                    <input
-                      type="file"
-                      accept=".pdf,.docx,.doc,.pptx,.txt,.md"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (f) await processSelectedFile(f);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {/* Onglet 2 : Bibliothèque */}
-              {sourceTab === "library" && (
-                <div className="space-y-3 rounded-2xl border border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5]/70 dark:bg-zinc-800/40 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="relative flex-1">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#71717A]" />
-                      <Input
-                        value={librarySearchQuery}
-                        onChange={(e) => setLibrarySearchQuery(e.target.value)}
-                        placeholder="Rechercher un cours enregistré dans votre Bibliothèque..."
-                        className="pl-8.5 h-9 text-xs bg-white dark:bg-zinc-900 border-[#E5DEC9] rounded-xl"
-                      />
-                    </div>
-                    <span className="font-mono text-[11px] text-[#71717A] shrink-0">
-                      {filteredLibraryCourses.length} cours disponible(s)
+                    <span className="font-mono text-muted-foreground tabular-nums">
+                      {extractProgressPct}%
                     </span>
                   </div>
-
-                  {filteredLibraryCourses.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-[#71717A]">
-                      Aucun cours trouvé dans votre Bibliothèque. Importez un fichier dans l&apos;onglet « Fichier ».
+                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-300"
+                      style={{ width: `${Math.max(10, extractProgressPct)}%` }}
+                    />
+                  </div>
+                </div>
+              ) : hasSelectedSource && sourceTab !== "paste" ? (
+                /* Phase 3 : Cours prêt (substitution complète de la dropzone) */
+                <div className="rounded-xl border border-primary/35 bg-primary/[0.03] p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
+                      <CheckCircle2 className="h-5 w-5" />
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
-                      {filteredLibraryCourses.map((course) => {
-                        const isSelected = selectedLibraryCourseId === course.id;
-                        return (
-                          <button
-                            key={course.id}
-                            type="button"
-                            onClick={() => handleSelectLibraryCourse(course)}
-                            className={`text-left p-3.5 rounded-xl border transition-all flex items-start justify-between gap-2 ${
-                              isSelected
-                                ? "border-[#D96B43] bg-[#D96B43]/[0.08] shadow-2xs"
-                                : "border-[#E5DEC9] dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-[#D96B43]/50"
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#FAF8F5] dark:bg-zinc-800 border border-[#E5DEC9] dark:border-zinc-700 text-[#52525B]">
-                                  {course.subject}
-                                </span>
-                                <span className="text-[10.5px] font-mono text-[#71717A]">
-                                  {course.wordCount.toLocaleString("fr-FR")} mots
-                                </span>
-                              </div>
-                              <p className="text-xs font-semibold text-[#18181B] dark:text-zinc-100 truncate mt-1.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-foreground truncate">
+                        {newTitle || uploadedFileName}
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                        {sourceWordCount.toLocaleString("fr-FR")} mots · ~
+                        {estimateReadingMinutes(sourceWordCount)} min
+                        {objectivesList.length > 0
+                          ? ` · ${objectivesList.length} objectif${
+                              objectivesList.length > 1 ? "s" : ""
+                            }`
+                          : ""}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleClearSelectedCourse}
+                    className="h-8 gap-1.5 rounded-lg text-xs shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Changer</span>
+                  </Button>
+                </div>
+              ) : (
+                /* Phase 1 : Sélection de source */
+                <>
+                  {sourceTab === "upload" && (
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(true);
+                      }}
+                      onDragLeave={() => setIsDraggingFile(false)}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        setIsDraggingFile(false);
+                        const file = e.dataTransfer.files?.[0];
+                        if (file) await processSelectedFile(file);
+                      }}
+                      className={cn(
+                        "group cursor-pointer flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-colors",
+                        isDraggingFile
+                          ? "border-primary bg-primary/[0.06]"
+                          : "border-border bg-background/50 hover:border-primary/60"
+                      )}
+                    >
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary mb-2.5 transition-transform group-hover:scale-105">
+                        <FileUp className="h-5 w-5" />
+                      </div>
+                      <span className="text-sm font-semibold text-foreground">
+                        Glissez un polycopié ici ou cliquez pour parcourir
+                      </span>
+                      <span className="text-xs text-muted-foreground mt-1">
+                        PDF, DOCX, PPTX, PPT, TXT · Détection automatique des objectifs
+                      </span>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".pdf,.docx,.doc,.pptx,.ppt,.txt,.md"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) await processSelectedFile(f);
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+
+                  {sourceTab === "library" && (
+                    <div className="space-y-3 rounded-xl border border-border/80 bg-background/50 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="relative flex-1">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                          <Input
+                            value={librarySearchQuery}
+                            onChange={(e) => setLibrarySearchQuery(e.target.value)}
+                            placeholder="Rechercher parmi vos cours…"
+                            className="pl-9 h-9 text-xs bg-card rounded-xl"
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                          {filteredLibraryCourses.length} cours
+                        </span>
+                      </div>
+
+                      {filteredLibraryCourses.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-muted-foreground">
+                          Aucun cours disponible. Importez un fichier dans l&apos;onglet « Fichier ».
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                          {filteredLibraryCourses.map((course) => (
+                            <button
+                              key={course.id}
+                              type="button"
+                              onClick={() => handleSelectLibraryCourse(course)}
+                              className="text-left p-3.5 rounded-xl border border-border bg-card hover:border-primary/50 transition-colors cursor-pointer"
+                            >
+                              <p className="text-xs font-semibold text-foreground truncate">
                                 {course.title}
                               </p>
-                            </div>
-                            {isSelected && (
-                              <CheckCircle2 className="h-4 w-4 text-[#D96B43] shrink-0 mt-0.5" />
-                            )}
-                          </button>
-                        );
-                      })}
+                              <p className="text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                                {course.subject} · {course.wordCount.toLocaleString("fr-FR")} mots
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+
+                  {sourceTab === "paste" && (
+                    <textarea
+                      rows={6}
+                      value={uploadedRawText}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setUploadedRawText(val);
+                        setUploadedFileName(val.trim() ? "Texte collé" : null);
+                        scanCourseForObjectives(val);
+                      }}
+                      placeholder="Collez ici votre cours, polycopié ou prise de notes…"
+                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary leading-relaxed"
+                    />
+                  )}
+                </>
               )}
 
-              {/* Onglet 3 : Texte libre */}
-              {sourceTab === "paste" && (
-                <div className="space-y-2">
-                  <textarea
-                    rows={6}
-                    value={uploadedRawText}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setUploadedRawText(val);
-                      setUploadedFileName(val.trim() ? "Texte collé manuellement" : null);
-                      scanCourseForObjectives(val);
-                    }}
-                    placeholder="Collez ici l'intégralité de votre cours, polycopié ou prise de notes..."
-                    className="w-full rounded-2xl border border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 px-4 py-3 text-xs text-[#18181B] dark:text-zinc-100 focus:outline-none focus:border-[#D96B43] leading-relaxed font-sans"
-                  />
-                </div>
-              )}
-
-              {/* Titre & Discipline */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              {/* Intitulé & Matière */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <label className="text-[11px] font-semibold text-[#52525B] dark:text-zinc-400">
-                    Intitulé de la Synthèse
+                  <label className="text-xs font-medium text-foreground block">
+                    Intitulé de la synthèse
                   </label>
                   <Input
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="Ex : Anémies — Diagnostic & Prise en charge (Pr Saliou Diop)"
-                    className="h-10 text-xs rounded-xl border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800"
+                    placeholder="Ex : Anémies, diagnostic et prise en charge"
+                    className="h-10 text-sm rounded-xl bg-background"
                   />
                 </div>
+
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-semibold text-[#52525B] dark:text-zinc-400">
-                      Discipline / Unité d&apos;Enseignement
-                    </label>
+                    <label className="text-xs font-medium text-foreground">Matière</label>
                     {newSubject !== "Auto-détection selon le cours" && (
                       <button
                         type="button"
                         onClick={() => {
                           setIsCustomSubjectMode(false);
-                          const reDetected = uploadedRawText.trim() || newTitle.trim()
-                            ? detectSubjectFromCourse(newTitle, uploadedRawText)
-                            : "";
+                          const reDetected =
+                            uploadedRawText.trim() || newTitle.trim()
+                              ? detectSubjectFromCourse(newTitle, uploadedRawText)
+                              : "";
                           setNewSubject(
                             reDetected && reDetected !== "Médecine Clinique"
                               ? reDetected
                               : "Auto-détection selon le cours"
                           );
                         }}
-                        className="text-[10px] font-semibold text-[#D96B43] hover:underline"
+                        className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
                       >
-                        Re-détecter
+                        Auto
                       </button>
                     )}
                   </div>
@@ -1703,8 +1699,8 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                       <Input
                         value={newSubject === "Auto-détection selon le cours" ? "" : newSubject}
                         onChange={(e) => setNewSubject(e.target.value)}
-                        placeholder="Ex : Traumatologie, Rhumatologie..."
-                        className="h-10 text-xs rounded-xl border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800"
+                        placeholder="Ex : Traumatologie, Hématologie…"
+                        className="h-10 text-sm rounded-xl bg-background"
                       />
                       <Button
                         type="button"
@@ -1736,254 +1732,216 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                           setNewSubject(val);
                         }
                       }}
-                      className="w-full h-10 rounded-xl border border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5] dark:bg-zinc-800 px-3 text-xs text-[#18181B] dark:text-zinc-100 focus:outline-none focus:border-[#D96B43]"
+                      className="w-full h-10 rounded-xl border border-border bg-background px-3 text-xs sm:text-sm font-medium text-foreground focus:outline-none focus:border-primary"
                     >
                       {SUBJECT_FILTERS.filter((s) => s !== "Tous").map((s) => (
                         <option key={s} value={s}>
                           {s}
                         </option>
                       ))}
-                      <option value="__CUSTOM__">+ Autre matière / saisie libre...</option>
+                      <option value="__CUSTOM__">+ Autre matière…</option>
                     </select>
                   )}
                 </div>
               </div>
 
-              {/* SI MODE 1 ACTIF : VÉRIFICATION DE LA DIAPO OBJECTIFS & LISTE NUMÉROTÉE */}
-              {selectedMode === "objectives_verbatim" && (
-                <div className="rounded-2xl border border-[#E5DEC9] dark:border-zinc-700 bg-[#FAF8F5]/80 dark:bg-zinc-800/40 p-5 space-y-4 mt-2">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Target className="h-4 w-4 text-[#D96B43]" />
-                        <h3 className="text-xs sm:text-sm font-bold text-[#18181B] dark:text-zinc-100">
-                          Objectifs Pédagogiques du Cours ({objectivesList.length} objectif
-                          {objectivesList.length > 1 ? "s" : ""} prêt
-                          {objectivesList.length > 1 ? "s" : ""} à être traité
-                          {objectivesList.length > 1 ? "s" : ""} de 1 à {objectivesList.length || 1})
-                        </h3>
-                        {hadExplicitObjectivesInCourse === true && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] border-[#2E6F4E]/35 bg-[#2E6F4E]/10 text-[#2E6F4E]"
-                          >
-                            Diapositive « Objectifs » détectée
-                          </Badge>
-                        )}
-                        {hadExplicitObjectivesInCourse === false && (
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] border-[#C87D28]/40 bg-[#C87D28]/10 text-[#C87D28]"
-                          >
-                            Aucun bloc d&apos;objectifs explicite — Saisissez ou générez-les
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-[11.5px] text-[#71717A]">
-                        Vérifiez que les objectifs correspondent exactement à la diapositive du professeur. Chacun sera rédigé intégralement dans sa propre passe.
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      {rawObjectivesSlideSnippet && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setShowRawSlidePreview((v) => !v)}
-                          className="h-9 gap-1.5 rounded-xl border-[#E5DEC9] bg-white dark:bg-zinc-900 text-xs font-semibold"
-                        >
-                          <Eye className="h-3.5 w-3.5 text-[#D96B43]" />
-                          <span>{showRawSlidePreview ? "Masquer la diapo brute" : "Voir la diapo Objectifs brute"}</span>
-                        </Button>
+              {/* Objectifs pédagogiques */}
+              <div className="rounded-xl border border-border/80 bg-background/50 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Target className="h-4 w-4 text-primary shrink-0" />
+                      <h3 className="text-sm font-semibold text-foreground">
+                        Objectifs pédagogiques
+                        {objectivesList.length > 0 ? ` (${objectivesList.length})` : ""}
+                      </h3>
+                      {hadExplicitObjectivesInCourse === true && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[11px] font-medium">
+                          Détectés dans le cours
+                        </span>
                       )}
+                      {hadExplicitObjectivesInCourse === false && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 text-[11px] font-medium">
+                          Aucun bloc explicite
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Ajustez la liste si besoin : chaque objectif est rédigé intégralement dans l&apos;ordre.
+                    </p>
+                  </div>
 
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {rawObjectivesSlideSnippet && (
                       <Button
                         type="button"
                         size="sm"
-                        onClick={handleProposeObjectivesWithAI}
-                        disabled={isProposingObjectives}
-                        className="h-9 gap-1.5 rounded-xl bg-[#D96B43] hover:bg-[#C25A34] text-white text-xs font-semibold shrink-0 shadow-2xs"
+                        variant="outline"
+                        onClick={() => setShowRawSlidePreview((v) => !v)}
+                        className="h-8 gap-1.5 rounded-lg text-xs"
                       >
-                        {isProposingObjectives ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Wand2 className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {rawObjectivesSlideSnippet
-                            ? "Relire la diapo Objectifs par l'IA"
-                            : objectivesList.length > 0
-                            ? "Re-proposer les objectifs par l'IA"
-                            : "Proposer les objectifs du cours par l'IA"}
-                        </span>
+                        <Eye className="h-3.5 w-3.5 text-primary" />
+                        <span>{showRawSlidePreview ? "Masquer l'extrait" : "Voir la diapo"}</span>
                       </Button>
-                    </div>
-                  </div>
-
-                  {showRawSlidePreview && rawObjectivesSlideSnippet && (
-                    <div className="rounded-xl border border-[#D96B43]/35 bg-white dark:bg-zinc-900 p-3.5 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D96B43]">
-                          Texte brut extrait de la diapositive « Objectifs » du polycopié :
-                        </span>
-                      </div>
-                      <pre className="text-[11.5px] font-mono whitespace-pre-wrap text-[#27272A] dark:text-zinc-300 leading-relaxed max-h-44 overflow-y-auto">
-                        {rawObjectivesSlideSnippet}
-                      </pre>
-                    </div>
-                  )}
-
-                  {objectivesList.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[#E5DEC9] dark:border-zinc-700 bg-white dark:bg-zinc-900 p-4 text-center space-y-2">
-                      <AlertCircle className="h-5 w-5 text-[#D96B43] mx-auto" />
-                      <p className="text-xs font-medium text-[#18181B] dark:text-zinc-200">
-                        Aucun objectif défini pour le moment.
-                      </p>
-                      <p className="text-[11.5px] text-[#71717A] max-w-lg mx-auto">
-                        Cliquez sur <strong>« Proposer les objectifs du cours par l&apos;IA »</strong> ci-dessus ou ajoutez manuellement chaque objectif ci-dessous.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {objectivesList.map((obj, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center gap-2.5 bg-white dark:bg-zinc-900 border border-[#E5DEC9] dark:border-zinc-700 rounded-xl px-3.5 py-2 shadow-2xs"
-                        >
-                          <span className="font-mono text-[11px] font-bold text-white bg-[#18181B] dark:bg-[#D96B43] px-2 py-0.5 rounded-md shrink-0">
-                            Obj. {idx + 1}
-                          </span>
-                          <input
-                            type="text"
-                            value={obj}
-                            onChange={(e) => handleUpdateObjective(idx, e.target.value)}
-                            className="flex-1 bg-transparent text-xs font-medium text-[#18181B] dark:text-zinc-100 focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveObjective(idx)}
-                            className="p-1 text-[#71717A] hover:text-destructive rounded-lg transition-colors shrink-0"
-                            title="Retirer cet objectif"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <Input
-                      value={newObjectiveDraft}
-                      onChange={(e) => setNewObjectiveDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddObjective();
-                        }
-                      }}
-                      placeholder="Ajouter un objectif pédagogique (ex : Énoncer les principes et modalités du traitement)..."
-                      className="h-9 text-xs bg-white dark:bg-zinc-900 border-[#E5DEC9] rounded-xl"
-                    />
+                    )}
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
-                      onClick={handleAddObjective}
-                      className="h-9 gap-1.5 rounded-xl border-[#E5DEC9] bg-white dark:bg-zinc-900 text-xs font-semibold shrink-0"
+                      variant="outline"
+                      onClick={handleProposeObjectivesWithAI}
+                      disabled={isProposingObjectives || !uploadedRawText.trim()}
+                      className="h-8 gap-1.5 rounded-lg text-xs"
                     >
-                      <Plus className="h-3.5 w-3.5 text-[#D96B43]" />
-                      <span>Ajouter</span>
+                      {isProposingObjectives ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                      ) : (
+                        <Wand2 className="h-3.5 w-3.5 text-primary" />
+                      )}
+                      <span>
+                        {objectivesList.length > 0 ? "Re-détecter par l'IA" : "Extraire par l'IA"}
+                      </span>
                     </Button>
                   </div>
                 </div>
-              )}
+
+                {showRawSlidePreview && rawObjectivesSlideSnippet && (
+                  <pre className="rounded-xl border border-border bg-card p-3.5 text-xs font-mono whitespace-pre-wrap text-muted-foreground leading-relaxed max-h-44 overflow-y-auto">
+                    {rawObjectivesSlideSnippet}
+                  </pre>
+                )}
+
+                {objectivesList.length > 0 && (
+                  <div className="space-y-1.5">
+                    {objectivesList.map((obj, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-2.5 bg-card border border-border/80 rounded-xl px-3 py-2"
+                      >
+                        <span className="font-mono text-[11px] font-semibold text-primary tabular-nums w-6 text-center shrink-0">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        <input
+                          type="text"
+                          value={obj}
+                          onChange={(e) => handleUpdateObjective(idx, e.target.value)}
+                          className="flex-1 bg-transparent text-xs sm:text-[13px] text-foreground focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveObjective(idx)}
+                          aria-label={`Retirer l'objectif ${idx + 1}`}
+                          className="p-1 text-muted-foreground hover:text-destructive rounded-md transition-colors cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={newObjectiveDraft}
+                    onChange={(e) => setNewObjectiveDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddObjective();
+                      }
+                    }}
+                    placeholder="Ajouter un objectif pédagogique…"
+                    className="h-9 text-xs bg-card rounded-xl"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddObjective}
+                    className="h-9 gap-1.5 rounded-xl text-xs shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Ajouter</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Barre de lancement */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-border/70">
+                <p className="text-xs text-muted-foreground">
+                  {objectivesList.length > 0
+                    ? `${objectivesList.length} objectif${objectivesList.length > 1 ? "s" : ""} configuré${
+                        objectivesList.length > 1 ? "s" : ""
+                      } · Ouverture automatique dans le lecteur à la fin.`
+                    : "Les objectifs essentiels de la matière seront générés automatiquement si la liste reste vide."}
+                </p>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => navigate("/summaries")}
+                    disabled={isGenerating}
+                    className="h-10 rounded-xl text-xs"
+                  >
+                    Annuler
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={handleGenerateSummary}
+                    disabled={isGenerating || (!uploadedRawText.trim() && !newTitle.trim())}
+                    className="h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-5 text-xs font-semibold active:scale-[0.98]"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>
+                          Étape {currentStepIndex}/{totalStepsCount} ({elapsedSeconds}s)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        <span>Générer la synthèse</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
             </section>
-
-            {/* PIED D'ACTION UNIQUE POUR LE MODE 1 (FIDÈLE AUX OBJECTIFS) */}
-            <div className="rounded-3xl border border-[#E5DEC9] dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_12px_32px_-12px_rgba(24,24,27,0.06)]">
-              <div className="space-y-0.5">
-                <p className="text-xs font-bold text-[#18181B] dark:text-zinc-100">
-                  {`Mode 1 actif (Fidèle aux Objectifs) : ${objectivesList.length} objectif(s) seront rédigés individuellement du 1er au ${
-                    objectivesList.length || 1
-                  }e`}
-                </p>
-                <p className="text-[11.5px] text-[#71717A]">
-                  Une fois la rédaction terminée, votre synthèse s&apos;ouvrira automatiquement dans le Lecteur &amp; Éditeur Interactif.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2.5 shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => navigate("/summaries")}
-                  disabled={isGenerating}
-                  className="h-11 rounded-xl border-[#E5DEC9] text-xs font-semibold px-4"
-                >
-                  Annuler
-                </Button>
-
-                <Button
-                  type="button"
-                  onClick={handleGenerateSummary}
-                  disabled={isGenerating}
-                  className="h-11 gap-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 px-6 text-xs font-bold shadow-md transition-all active:scale-[0.99]"
-                >
-                  {isGenerating ? (
-                    <>
-                      <Loader2 className="h-4 w-4 text-[#D96B43] animate-spin" />
-                      <span>
-                        Passe {currentStepIndex}/{totalStepsCount} ({elapsedSeconds}s)...
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4 text-[#D96B43]" />
-                      <span>Lancer la Synthèse Intégrale</span>
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
           </>
         )}
 
-        {/* BARRE DE PROGRESSION EN DIRECT PENDANT LA GÉNÉRATION SÉQUENTIELLE */}
+        {/* PROGRESSION EN DIRECT (100% HARMONISÉE AVEC LE THÈME STUDIO) */}
         {isGenerating && (
-          <section className="rounded-3xl border-2 border-[#881337] bg-white dark:bg-zinc-900 p-6 shadow-xl space-y-4 animate-in fade-in duration-200">
+          <section className="rounded-2xl border border-primary/40 bg-card p-5 sm:p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-[#881337]/15 text-[#881337] dark:text-rose-400 flex items-center justify-center">
-                  <Loader2 className="h-5 w-5 animate-spin" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 </div>
-                <div>
-                  <span className="text-[10.5px] font-mono font-bold uppercase tracking-widest text-[#881337] dark:text-rose-400">
-                    RÉDACTION CHIRURGICALE SANS TRONCATURE • PASSE {currentStepIndex} / {totalStepsCount}
-                  </span>
-                  <h3 className="text-sm sm:text-base font-bold text-[#18181B] dark:text-white mt-0.5">
-                    {progressLabel}
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Étape {currentStepIndex} sur {totalStepsCount} · {elapsedSeconds}s
+                  </p>
+                  <h3 className="text-sm font-semibold text-foreground truncate">
+                    {progressLabel || "Rédaction en cours…"}
                   </h3>
                 </div>
               </div>
-              <div className="flex items-center gap-3 font-mono text-xs">
-                <span className="px-2.5 py-1 rounded-lg bg-[#FAF8F5] dark:bg-zinc-800 border border-[#E5DEC9] font-bold text-[#881337] dark:text-rose-400">
-                  {progressPercentage}%
-                </span>
-                <span className="text-[#71717A] tabular-nums">{elapsedSeconds}s écoulées</span>
-              </div>
+              <span className="font-mono text-xs font-semibold text-primary tabular-nums">
+                {progressPercentage}%
+              </span>
             </div>
 
-            <div className="w-full h-2.5 rounded-full bg-[#F2ECE1] dark:bg-zinc-800 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#881337] to-[#D96B43] transition-all duration-500"
+                className="h-full rounded-full bg-primary transition-[width] duration-500"
                 style={{ width: `${progressPercentage}%` }}
               />
             </div>
 
             {selectedMode === "objectives_verbatim" && objectivesList.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                 {objectivesList.map((obj, idx) => {
                   const stepNum = idx + 1;
                   const isDone = stepNum < currentStepIndex;
@@ -1991,23 +1949,24 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                   return (
                     <div
                       key={idx}
-                      className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 transition-all ${
+                      className={cn(
+                        "px-3 py-2 rounded-xl border text-xs flex items-center gap-2 transition-colors",
                         isDone
-                          ? "bg-[#2E6F4E]/10 border-[#2E6F4E]/30 text-[#2E6F4E] font-semibold"
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400 font-medium"
                           : isCurrent
-                          ? "bg-[#881337]/10 border-[#881337] text-[#18181B] dark:text-white font-bold"
-                          : "bg-[#FAF8F5] dark:bg-zinc-800/50 border-[#E5DEC9] text-[#71717A]"
-                      }`}
+                          ? "bg-primary/10 border-primary/40 text-foreground font-semibold"
+                          : "bg-background border-border/70 text-muted-foreground"
+                      )}
                     >
                       {isDone ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[#2E6F4E] shrink-0" />
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                       ) : isCurrent ? (
-                        <Loader2 className="h-3.5 w-3.5 text-[#881337] animate-spin shrink-0" />
+                        <Loader2 className="h-3.5 w-3.5 text-primary animate-spin shrink-0" />
                       ) : (
-                        <span className="w-3.5 h-3.5 rounded-full border border-current shrink-0 inline-block" />
+                        <span className="w-3.5 h-3.5 rounded-full border border-current shrink-0 inline-block opacity-50" />
                       )}
                       <span className="truncate">
-                        Obj. {stepNum} : {obj}
+                        {stepNum}. {obj}
                       </span>
                     </div>
                   );

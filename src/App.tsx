@@ -2,12 +2,14 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Outlet, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
 import { lazy, Suspense, useState, useEffect } from "react";
 import Layout from "./components/Layout";
 import NotFound from "./pages/NotFound";
-import { ThemeProvider } from "./components/ThemeProvider";
+import { ThemeProvider, useTheme } from "./components/ThemeProvider";
+import { isLandingOrPublicMarketingRoute } from "@/lib/studioThemes";
 import { UserPreferencesProvider } from "./hooks/useUserPreferences";
+import { GenerationTrackerProvider } from "./contexts/GenerationTrackerContext";
 import { PlanGuard } from "./components/PlanGuard";
 import { AuthGuard } from "./components/AuthGuard";
 import { registerSW } from 'virtual:pwa-register';
@@ -47,7 +49,6 @@ const QuizLibrary = lazy(() => import("./pages/QuizLibrary"));
 const Library = lazy(() => import("./pages/Library"));
 const Quiz = lazy(() => import("./pages/Quiz"));
 const ConstructeurQCM = lazy(() => import("./components/quiz/ConstructeurQCM"));
-const QcmMasterStudio = lazy(() => import("./pages/QcmMasterStudio"));
 const Exams = lazy(() => import("./pages/Exams"));
 const ExamMode = lazy(() => import("./pages/ExamMode"));
 const Community = lazy(() => import("./pages/Community"));
@@ -76,7 +77,6 @@ const Diagnostics = lazy(() => import("./pages/Diagnostics"));
 const MyPlan = lazy(() => import("./pages/MyPlan"));
 const QuizInfini = lazy(() => import("./pages/QuizInfini"));
 const Infini = lazy(() => import("./pages/Infini"));
-const ReviewPlanner = lazy(() => import("./pages/ReviewPlanner"));
 const Planning = lazy(() => import("./pages/Planning"));
 const Ecos = lazy(() => import("./pages/Ecos"));
 const DailyCase = lazy(() => import("./pages/DailyCase"));
@@ -119,6 +119,28 @@ const PublicWrapper = () => (
   </ErrorBoundary>
 );
 
+/**
+ * Synchronise le thème de couleur du Studio sur <html> (couvrant 100 % des pages ET Portails Radix)
+ * tout en garantissant une isolation absolue de la Landing page publique (/).
+ */
+const StudioThemeScopeSync = () => {
+  const { pathname } = useLocation();
+  const { studioTheme } = useTheme();
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isLandingOrPublicMarketingRoute(pathname)) {
+      root.setAttribute("data-landing", "true");
+      root.removeAttribute("data-studio-theme");
+    } else {
+      root.removeAttribute("data-landing");
+      root.setAttribute("data-studio-theme", studioTheme);
+    }
+  }, [pathname, studioTheme]);
+
+  return null;
+};
+
 const App = () => {
   const [showSplash, setShowSplash] = useState(true);
 
@@ -156,10 +178,12 @@ const App = () => {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="light" storageKey="quizmed-ui-theme">
         <UserPreferencesProvider>
+        <GenerationTrackerProvider>
         <TooltipProvider>
           <Toaster />
           <Sonner />
           <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <StudioThemeScopeSync />
             <Routes>
               {/* Public pages — no Layout (sidebar) */}
               <Route element={<PublicWrapper />}>
@@ -238,6 +262,7 @@ const App = () => {
           </BrowserRouter>
           {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
         </TooltipProvider>
+        </GenerationTrackerProvider>
       </UserPreferencesProvider>
     </ThemeProvider>
   </QueryClientProvider>

@@ -3,7 +3,7 @@
 // Variables reconnues : OPENROUTER_GEMINI_MODEL / AI_DEFAULT_MODEL / GEMINI_FLASH_MODEL.
 // Repli transparent : si OPENROUTER_API_KEY est absente, la passerelle Lovable reste supportée.
 
-export const AI_MODEL_FALLBACK = "google/gemini-2.5-flash";
+export const AI_MODEL_FALLBACK = "google/gemini-2.5-flash-lite";
 
 export function resolveDefaultAiModel(): string {
   const configured =

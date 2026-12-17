@@ -1098,7 +1098,7 @@ D. Absence de cytopénie
 
     expect(res?.data).toEqual({ ok: true });
     expect(sentPayload.user).toBe("eb_test_sticky");
-    expect(sentPayload.reasoning).toEqual({ max_tokens: 512, exclude: true });
+    expect(sentPayload.reasoning).toEqual({ effort: "low", exclude: true });
     expect(sentPayload.messages[0].content[0].cache_control).toEqual({ type: "ephemeral" });
     expect(sentPayload.messages[1].content[0].cache_control).toEqual({ type: "ephemeral" });
     expect(sentPayload.messages[1].content[1].text).toContain("Génère 3 QCM");

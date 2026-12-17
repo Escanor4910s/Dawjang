@@ -114,17 +114,20 @@ describe("Sprint 2 — Fiabilité Docimologique, Modèles 2026 & Constructeur Un
   });
 
   test("ConstructeurQCM utilise useFileReader, la mémoire anti-répétition, le batching >10, la synchro cloud et un vrai Mode Infini", () => {
-    const src = fs.readFileSync(
-      path.join(ROOT, "src/components/quiz/ConstructeurQCM.tsx"),
-      "utf8",
-    );
+    const files = [
+      "src/components/quiz/ConstructeurQCM.tsx",
+      "src/hooks/useQcmSeriesStore.ts",
+      "src/hooks/useQcmGeneration.ts",
+      "src/lib/qcmConstructeurHelpers.ts",
+    ];
+    const src = files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
     expect(src).toContain("useFileReader");
     expect(src).not.toContain("extractTextFromUploadedFile");
     expect(src).toContain("getCourseGenerationMemory");
     expect(src).toContain("recordCourseGenerationMemory");
-    expect(src).toContain("sliceCourseWindow");
+    expect(src).toContain("sliceCourseSafely");
     expect(src).toContain("persistSeriesToCloud");
-    expect(src).toContain("FIXED_OPTICAL_ARCHETYPES");
+    expect(src).toContain("QCM_FORMAT_CATALOG");
     expect(src).not.toContain("INITIAL_DEMO_QUESTIONS.map(");
   });
 });

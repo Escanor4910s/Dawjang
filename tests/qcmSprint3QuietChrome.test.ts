@@ -4,6 +4,21 @@ import { describe, expect, test } from "vitest";
 
 const ROOT = path.resolve(__dirname, "..");
 
+function readConstructeurBundle(): string {
+  const files = [
+    "src/components/quiz/ConstructeurQCM.tsx",
+    "src/components/quiz/constructeur/StudioComposer.tsx",
+    "src/components/quiz/constructeur/QuestionCard.tsx",
+    "src/components/quiz/constructeur/PassationWorkspace.tsx",
+    "src/components/quiz/constructeur/SeriesLibraryView.tsx",
+    "src/components/quiz/constructeur/ManualQcmEditor.tsx",
+    "src/hooks/useQcmSeriesStore.ts",
+    "src/hooks/useQcmGeneration.ts",
+    "src/lib/qcmConstructeurHelpers.ts",
+  ];
+  return files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
+}
+
 describe("Sprint 3 — Refonte UI/UX Quiet Chrome & Divulgation Progressive", () => {
   test("Purge 100 % du jargon interne & de la nébuleuse animée dans Quiz.tsx", () => {
     const src = fs.readFileSync(path.join(ROOT, "src/pages/Quiz.tsx"), "utf8");
@@ -30,47 +45,33 @@ describe("Sprint 3 — Refonte UI/UX Quiet Chrome & Divulgation Progressive", ()
     expect(headerSrc).not.toContain("Studio docimologique");
   });
 
-  test("ConstructeurQCM propose 3 vues Quiet Chrome (Créer, Mes séries, Passation) sans jargon Loi d'Équisme", () => {
-    const src = fs.readFileSync(
-      path.join(ROOT, "src/components/quiz/ConstructeurQCM.tsx"),
-      "utf8",
-    );
-    expect(src).toContain("<span>Créer</span>");
-    expect(src).toContain("<span>Mes séries</span>");
-    expect(src).toContain("<span>Passation</span>");
+  test("ConstructeurQCM propose des vues Quiet Chrome (Créer, Mes séries, Passation, Rédiger) sans jargon Loi d'Équisme", () => {
+    const src = readConstructeurBundle();
+    expect(src).toContain('label: "Créer"');
+    expect(src).toContain('label: "Mes séries"');
+    expect(src).toContain('label: "Passation"');
+    expect(src).toContain('label: "Rédiger"');
     expect(src).not.toContain("Loi d'Équisme");
     expect(src).not.toContain("Approche docimologique");
-    expect(src).toContain("Niveau d'exigence");
     expect(src).toContain("Entraînement");
     expect(src).toContain("Niveau Concours");
+    expect(src).toContain("Épreuve Faculté");
   });
 
-  test("Divulgation progressive : Options avancées regroupe Formats, Calibrer sur une annale et Créer manuellement", () => {
-    const src = fs.readFileSync(
-      path.join(ROOT, "src/components/quiz/ConstructeurQCM.tsx"),
-      "utf8",
-    );
-    expect(src).toContain("Options •••");
-    expect(src).toContain("Formats d'examen");
+  test("Divulgation progressive : Personnaliser (Formats & Annale) + onglet Rédiger dédié", () => {
+    const src = readConstructeurBundle();
+    expect(src).toContain("Personnaliser");
     expect(src).toContain("Calibrer sur une annale");
-    expect(src).toContain("Créer manuellement");
-    expect(src).toContain("handleAnnaleUpload");
-    expect(src).toContain("handleAddManualQuestion");
+    expect(src).toContain("handleAnnaleFilesUpload");
+    expect(src).toContain("handleAddQuestion");
   });
 
-  test("Passation inclut raccourcis clavier (A–E, 1–5, Entrée, X, Cmd+K), rayure distracteurs, palette cmdk et Bottom Sheet mobile vaul", () => {
-    const src = fs.readFileSync(
-      path.join(ROOT, "src/components/quiz/ConstructeurQCM.tsx"),
-      "utf8",
-    );
-    expect(src).toContain("@/components/ui/drawer");
-    expect(src).toContain("@/components/ui/command");
-    expect(src).toContain("CommandDialog");
-    expect(src).toContain("<Drawer ");
-    expect(src).toContain("hidden md:block");
-    expect(src).toContain("md:hidden fixed bottom-4 right-4");
-    expect(src).toContain("handleToggleStrike");
+  test("Passation inclut rayure tactile + clic droit et barre d'onglets centrée sans bouton Ctrl+K", () => {
+    const src = readConstructeurBundle();
+    expect(src).not.toContain("CommandDialog");
+    expect(src).not.toContain("Ctrl+K");
+    expect(src).toContain("sm:grid-cols-4");
+    expect(src).toContain("onToggleStrike");
     expect(src).toContain("onContextMenu");
-    expect(src).toContain('e.key.toLowerCase() === "k"');
   });
 });

@@ -53,6 +53,26 @@
     --surface: 0 0% 100%;
     --surface-hover: 38 22% 95%;
     --accent-warm: 16 56% 52%;
+
+    /* Tokens Landing Éditoriale (OpenDesign Warm Editorial × WCAG AA >= 4.5:1) */
+    --landing-bg: #FAF8F5;
+    --landing-surface: #FFFFFF;
+    --landing-surface-alt: #F3EFE8;
+    --landing-ink: #181715;
+    --landing-ink-muted: #55524C;
+    --landing-accent-ink: #9E3F1E;
+    --landing-accent-bg: #AD4420;
+    --landing-accent-bg-hover: #933819;
+    --landing-accent-on: #FFFFFF;
+    --landing-accent-soft: #F7EAE4;
+    --landing-border: #E5E0D6;
+    --landing-border-strong: #CFC8BC;
+    --landing-success-ink: #166534;
+    --landing-success-bg: #ECFDF5;
+    --landing-success-border: #A7F3D0;
+    --landing-danger-ink: #991B1B;
+    --landing-danger-bg: #FEF2F2;
+    --landing-danger-border: #FECACA;
   }
 
   .dark {
@@ -97,12 +117,485 @@
     --surface: 30 5% 11%;
     --surface-hover: 30 5% 14%;
     --accent-warm: 16 62% 58%;
+
+    /* Tokens Landing Éditoriale Sombre (WCAG AA >= 4.5:1) */
+    --landing-bg: #141312;
+    --landing-surface: #1C1B19;
+    --landing-surface-alt: #24221F;
+    --landing-ink: #F3EFE9;
+    --landing-ink-muted: #B6B0A6;
+    --landing-accent-ink: #EB9375;
+    --landing-accent-bg: #B54924;
+    --landing-accent-bg-hover: #C8562E;
+    --landing-accent-on: #FFFFFF;
+    --landing-accent-soft: #2B1F1B;
+    --landing-border: #2D2B27;
+    --landing-border-strong: #413E38;
+    --landing-success-ink: #6EE7B7;
+    --landing-success-bg: #0D261F;
+    --landing-success-border: #1C4E3F;
+    --landing-danger-ink: #FCA5A5;
+    --landing-danger-bg: #2D1517;
+    --landing-danger-border: #5C2227;
+  }
+
+  /* ==========================================================================
+     SYSTÈME DE 7 THÈMES DE COULEUR DU STUDIO DAWJANG (2026)
+     Strictement isolé du site vitrine : actif uniquement lorsque
+     data-studio-theme est posé et data-landing != "true".
+     Couvre 100 % des pages, barres latérales, cartes, boutons et portails Radix.
+     ========================================================================== */
+
+  /* 1. GEMINI ALBÂTRE — Blanc pur, gris perle, noir mat & bleu saphir */
+  html[data-studio-theme="gemini"]:not([data-landing="true"]) {
+    --background: 0 0% 100%;
+    --foreground: 0 0% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 12%;
+    --primary: 214 82% 51%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 28% 95%;
+    --secondary-foreground: 215 16% 18%;
+    --muted: 214 22% 95%;
+    --muted-foreground: 213 6% 41%;
+    --accent: 214 42% 94%;
+    --accent-foreground: 214 82% 36%;
+    --border: 220 16% 90%;
+    --input: 220 16% 88%;
+    --ring: 214 82% 51%;
+    --sidebar-background: 213 42% 96%;
+    --sidebar-foreground: 214 14% 22%;
+    --sidebar-primary: 214 82% 51%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 214 40% 91%;
+    --sidebar-accent-foreground: 0 0% 12%;
+    --sidebar-border: 215 22% 88%;
+    --sidebar-ring: 214 82% 51%;
+    --surface: 0 0% 100%;
+    --surface-hover: 214 32% 96%;
+    --accent-warm: 214 82% 51%;
+  }
+
+  html.dark[data-studio-theme="gemini"]:not([data-landing="true"]) {
+    --background: 240 3% 8%;
+    --foreground: 0 0% 91%;
+    --card: 220 5% 11%;
+    --card-foreground: 0 0% 91%;
+    --popover: 220 5% 12%;
+    --popover-foreground: 0 0% 91%;
+    --primary: 217 89% 74%;
+    --primary-foreground: 220 75% 12%;
+    --secondary: 216 6% 16%;
+    --secondary-foreground: 0 0% 88%;
+    --muted: 216 6% 16%;
+    --muted-foreground: 215 8% 64%;
+    --accent: 216 14% 19%;
+    --accent-foreground: 217 89% 82%;
+    --border: 216 6% 20%;
+    --input: 216 6% 22%;
+    --ring: 217 89% 74%;
+    --sidebar-background: 210 3% 12%;
+    --sidebar-foreground: 215 8% 72%;
+    --sidebar-primary: 217 89% 74%;
+    --sidebar-primary-foreground: 220 75% 12%;
+    --sidebar-accent: 216 7% 18%;
+    --sidebar-accent-foreground: 0 0% 94%;
+    --sidebar-border: 216 6% 20%;
+    --sidebar-ring: 217 89% 74%;
+    --surface: 220 5% 11%;
+    --surface-hover: 216 6% 15%;
+    --accent-warm: 217 89% 74%;
+  }
+
+  /* 2. CLAUDE CORAIL — Ivoire pur & vrai orange-corail vif (zéro marron monotone) */
+  html[data-studio-theme="claude"]:not([data-landing="true"]) {
+    --background: 48 33% 97%;
+    --foreground: 60 3% 9%;
+    --card: 0 0% 100%;
+    --card-foreground: 60 3% 9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 60 3% 9%;
+    --primary: 16 68% 53%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 44 22% 93%;
+    --secondary-foreground: 40 6% 16%;
+    --muted: 44 18% 93%;
+    --muted-foreground: 40 5% 43%;
+    --accent: 18 60% 94%;
+    --accent-foreground: 16 68% 38%;
+    --border: 42 16% 88%;
+    --input: 42 16% 87%;
+    --ring: 16 68% 53%;
+    --sidebar-background: 44 24% 94%;
+    --sidebar-foreground: 40 6% 20%;
+    --sidebar-primary: 16 68% 53%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 42 22% 89%;
+    --sidebar-accent-foreground: 60 3% 9%;
+    --sidebar-border: 42 18% 85%;
+    --sidebar-ring: 16 68% 53%;
+    --surface: 0 0% 100%;
+    --surface-hover: 44 24% 95%;
+    --accent-warm: 16 68% 53%;
+  }
+
+  html.dark[data-studio-theme="claude"]:not([data-landing="true"]) {
+    --background: 60 2% 9%;
+    --foreground: 40 16% 93%;
+    --card: 60 3% 13%;
+    --card-foreground: 40 16% 93%;
+    --popover: 60 3% 14%;
+    --popover-foreground: 40 16% 93%;
+    --primary: 17 80% 62%;
+    --primary-foreground: 20 12% 10%;
+    --secondary: 50 4% 18%;
+    --secondary-foreground: 40 14% 88%;
+    --muted: 50 4% 18%;
+    --muted-foreground: 40 6% 62%;
+    --accent: 18 24% 20%;
+    --accent-foreground: 17 80% 72%;
+    --border: 50 4% 21%;
+    --input: 50 4% 22%;
+    --ring: 17 80% 62%;
+    --sidebar-background: 60 3% 12%;
+    --sidebar-foreground: 40 6% 70%;
+    --sidebar-primary: 17 80% 62%;
+    --sidebar-primary-foreground: 20 12% 10%;
+    --sidebar-accent: 50 4% 18%;
+    --sidebar-accent-foreground: 40 16% 94%;
+    --sidebar-border: 50 4% 20%;
+    --sidebar-ring: 17 80% 62%;
+    --surface: 60 3% 13%;
+    --surface-hover: 50 4% 16%;
+    --accent-warm: 17 80% 62%;
+  }
+
+  /* 3. MONOCHROME STUDIO — Blanc pur, gris zinc, noir absolu (Apple / Vercel) */
+  html[data-studio-theme="vercel"]:not([data-landing="true"]) {
+    --background: 0 0% 98%;
+    --foreground: 240 10% 4%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 4%;
+    --primary: 240 6% 10%;
+    --primary-foreground: 0 0% 99%;
+    --secondary: 240 5% 95%;
+    --secondary-foreground: 240 6% 15%;
+    --muted: 240 5% 95%;
+    --muted-foreground: 240 4% 43%;
+    --accent: 240 5% 93%;
+    --accent-foreground: 240 10% 6%;
+    --border: 240 6% 90%;
+    --input: 240 6% 88%;
+    --ring: 240 6% 15%;
+    --sidebar-background: 240 5% 96%;
+    --sidebar-foreground: 240 5% 24%;
+    --sidebar-primary: 240 6% 10%;
+    --sidebar-primary-foreground: 0 0% 99%;
+    --sidebar-accent: 240 5% 91%;
+    --sidebar-accent-foreground: 240 10% 4%;
+    --sidebar-border: 240 6% 89%;
+    --sidebar-ring: 240 6% 15%;
+    --surface: 0 0% 100%;
+    --surface-hover: 240 5% 96%;
+    --accent-warm: 240 6% 10%;
+  }
+
+  html.dark[data-studio-theme="vercel"]:not([data-landing="true"]) {
+    --background: 240 10% 4%;
+    --foreground: 0 0% 96%;
+    --card: 240 7% 8%;
+    --card-foreground: 0 0% 96%;
+    --popover: 240 7% 9%;
+    --popover-foreground: 0 0% 96%;
+    --primary: 0 0% 96%;
+    --primary-foreground: 240 10% 5%;
+    --secondary: 240 5% 14%;
+    --secondary-foreground: 0 0% 90%;
+    --muted: 240 5% 14%;
+    --muted-foreground: 240 5% 62%;
+    --accent: 240 5% 17%;
+    --accent-foreground: 0 0% 98%;
+    --border: 240 4% 17%;
+    --input: 240 4% 19%;
+    --ring: 0 0% 85%;
+    --sidebar-background: 240 6% 7%;
+    --sidebar-foreground: 240 5% 70%;
+    --sidebar-primary: 0 0% 96%;
+    --sidebar-primary-foreground: 240 10% 5%;
+    --sidebar-accent: 240 5% 14%;
+    --sidebar-accent-foreground: 0 0% 98%;
+    --sidebar-border: 240 4% 16%;
+    --sidebar-ring: 0 0% 85%;
+    --surface: 240 7% 8%;
+    --surface-hover: 240 5% 12%;
+    --accent-warm: 0 0% 96%;
+  }
+
+  /* 4. LINEAR ARDOISE — Gris glacé, indigo précision & nuit ardoise */
+  html[data-studio-theme="linear"]:not([data-landing="true"]) {
+    --background: 220 20% 97%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 234 61% 57%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 224 24% 94%;
+    --secondary-foreground: 222 30% 18%;
+    --muted: 224 20% 94%;
+    --muted-foreground: 220 12% 44%;
+    --accent: 234 55% 95%;
+    --accent-foreground: 234 61% 42%;
+    --border: 222 20% 89%;
+    --input: 222 20% 87%;
+    --ring: 234 61% 57%;
+    --sidebar-background: 222 25% 95%;
+    --sidebar-foreground: 222 20% 24%;
+    --sidebar-primary: 234 61% 57%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 224 26% 90%;
+    --sidebar-accent-foreground: 222 47% 11%;
+    --sidebar-border: 222 22% 87%;
+    --sidebar-ring: 234 61% 57%;
+    --surface: 0 0% 100%;
+    --surface-hover: 224 26% 96%;
+    --accent-warm: 234 61% 57%;
+  }
+
+  html.dark[data-studio-theme="linear"]:not([data-landing="true"]) {
+    --background: 222 28% 7%;
+    --foreground: 215 28% 93%;
+    --card: 221 27% 12%;
+    --card-foreground: 215 28% 93%;
+    --popover: 221 27% 13%;
+    --popover-foreground: 215 28% 93%;
+    --primary: 234 82% 72%;
+    --primary-foreground: 224 55% 10%;
+    --secondary: 222 22% 17%;
+    --secondary-foreground: 215 22% 88%;
+    --muted: 222 22% 17%;
+    --muted-foreground: 218 14% 62%;
+    --accent: 232 30% 21%;
+    --accent-foreground: 234 86% 80%;
+    --border: 222 22% 20%;
+    --input: 222 22% 22%;
+    --ring: 234 82% 72%;
+    --sidebar-background: 223 28% 10%;
+    --sidebar-foreground: 218 16% 70%;
+    --sidebar-primary: 234 82% 72%;
+    --sidebar-primary-foreground: 224 55% 10%;
+    --sidebar-accent: 222 22% 16%;
+    --sidebar-accent-foreground: 215 28% 94%;
+    --sidebar-border: 222 22% 19%;
+    --sidebar-ring: 234 82% 72%;
+    --surface: 221 27% 12%;
+    --surface-hover: 222 22% 15%;
+    --accent-warm: 234 82% 72%;
+  }
+
+  /* 5. CLINIQUE ÉMERAUDE — Porcelaine blanche, sauge douce & émeraude médical */
+  html[data-studio-theme="emerald"]:not([data-landing="true"]) {
+    --background: 150 20% 98%;
+    --foreground: 158 33% 9%;
+    --card: 0 0% 100%;
+    --card-foreground: 158 33% 9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 158 33% 9%;
+    --primary: 162 75% 24%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 146 20% 94%;
+    --secondary-foreground: 158 26% 16%;
+    --muted: 146 18% 94%;
+    --muted-foreground: 155 10% 42%;
+    --accent: 154 38% 93%;
+    --accent-foreground: 162 75% 22%;
+    --border: 148 16% 88%;
+    --input: 148 16% 87%;
+    --ring: 162 75% 24%;
+    --sidebar-background: 146 22% 95%;
+    --sidebar-foreground: 158 18% 22%;
+    --sidebar-primary: 162 75% 24%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 148 22% 90%;
+    --sidebar-accent-foreground: 158 33% 9%;
+    --sidebar-border: 148 18% 86%;
+    --sidebar-ring: 162 75% 24%;
+    --surface: 0 0% 100%;
+    --surface-hover: 148 22% 96%;
+    --accent-warm: 162 75% 24%;
+  }
+
+  html.dark[data-studio-theme="emerald"]:not([data-landing="true"]) {
+    --background: 158 27% 6%;
+    --foreground: 150 20% 93%;
+    --card: 159 26% 11%;
+    --card-foreground: 150 20% 93%;
+    --popover: 159 26% 12%;
+    --popover-foreground: 150 20% 93%;
+    --primary: 158 64% 52%;
+    --primary-foreground: 160 68% 8%;
+    --secondary: 158 22% 16%;
+    --secondary-foreground: 150 18% 88%;
+    --muted: 158 22% 16%;
+    --muted-foreground: 155 12% 62%;
+    --accent: 158 30% 19%;
+    --accent-foreground: 158 64% 66%;
+    --border: 158 22% 19%;
+    --input: 158 22% 21%;
+    --ring: 158 64% 52%;
+    --sidebar-background: 158 26% 9%;
+    --sidebar-foreground: 155 14% 70%;
+    --sidebar-primary: 158 64% 52%;
+    --sidebar-primary-foreground: 160 68% 8%;
+    --sidebar-accent: 158 22% 15%;
+    --sidebar-accent-foreground: 150 20% 94%;
+    --sidebar-border: 158 22% 18%;
+    --sidebar-ring: 158 64% 52%;
+    --surface: 159 26% 11%;
+    --surface-hover: 158 22% 14%;
+    --accent-warm: 158 64% 52%;
+  }
+
+  /* 6. NORDIQUE OCÉAN — Brume polaire, gris froid & bleu pétrole */
+  html[data-studio-theme="nordic"]:not([data-landing="true"]) {
+    --background: 204 33% 97%;
+    --foreground: 209 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 209 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 209 47% 11%;
+    --primary: 195 86% 30%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 204 30% 94%;
+    --secondary-foreground: 209 30% 18%;
+    --muted: 204 26% 94%;
+    --muted-foreground: 207 14% 43%;
+    --accent: 198 52% 93%;
+    --accent-foreground: 195 86% 24%;
+    --border: 206 25% 88%;
+    --input: 206 25% 87%;
+    --ring: 195 86% 30%;
+    --sidebar-background: 204 32% 95%;
+    --sidebar-foreground: 208 22% 24%;
+    --sidebar-primary: 195 86% 30%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 204 30% 90%;
+    --sidebar-accent-foreground: 209 47% 11%;
+    --sidebar-border: 206 24% 86%;
+    --sidebar-ring: 195 86% 30%;
+    --surface: 0 0% 100%;
+    --surface-hover: 204 30% 96%;
+    --accent-warm: 195 86% 30%;
+  }
+
+  html.dark[data-studio-theme="nordic"]:not([data-landing="true"]) {
+    --background: 208 37% 7%;
+    --foreground: 204 30% 93%;
+    --card: 206 37% 12%;
+    --card-foreground: 204 30% 93%;
+    --popover: 206 37% 13%;
+    --popover-foreground: 204 30% 93%;
+    --primary: 199 93% 60%;
+    --primary-foreground: 204 68% 9%;
+    --secondary: 206 30% 17%;
+    --secondary-foreground: 204 24% 88%;
+    --muted: 206 30% 17%;
+    --muted-foreground: 206 16% 63%;
+    --accent: 202 36% 20%;
+    --accent-foreground: 199 93% 72%;
+    --border: 206 30% 20%;
+    --input: 206 30% 22%;
+    --ring: 199 93% 60%;
+    --sidebar-background: 207 36% 10%;
+    --sidebar-foreground: 206 18% 71%;
+    --sidebar-primary: 199 93% 60%;
+    --sidebar-primary-foreground: 204 68% 9%;
+    --sidebar-accent: 206 30% 16%;
+    --sidebar-accent-foreground: 204 30% 94%;
+    --sidebar-border: 206 30% 19%;
+    --sidebar-ring: 199 93% 60%;
+    --surface: 206 37% 12%;
+    --surface-hover: 206 30% 15%;
+    --accent-warm: 199 93% 60%;
+  }
+
+  /* 7. KYOTO RUBIS — Blanc zinc pur & carmin éditorial */
+  html[data-studio-theme="crimson"]:not([data-landing="true"]) {
+    --background: 240 12% 98%;
+    --foreground: 240 10% 9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 9%;
+    --primary: 346 73% 43%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 8% 94%;
+    --secondary-foreground: 240 8% 16%;
+    --muted: 240 8% 94%;
+    --muted-foreground: 240 5% 43%;
+    --accent: 346 65% 95%;
+    --accent-foreground: 346 73% 36%;
+    --border: 240 8% 89%;
+    --input: 240 8% 88%;
+    --ring: 346 73% 43%;
+    --sidebar-background: 240 10% 95%;
+    --sidebar-foreground: 240 7% 23%;
+    --sidebar-primary: 346 73% 43%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 9% 90%;
+    --sidebar-accent-foreground: 240 10% 9%;
+    --sidebar-border: 240 9% 87%;
+    --sidebar-ring: 346 73% 43%;
+    --surface: 0 0% 100%;
+    --surface-hover: 240 10% 96%;
+    --accent-warm: 346 73% 43%;
+  }
+
+  html.dark[data-studio-theme="crimson"]:not([data-landing="true"]) {
+    --background: 240 10% 6%;
+    --foreground: 240 12% 94%;
+    --card: 240 10% 11%;
+    --card-foreground: 240 12% 94%;
+    --popover: 240 10% 12%;
+    --popover-foreground: 240 12% 94%;
+    --primary: 351 95% 71%;
+    --primary-foreground: 346 65% 10%;
+    --secondary: 240 8% 16%;
+    --secondary-foreground: 240 10% 88%;
+    --muted: 240 8% 16%;
+    --muted-foreground: 240 6% 62%;
+    --accent: 346 28% 20%;
+    --accent-foreground: 351 95% 78%;
+    --border: 240 8% 20%;
+    --input: 240 8% 22%;
+    --ring: 351 95% 71%;
+    --sidebar-background: 240 10% 9%;
+    --sidebar-foreground: 240 7% 70%;
+    --sidebar-primary: 351 95% 71%;
+    --sidebar-primary-foreground: 346 65% 10%;
+    --sidebar-accent: 240 8% 16%;
+    --sidebar-accent-foreground: 240 12% 95%;
+    --sidebar-border: 240 8% 19%;
+    --sidebar-ring: 351 95% 71%;
+    --surface: 240 10% 11%;
+    --surface-hover: 240 8% 15%;
+    --accent-warm: 351 95% 71%;
   }
 }
 
 @layer base {
   * {
     @apply border-border;
+  }
+
+  html,
+  body {
+    overflow-x: clip;
   }
 
   body {
@@ -127,13 +620,53 @@
     }
   }
 
-  /* Échange chromatique automatique des titres de sections au survol de leur conteneur */
-  section:hover > h1,
-  section:hover > h2,
-  section:hover > div > h2,
+  /* Échange chromatique automatique des titres de sections (exclu du Constructeur QCM et de la Landing pour zéro bruit visuel) */
+  :not([data-qcm-surface="true"]):not([data-landing-surface="true"]) > section:hover > h1,
+  :not([data-qcm-surface="true"]):not([data-landing-surface="true"]) > section:hover > h2,
+  :not([data-qcm-surface="true"]):not([data-landing-surface="true"]) > section:hover > div > h2,
   .group:hover .section-title-swap {
     color: hsl(var(--primary));
     transition: color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .landing-root {
+    background-color: var(--landing-bg);
+    color: var(--landing-ink);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .landing-root h1,
+  .landing-root h2,
+  .landing-root h3 {
+    text-wrap: balance;
+  }
+
+  .landing-root p {
+    text-wrap: pretty;
+  }
+
+  .landing-serif {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+  }
+
+  .landing-press {
+    transition: background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .landing-press:active {
+    transform: scale(0.98);
+  }
+
+  .landing-press:disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
+
+  .landing-root :where(a, button):focus-visible {
+    outline: 2px solid var(--landing-accent-ink);
+    outline-offset: 2px;
   }
 
   /* Typographie 2026 Examen Blanc : Plus Jakarta Sans Display + JetBrains Mono + Atkinson Hyperlegible */
@@ -144,15 +677,15 @@
   }
 
   .eb-studio-root {
-    --eb-bg: #F8F9FB;
-    --eb-surface: #FFFFFF;
-    --eb-surface-alt: #F1F5F9;
-    --eb-border: rgba(15, 23, 42, 0.09);
-    --eb-ink: #0F172A;
-    --eb-muted: #475569;
-    --eb-accent: #2563EB;
-    --eb-accent-hover: #1D4ED8;
-    --eb-accent-soft: rgba(37, 99, 235, 0.10);
+    --eb-bg: hsl(var(--background));
+    --eb-surface: hsl(var(--card));
+    --eb-surface-alt: hsl(var(--secondary));
+    --eb-border: hsl(var(--border));
+    --eb-ink: hsl(var(--foreground));
+    --eb-muted: hsl(var(--muted-foreground));
+    --eb-accent: hsl(var(--primary));
+    --eb-accent-hover: hsl(var(--primary) / 0.88);
+    --eb-accent-soft: hsl(var(--primary) / 0.12);
     background-color: var(--eb-bg);
     color: var(--eb-ink);
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -375,10 +908,10 @@ main::-webkit-scrollbar-thumb:hover {
     transition: color 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  /* Lorsqu'on survole un bloc ou une section, son sous-titre s'illumine subtilement */
-  main div:hover > h2,
-  main article:hover > h2,
-  main article:hover > h3 {
+  /* Lorsqu'on survole un bloc ou une section éditoriale (hors cartes QCM), son sous-titre s'illumine subtilement */
+  main div:not([data-qcm-surface]):hover > h2,
+  main article:not([data-qcm-card]):hover > h2,
+  main article:not([data-qcm-card]):hover > h3 {
     color: hsl(var(--primary));
   }
 
@@ -439,8 +972,8 @@ body {
     padding-right: 0.65rem !important;
   }
 
-  /* Empêche toute modale classique de dépasser sur petit écran (sans altérer le tiroir latéral mobile de la Sidebar) */
-  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]) {
+  /* Empêche toute modale classique de dépasser sur petit écran (sans altérer le tiroir latéral mobile de la Sidebar ni les modales flex personnalisées) */
+  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]):not([data-dialog-custom="true"]) {
     width: calc(100vw - 1.25rem) !important;
     max-width: calc(100vw - 1.25rem) !important;
     max-height: 86dvh !important;
@@ -470,11 +1003,11 @@ body {
     border-left: none !important;
     border-top: none !important;
     border-bottom: none !important;
-    border-right: 1px solid #EAE4DC !important;
+    border-right: 1px solid hsl(var(--sidebar-border)) !important;
     box-shadow: 6px 0 28px rgba(0, 0, 0, 0.22) !important;
     z-index: 70 !important;
     transform: none !important;
-    background-color: #F7F5F0 !important;
+    background-color: hsl(var(--sidebar-background)) !important;
   }
 
   /* Empêche le zoom intempestif sur iOS Safari lors du focus d'un champ */
@@ -485,9 +1018,9 @@ body {
   }
 }
 
-/* Adaptation des grandes modales sur écrans portables 13 pouces (hors Sidebar) */
+/* Adaptation des grandes modales sur écrans portables 13 pouces (hors Sidebar et modales flex personnalisées) */
 @media (min-width: 641px) and (max-width: 1024px) {
-  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]) {
+  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]):not([data-dialog-custom="true"]) {
     max-width: min(90vw, 680px) !important;
     max-height: 86vh !important;
   }
@@ -514,19 +1047,19 @@ body {
     border-left: none !important;
     border-top: none !important;
     border-bottom: none !important;
-    border-right: 1px solid #EAE4DC !important;
+    border-right: 1px solid hsl(var(--sidebar-border)) !important;
     box-shadow: 6px 0 28px rgba(0, 0, 0, 0.22) !important;
     z-index: 70 !important;
     transform: none !important;
-    background-color: #F7F5F0 !important;
+    background-color: hsl(var(--sidebar-background)) !important;
   }
 }
 
 .dark .sidebar-mobile-drawer,
 .dark [data-sidebar="sidebar"][data-mobile="true"],
 .dark [data-slot="sheet-content"][data-sidebar="sidebar"] {
-  background-color: #171514 !important;
-  border-right-color: #2F2D2A !important;
+  background-color: hsl(var(--sidebar-background)) !important;
+  border-right-color: hsl(var(--sidebar-border)) !important;
 }
 
 /* Défilement horizontal automatique et fluide des tableaux médicaux sur mobile */
@@ -548,5 +1081,46 @@ body {
     display: table;
   }
 }
+
+/* ============================================================================
+   GAMIFICATION OPEN-SOURCE : REFLET SPÉCULAIRE MÉDAILLONS & RAYONS VOLUMÉTRIQUES
+   (100 % GPU transform/opacity, filtré @media (hover: hover) + reduced-motion)
+   ============================================================================ */
+.badge-medallion-sheen {
+  transform: translateX(-24px) rotate(24deg);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .badge-medallion-sheen,
+  .group\/medallion:hover .badge-medallion-sheen {
+    transform: translateX(118px) rotate(24deg);
+  }
+}
+
+@keyframes dragon-rays-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.dragon-volumetric-rays {
+  animation: dragon-rays-spin 26s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge-medallion-sheen {
+    transition: none;
+    opacity: 0;
+  }
+  .dragon-volumetric-rays {
+    animation: none;
+  }
+}
+
 
 

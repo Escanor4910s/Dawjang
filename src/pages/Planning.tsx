@@ -18,12 +18,61 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSpacedRepetition } from "@/hooks/useSpacedRepetition";
+import { recordStudyAction } from "@/hooks/useGamification";
+import { playDragonSound } from "@/lib/dragonAudio";
+import { DragonPageCompanionStrip } from "@/components/mascot/DragonPageCompanionStrip";
+
+const BLOCK_DONE_STORAGE_KEY = "dawjang_planning_block_done_day_v1";
+
+function getTodayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 export default function Planning() {
   const navigate = useNavigate();
-  const { dueCards, stats, forecast, loading, refreshCards } = useSpacedRepetition();
+  const { dueCards, stats, forecast } = useSpacedRepetition();
 
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
+  const [blockDoneToday, setBlockDoneToday] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(BLOCK_DONE_STORAGE_KEY) === getTodayIso();
+    } catch {
+      return false;
+    }
+  });
+
+  const handleLaunchPlannedSession = () => {
+    playDragonSound("click");
+    recordStudyAction({
+      type: "study_block_scheduled",
+      label: `Session de révision (${stats.dueToday} cartes dues)`,
+    });
+    navigate("/review");
+  };
+
+  const handleMarkBlockCompleted = () => {
+    if (blockDoneToday) return;
+    playDragonSound("click");
+    setBlockDoneToday(true);
+    try {
+      localStorage.setItem(BLOCK_DONE_STORAGE_KEY, getTodayIso());
+    } catch {
+      // ignore storage quota
+    }
+    recordStudyAction({
+      type: "study_block_completed",
+      label: "Bloc de révision planifié validé",
+    });
+  };
+
+  const briefingMood =
+    stats.dueToday > 15 ? "skeptical" : stats.dueToday === 0 ? "proudCoach" : "idle";
+  const briefingMessage =
+    stats.dueToday > 15
+      ? `${stats.dueToday} cartes s'accumulent dans votre file : un créneau ciblé maintenant désamorce la courbe d'oubli.`
+      : stats.dueToday === 0
+      ? "File FSRS entièrement dégagée aujourd'hui. Votre ancrage mémoire est sous contrôle."
+      : `${stats.dueToday} carte${stats.dueToday > 1 ? "s" : ""} prévue${stats.dueToday > 1 ? "s" : ""} pour cette garde. Lancez le bloc tant que la rétention est haute.`;
 
   return (
     <div className="space-y-8 pb-12">
@@ -40,14 +89,24 @@ export default function Planning() {
             File active : <strong className="text-primary font-semibold">{stats.dueToday}</strong> cartes dues aujourd'hui
           </div>
           <Button
-            onClick={() => navigate("/review")}
-            className="rounded-lg h-9 px-4 text-xs gap-1.5 bg-foreground text-background"
+            onClick={handleLaunchPlannedSession}
+            className="rounded-lg h-9 px-4 text-xs gap-1.5 bg-foreground text-background border-b-[3px] border-black/25 active:translate-y-[2px] active:border-b-0"
           >
             <Play className="h-3 w-3" />
             <span>Lancer la Session</span>
           </Button>
         </div>
       </div>
+
+      {/* ─── BRIEFING COMPAGNON DRAGON ─── */}
+      <DragonPageCompanionStrip
+        title="Briefing de garde · Planification FSRS"
+        message={briefingMessage}
+        mood={briefingMood}
+        prop="checklist"
+        actionLabel={stats.dueToday > 0 ? "Lancer la session" : "Ouvrir mes fiches"}
+        onAction={handleLaunchPlannedSession}
+      />
 
       {/* ─── PRÉVISION DE CHARGE SUR 7 JOURS (RÉELLE) ─── */}
       <div className="rounded-2xl border border-border/80 bg-[hsl(var(--surface))] p-6 space-y-4">
@@ -74,9 +133,9 @@ export default function Planning() {
                 key={day.date}
                 onClick={() => setSelectedDayIndex(idx)}
                 className={cn(
-                  "p-3 rounded-xl border text-center cursor-pointer transition-all duration-150 space-y-1.5",
+                  "p-3 rounded-xl border text-center cursor-pointer transition-[border-color,background-color] duration-150 space-y-1.5",
                   isSelected
-                    ? "border-primary bg-primary/10 shadow-xs"
+                    ? "border-primary bg-primary/10 shadow-sm"
                     : isToday
                     ? "border-border/90 bg-background"
                     : "border-border/60 bg-[hsl(var(--surface-hover))]/40 hover:border-border"
@@ -99,13 +158,26 @@ export default function Planning() {
 
       {/* ─── BLOCS D'ÉTUDE DU JOUR ─── */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-semibold text-foreground">
             Créneaux et Sessions Recommandés
           </h3>
-          <span className="text-xs text-muted-foreground">
-            {dueCards.length} concept{dueCards.length > 1 ? "s" : ""} identifié{dueCards.length > 1 ? "s" : ""}
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs text-muted-foreground">
+              {dueCards.length} concept{dueCards.length > 1 ? "s" : ""} identifié{dueCards.length > 1 ? "s" : ""}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant={blockDoneToday ? "secondary" : "outline"}
+              disabled={blockDoneToday}
+              onClick={handleMarkBlockCompleted}
+              className="h-8 rounded-lg text-xs gap-1.5"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{blockDoneToday ? "Créneau du jour validé" : "Valider ce créneau (+20 XP)"}</span>
+            </Button>
+          </div>
         </div>
 
         {dueCards.length === 0 ? (

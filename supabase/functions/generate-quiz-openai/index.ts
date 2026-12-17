@@ -19,7 +19,7 @@ const CLAUDE_SONNET_MODEL =
 const FLASH_MODEL =
   Deno.env.get("OPENROUTER_GEMINI_MODEL")?.trim() ||
   Deno.env.get("AI_DEFAULT_MODEL")?.trim() ||
-  "google/gemini-2.5-flash";
+  "google/gemini-3.7-flash";
 
 const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");

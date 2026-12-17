@@ -19,9 +19,9 @@ import {
 
 const SIDEBAR_COOKIE_NAME = "sidebar:state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
-const SIDEBAR_WIDTH = "17.25rem"
+const SIDEBAR_WIDTH = "13.5rem"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
-const SIDEBAR_WIDTH_ICON = "3rem"
+const SIDEBAR_WIDTH_ICON = "4rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
 type SidebarContext = {
@@ -129,7 +129,7 @@ const SidebarProvider = React.forwardRef<
 
     return (
       <SidebarContext.Provider value={contextValue}>
-        <TooltipProvider delayDuration={0}>
+        <TooltipProvider delayDuration={90} skipDelayDuration={240}>
           <div
             style={
               {
@@ -199,7 +199,7 @@ const Sidebar = React.forwardRef<
             data-sheet="true"
             data-slot="sheet-content"
             aria-describedby={undefined}
-            className="sidebar-mobile-drawer fixed inset-y-0 left-0 z-50 h-[100dvh] max-h-[100dvh] w-[min(86vw,305px)] bg-[#F2EDE4] dark:bg-[#161413] p-0 text-sidebar-foreground overflow-hidden border-r border-[#DFD8CA] dark:border-stone-800 rounded-none rounded-r-2xl shadow-2xl m-0 [&>button]:hidden"
+            className="sidebar-mobile-drawer fixed inset-y-0 left-0 z-50 h-[100dvh] max-h-[100dvh] w-[min(86vw,305px)] bg-sidebar p-0 text-sidebar-foreground overflow-hidden border-r border-sidebar-border rounded-none rounded-r-2xl shadow-2xl m-0 [&>button]:hidden"
             style={
               {
                 "--sidebar-width": "min(86vw, 305px)",
@@ -208,7 +208,7 @@ const Sidebar = React.forwardRef<
             side="left"
           >
             <SheetTitle className="sr-only">Menu de navigation</SheetTitle>
-            <div className="flex h-full max-h-[100dvh] w-full flex-col overflow-hidden bg-[#F2EDE4] dark:bg-[#161413]">
+            <div className="flex h-full max-h-[100dvh] w-full flex-col overflow-hidden bg-sidebar">
               {children}
             </div>
           </SheetContent>
@@ -245,14 +245,14 @@ const Sidebar = React.forwardRef<
             // Adjust the padding for floating and inset variants.
             variant === "floating" || variant === "inset"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)_+_theme(spacing.4)_+2px)]"
-              : "group-data-[collapsible=icon]:w-[--sidebar-width-icon] group-data-[side=left]:border-r group-data-[side=right]:border-l",
+              : "group-data-[collapsible=icon]:w-[--sidebar-width-icon] group-data-[side=left]:border-r group-data-[side=right]:border-l group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:border-r-0",
             className
           )}
           {...props}
         >
           <div
             data-sidebar="sidebar"
-            className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
+            className="flex h-full w-full flex-col bg-sidebar transition-colors duration-200 group-data-[collapsible=icon]:bg-transparent group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
           >
             {children}
           </div>

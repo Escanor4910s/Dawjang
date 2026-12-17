@@ -4,7 +4,7 @@ import { motion, useMotionValue, useTransform } from "framer-motion";
 import { Sparkles, LibraryBig, Lock, Crown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { CARDS_CATALOG } from "@/hooks/useCardUnlock";
-import { AnimatedBanner } from "@/components/AnimatedBanner";
+import { PageHeader } from "@/components/PageHeader";
 
 interface Card {
   id: string;
@@ -183,7 +183,7 @@ export default function Collection() {
   return (
     <div className="w-full max-w-7xl mx-auto space-y-12">
       <div className="w-full relative z-20 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.08)] rounded-[3rem] overflow-hidden">
-        <AnimatedBanner 
+        <PageHeader 
           title={<>Le Grimoire <span className="font-serif italic text-white/90">des Savoirs</span></>}
           subtitle="Retrouvez ici vos artefacts d'apprentissage. Ces cartes holographiques rares récompensent votre assiduité et votre excellence clinique."
           rightWidgets={

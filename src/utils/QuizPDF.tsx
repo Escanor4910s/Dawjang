@@ -34,8 +34,27 @@ export interface QuizData {
     clinicalCase?: string;
     clinicalCaseHeader?: string;
     clinicalLead?: string;
+    matchingColumns?: {
+      leftColumnTitle: string;
+      rightColumnTitle: string;
+      leftItems: Array<{ id: string; text: string }>;
+      rightItems: Array<{ id: string; text: string }>;
+    } | null;
+    jumelageData?: {
+      statementOne: string;
+      connector: string;
+      statementTwo: string;
+    } | null;
+    groupageStatements?: Array<{
+      num: number;
+      text: string;
+      isTrue?: boolean;
+    }> | null;
+    r2cUnacceptable?: boolean;
+    sourceAnchor?: { pageOrSlide?: string; exactQuote: string } | null;
+    optionRationales?: Array<{ label: string; text: string }>;
     choices?: string[];
-    options?: string[] | Array<{ id?: string; label?: string; text: string; isCorrect?: boolean }>;
+    options?: string[] | Array<{ id?: string; label?: string; text: string; isCorrect?: boolean; rationale?: string }>;
     correct?: string[];
     correctAnswers?: string[];
     explanation?: string;
@@ -45,12 +64,13 @@ export interface QuizData {
 const QCM_TYPE_LABELS: Record<string, string> = {
   election: "QCM D'ÉLECTION • 1 SEUL CHOIX EXACT",
   classique: "QCM À CHOIX MULTIPLES • TOUT OU RIEN",
-  complement_multiple: "QCM À COMPLÉMENT MULTIPLE",
-  censure: "QCM DE CENSURE • IDENTIFIER L'ERREUR",
-  groupage: "QCM PAR GROUPAGE • ASSERTIONS 1 À 4",
+  complement_multiple: "QCM À COMPLÉMENT MULTIPLE (1 À 5 RÉPONSES)",
+  choix_multiple: "QCM À COMPLÉMENT MULTIPLE (1 À 5 RÉPONSES)",
+  censure: "QCM DE CENSURE • IDENTIFIER L'AFFIRMATION FAUSSE",
+  groupage: "QCM PAR GROUPAGE • CODE UCAD (A À E)",
   jumelage: "QCM DE JUMELAGE • CAUSE À EFFET",
   association: "QCM D'ASSOCIATION • APPARIEMENT CLINIQUE",
-  cas_clinique: "CAS CLINIQUE • DOSSIER PROGRESSIF",
+  cas_clinique: "CAS CLINIQUE",
   qns: "QUESTION RÉDACTIONNELLE (QNS)",
 };
 
@@ -666,6 +686,53 @@ export const QuizPDF = ({
       letterSpacing: 1,
       marginVertical: 2,
     },
+    matchingGrid: {
+      flexDirection: "row",
+      borderWidth: 0.7,
+      borderColor: palette.border,
+      backgroundColor: palette.surface,
+      borderRadius: 2.5,
+      marginBottom: 5,
+      overflow: "hidden",
+    },
+    matchingColLeft: {
+      width: "50%",
+      paddingVertical: 4.5,
+      paddingHorizontal: 7,
+      borderRightWidth: 0.7,
+      borderRightColor: palette.border,
+    },
+    matchingColRight: {
+      width: "50%",
+      paddingVertical: 4.5,
+      paddingHorizontal: 7,
+    },
+    matchingColHeader: {
+      fontFamily: "Helvetica-Bold",
+      fontSize: 6.8,
+      color: palette.accent,
+      textTransform: "uppercase",
+      letterSpacing: 0.5,
+      marginBottom: 3,
+    },
+    matchingItemRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      marginBottom: 2,
+    },
+    matchingItemKey: {
+      fontFamily: "Courier-Bold",
+      fontSize: 8.4,
+      color: palette.primary,
+      width: 15,
+    },
+    matchingItemText: {
+      flex: 1,
+      fontFamily: bodyFont,
+      fontSize: 8.6,
+      color: palette.textMain,
+      lineHeight: 1.28,
+    },
     optionsContainer: {
       paddingTop: 1,
     },
@@ -961,7 +1028,7 @@ export const QuizPDF = ({
                         </Text>
                       </View>
                     )}
-                    <View style={styles.questionCard} wrap={false}>
+                    <View style={styles.questionCard}>
                       <View
                         style={styles.questionHeaderBar}
                         wrap={false}
@@ -991,6 +1058,30 @@ export const QuizPDF = ({
                           {mainStem}
                         </Text>
 
+                        {q.jumelageData && q.jumelageData.statementOne && q.jumelageData.statementTwo ? (
+                          <View style={styles.assertionsBox} wrap={false}>
+                            <Text style={styles.assertionLine}>
+                              {sanitizePdfText(q.jumelageData.statementOne.replace(/[.!?]+$/, ""))}
+                            </Text>
+                            <Text style={styles.assertionConnector}>
+                              — {sanitizePdfText(q.jumelageData.connector || "PARCE QUE")} —
+                            </Text>
+                            <Text style={styles.assertionLine}>
+                              {sanitizePdfText(q.jumelageData.statementTwo)}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        {q.groupageStatements && q.groupageStatements.length > 0 ? (
+                          <View style={styles.assertionsBox} wrap={false}>
+                            {q.groupageStatements.map((gs, gIdx) => (
+                              <Text key={gIdx} style={styles.assertionLine}>
+                                {gs.num || gIdx + 1}. {sanitizePdfText(gs.text)}
+                              </Text>
+                            ))}
+                          </View>
+                        ) : null}
+
                         {effectiveCodeHint ? (
                           <View style={styles.groupageCodeBar}>
                             <Text style={styles.groupageCodeText}>
@@ -999,7 +1090,36 @@ export const QuizPDF = ({
                           </View>
                         ) : null}
 
-                        {assertions.length > 0 && (
+                        {q.matchingColumns &&
+                        q.matchingColumns.leftItems?.length > 0 &&
+                        q.matchingColumns.rightItems?.length > 0 ? (
+                          <View style={styles.matchingGrid} wrap={false}>
+                            <View style={styles.matchingColLeft}>
+                              <Text style={styles.matchingColHeader}>
+                                {sanitizePdfText(q.matchingColumns.leftColumnTitle || "Colonne 1 (1–5)")}
+                              </Text>
+                              {q.matchingColumns.leftItems.map((it, lIdx) => (
+                                <View key={lIdx} style={styles.matchingItemRow}>
+                                  <Text style={styles.matchingItemKey}>{sanitizePdfText(it.id)}.</Text>
+                                  <Text style={styles.matchingItemText}>{sanitizePdfText(it.text)}</Text>
+                                </View>
+                              ))}
+                            </View>
+                            <View style={styles.matchingColRight}>
+                              <Text style={styles.matchingColHeader}>
+                                {sanitizePdfText(q.matchingColumns.rightColumnTitle || "Colonne 2 (A–E)")}
+                              </Text>
+                              {q.matchingColumns.rightItems.map((it, rIdx) => (
+                                <View key={rIdx} style={styles.matchingItemRow}>
+                                  <Text style={styles.matchingItemKey}>{sanitizePdfText(it.id)}.</Text>
+                                  <Text style={styles.matchingItemText}>{sanitizePdfText(it.text)}</Text>
+                                </View>
+                              ))}
+                            </View>
+                          </View>
+                        ) : null}
+
+                        {!q.jumelageData && !(q.groupageStatements && q.groupageStatements.length > 0) && assertions.length > 0 && (
                           <View style={styles.assertionsBox}>
                             {assertions.map((assertion, aIdx) =>
                               /^PARCE\s+QUE$/i.test(assertion.trim()) ? (
@@ -1115,8 +1235,10 @@ export const QuizPDF = ({
                     .join(", ");
                   const { mainStem } = splitQuestionStemAndAssertions(q.question);
 
+                  const isCensureQ = String(q.qcmType || q.type || "").toLowerCase().includes("censure");
+
                   return (
-                    <View key={qIndex} style={styles.correctionCard} wrap={false}>
+                    <View key={qIndex} style={styles.correctionCard}>
                       <View
                         style={styles.correctionTopRow}
                         wrap={false}
@@ -1130,27 +1252,58 @@ export const QuizPDF = ({
                         </Text>
                         <View style={styles.exactAnswerBadge}>
                           <Text style={styles.exactAnswerBadgeText}>
-                            RÉPONSE : {correctLetters || (q.qcmType === "qns" ? "RÉDACTIONNEL" : "—")}
+                            {isCensureQ ? "INTRUS (FAUX) : " : "RÉPONSE : "}
+                            {correctLetters || (q.qcmType === "qns" ? "RÉDACTIONNEL" : "—")}
                           </Text>
                         </View>
                       </View>
 
                       {correctOpts.length > 0 && (
                         <Text style={styles.correctOptionFullText}>
+                          {isCensureQ ? "[Affirmation fausse à censurer] " : ""}
                           {correctOpts
                             .map((o) => `${o.label}. ${o.text}`)
                             .join("  |  ")}
                         </Text>
                       )}
 
+                      {q.groupageStatements && q.groupageStatements.length > 0 && (
+                        <View style={styles.assertionsBox} wrap={false}>
+                          {q.groupageStatements.map((gs, gIdx) => (
+                            <Text key={gIdx} style={styles.assertionLine}>
+                              {gs.num || gIdx + 1}. {gs.isTrue ? "[VRAI] " : "[FAUX] "}
+                              {sanitizePdfText(gs.text)}
+                            </Text>
+                          ))}
+                        </View>
+                      )}
+
                       {q.explanation && (
                         <View style={styles.explanationBox}>
                           <Text style={styles.explanationLabel}>
-                            JUSTIFICATION DOCIMOLOGIQUE & RAPPEL DE COURS
+                            {q.r2cUnacceptable
+                              ? "POINT CRITIQUE R2C (ERREUR INACCEPTABLE) • JUSTIFICATION"
+                              : "JUSTIFICATION DOCIMOLOGIQUE & RAPPEL DE COURS"}
                           </Text>
                           <Text style={styles.explanationText}>
                             {sanitizePdfText(q.explanation)}
                           </Text>
+                          {q.optionRationales && q.optionRationales.length > 0 && (
+                            <View style={{ marginTop: 4 }}>
+                              {q.optionRationales.map((r, rIdx) => (
+                                <Text key={rIdx} style={styles.assertionLine}>
+                                  {sanitizePdfText(`${r.label}. ${r.text}`)}
+                                </Text>
+                              ))}
+                            </View>
+                          )}
+                          {q.sourceAnchor?.exactQuote ? (
+                            <Text style={{ ...styles.assertionLine, marginTop: 4 }}>
+                              {sanitizePdfText(
+                                `Source (${q.sourceAnchor.pageOrSlide || "Cours"}) : « ${q.sourceAnchor.exactQuote} »`
+                              )}
+                            </Text>
+                          ) : null}
                         </View>
                       )}
                     </View>

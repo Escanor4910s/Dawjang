@@ -264,30 +264,30 @@ export function ChariowCheckoutModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px] p-0 overflow-hidden border-[#E5E0D8] dark:border-white/12 bg-[#FAF8F5] dark:bg-[#141312] text-[#141312] dark:text-[#FAF8F5] rounded-2xl shadow-2xl">
+      <DialogContent className="sm:max-w-[500px] p-0 overflow-hidden border-border dark:border-white/12 bg-background text-foreground rounded-2xl shadow-2xl">
         {/* Bandeau supérieur éditorial */}
-        <div className="px-6 pt-6 pb-5 border-b border-[#E6E1D9] dark:border-white/10 bg-white/75 dark:bg-white/[0.02]">
+        <div className="px-6 pt-6 pb-5 border-b border-border dark:border-white/10 bg-white/75 dark:bg-white/[0.02]">
           <DialogHeader className="space-y-2 text-left">
             <div className="flex items-center justify-between gap-3">
               <div className="inline-flex items-center gap-2.5">
                 {offer.tier === "CREDITS" ? (
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#C96442]/30 bg-[#C96442]/10 text-[#C96442]">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary">
                     <Zap className="h-4 w-4" />
                   </span>
                 ) : (
                   <PlanTierIconBadge tier={offer.tier} size="md" />
                 )}
                 <div>
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-[#C96442] block">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-primary block">
                     RÉCAPITULATIF OFFICIEL · CHARIOW
                   </span>
-                  <DialogTitle className="font-serif text-[22px] font-normal tracking-tight text-[#141312] dark:text-[#FAF8F5] leading-snug">
+                  <DialogTitle className="font-serif text-[22px] font-normal tracking-tight text-foreground leading-snug">
                     {offer.name}
                   </DialogTitle>
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <span className="font-mono text-[20px] font-semibold tabular-nums text-[#141312] dark:text-white block">
+                <span className="font-mono text-[20px] font-semibold tabular-nums text-foreground block">
                   {formatXof(offer.amountXof)}
                 </span>
                 <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -295,7 +295,7 @@ export function ChariowCheckoutModal({
                 </span>
               </div>
             </div>
-            <DialogDescription className="text-[12.5px] text-[#5E5B55] dark:text-white/65 leading-relaxed">
+            <DialogDescription className="text-[12.5px] text-muted-foreground leading-relaxed">
               {offer.description}
             </DialogDescription>
           </DialogHeader>
@@ -303,32 +303,32 @@ export function ChariowCheckoutModal({
 
         <form onSubmit={handleProceedToChariow} className="px-6 py-5 space-y-4">
           {/* Grand livre transparent (prix & droits serveur) */}
-          <div className="rounded-xl border border-[#E6E1D9] dark:border-white/10 bg-white dark:bg-[#191816] divide-y divide-[#ECE7DF] dark:divide-white/8 text-[12.5px]">
+          <div className="rounded-xl border border-border dark:border-white/10 bg-card divide-y divide-border dark:divide-white/8 text-[12.5px]">
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <span className="text-[#6B6760] dark:text-white/60 flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-[#C96442]" />
+              <span className="text-muted-foreground flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
                 Crédits IA inclus
               </span>
-              <span className="font-mono font-semibold tabular-nums text-[#141312] dark:text-white">
+              <span className="font-mono font-semibold tabular-nums text-foreground">
                 +{offer.creditsGranted.toLocaleString("fr-FR")} crédits
               </span>
             </div>
 
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <span className="text-[#6B6760] dark:text-white/60 flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-[#C96442]" />
+              <span className="text-muted-foreground flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-primary" />
                 Échéance estimée
               </span>
-              <span className="font-mono text-[12px] font-medium tabular-nums text-[#141312] dark:text-white text-right">
+              <span className="font-mono text-[12px] font-medium tabular-nums text-foreground text-right">
                 {estimatedExpiryLabel}
               </span>
             </div>
 
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <span className="text-[#6B6760] dark:text-white/60">
+              <span className="text-muted-foreground">
                 Compte DawJang crédité
               </span>
-              <span className="font-mono text-[11.5px] text-[#141312] dark:text-white/90 truncate max-w-[230px]">
+              <span className="font-mono text-[11.5px] text-foreground truncate max-w-[230px]">
                 {resolvedEmail || "Session vérifiée"}
               </span>
             </div>
@@ -347,7 +347,7 @@ export function ChariowCheckoutModal({
                   placeholder="Prénom"
                   maxLength={50}
                   required
-                  className="h-9.5 rounded-lg border-[#DCD6CC] dark:border-white/15 bg-white dark:bg-[#1B1A18] text-[13px]"
+                  className="h-9.5 rounded-lg border-border dark:border-white/15 bg-card text-[13px]"
                 />
               </div>
               <div className="space-y-1">
@@ -360,7 +360,7 @@ export function ChariowCheckoutModal({
                   placeholder="Nom"
                   maxLength={50}
                   required
-                  className="h-9.5 rounded-lg border-[#DCD6CC] dark:border-white/15 bg-white dark:bg-[#1B1A18] text-[13px]"
+                  className="h-9.5 rounded-lg border-border dark:border-white/15 bg-card text-[13px]"
                 />
               </div>
             </div>
@@ -374,7 +374,7 @@ export function ChariowCheckoutModal({
                   aria-label="Indicatif pays"
                   value={countryCode}
                   onChange={(e) => setCountryCode(e.target.value)}
-                  className="col-span-5 h-9.5 rounded-lg border border-[#DCD6CC] dark:border-white/15 bg-white dark:bg-[#1B1A18] px-2.5 text-[12.5px] text-[#141312] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#C96442]/40"
+                  className="col-span-5 h-9.5 rounded-lg border border-border dark:border-white/15 bg-card px-2.5 text-[12.5px] text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
                 >
                   {COUNTRY_PHONE_OPTIONS.map((c) => (
                     <option key={c.code} value={c.code}>
@@ -389,29 +389,29 @@ export function ChariowCheckoutModal({
                   onChange={(e) => setPhoneNumber(e.target.value)}
                   placeholder="771234567"
                   required
-                  className="col-span-7 h-9.5 rounded-lg border-[#DCD6CC] dark:border-white/15 bg-white dark:bg-[#1B1A18] font-mono text-[13px] tabular-nums"
+                  className="col-span-7 h-9.5 rounded-lg border-border dark:border-white/15 bg-card font-mono text-[13px] tabular-nums"
                 />
               </div>
             </div>
           </div>
 
           {/* Moyens de paiement Chariow + Garantie PCI-DSS */}
-          <div className="rounded-xl border border-[#E6E1D9] dark:border-white/10 bg-[#F4F0E8]/75 dark:bg-white/[0.03] px-3.5 py-3 space-y-2">
+          <div className="rounded-xl border border-border dark:border-white/10 bg-secondary/75 dark:bg-white/[0.03] px-3.5 py-3 space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {PAYMENT_RAILS.map((rail) => (
                 <span
                   key={rail}
-                  className="inline-flex items-center rounded-md border border-[#E2DCD2] dark:border-white/12 bg-white dark:bg-[#1A1917] px-2 py-0.5 font-mono text-[10px] font-medium text-[#3B3834] dark:text-white/80"
+                  className="inline-flex items-center rounded-md border border-border dark:border-white/12 bg-card px-2 py-0.5 font-mono text-[10px] font-medium text-[#3B3834] dark:text-white/80"
                 >
                   {rail}
                 </span>
               ))}
             </div>
-            <p className="text-[11.5px] text-[#5E5B55] dark:text-white/65 flex items-start gap-2 leading-relaxed">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#C96442] shrink-0 mt-0.5" />
+            <p className="text-[11.5px] text-muted-foreground flex items-start gap-2 leading-relaxed">
+              <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" />
               <span>
                 Redirection sécurisée vers Chariow :{" "}
-                <strong className="font-semibold text-[#141312] dark:text-white">
+                <strong className="font-semibold text-foreground">
                   0 donnée bancaire saisie ou stockée sur DawJang
                 </strong>
                 . Activation automatique dès validation du webhook serveur.
@@ -445,7 +445,7 @@ export function ChariowCheckoutModal({
               disabled={isSubmitting}
               className={cn(
                 "rounded-xl h-11 px-5 text-[13.5px] font-semibold gap-2 transition-all",
-                "bg-[#141312] hover:bg-[#C96442] dark:bg-[#C96442] dark:hover:bg-[#b55535] text-white"
+                "bg-foreground text-background hover:bg-primary hover:text-primary-foreground"
               )}
             >
               {isSubmitting ? (

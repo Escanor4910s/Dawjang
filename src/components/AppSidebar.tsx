@@ -1,28 +1,29 @@
 // src/components/AppSidebar.tsx
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Link, useLocation } from "react-router-dom";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  LayoutGrid,
-  BookOpen,
-  FileText,
-  CheckSquare,
-  Infinity as InfinityIcon,
-  Layers,
-  Target,
-  Swords,
-  MessageSquare,
-  Search,
-  Flame,
   Award,
-  ChevronLeft,
-  ChevronRight,
-  Sparkles,
-  Calendar,
-  BarChart3,
-  FileCheck2,
-  Settings,
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  GraduationCap,
+  Home,
+  Layers,
+  MessageSquare,
+  MoreHorizontal,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Swords,
+  Target,
+  TrendingUp,
 } from "lucide-react";
 import {
   Sidebar,
@@ -38,175 +39,138 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  SIDEBAR_TOOLTIP_CLASS,
 } from "@/components/ui/tooltip";
-import { GlobalSearch } from "@/components/GlobalSearch";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { useTheme } from "@/components/ThemeProvider";
+import { STUDIO_THEMES } from "@/lib/studioThemes";
+import { NotificationsDropdown } from "@/components/NotificationsDropdown";
 import { UserAvatar } from "@/components/UserAvatar";
 import {
   DawJangDragonIcon,
   DawJangWordmark,
 } from "@/components/landing/HippocampusLogo";
 import { useGamification } from "@/hooks/useGamification";
+import { useNotifications } from "@/hooks/useNotifications";
+import { BadgeDisplayModal } from "@/components/gamification/BadgeDisplay";
 import {
-  BadgeDisplayModal,
-  AcademicBadgeCrest,
-} from "@/components/gamification/BadgeDisplay";
+  DawJangDragonMascot,
+  getDragonStageForLevel,
+} from "@/components/mascot/DawJangDragonMascot";
+import { DragonCompanionMedallion } from "@/components/mascot/DragonCompanionMedallion";
 import { cn } from "@/lib/utils";
 
-interface NavDeck {
-  id: string;
-  label: string;
-  shortLabel: string;
-  items: {
-    title: string;
-    subtitle?: string;
-    url: string;
-    icon: React.ElementType;
-  }[];
+interface NavItem {
+  title: string;
+  url: string;
+  matchPrefixes?: string[];
+  icon: React.ElementType;
 }
 
-const NAVIGATION_DECKS: NavDeck[] = [
+const FICHES_SUBITEMS: NavItem[] = [
   {
-    id: "workspace",
-    label: "ESPACE DE TRAVAIL",
-    shortLabel: "1. Atelier & Cours",
-    items: [
-      {
-        title: "Tableau de bord",
-        url: "/dashboard",
-        icon: LayoutGrid,
-      },
-      {
-        title: "Bibliothèque & Cours",
-        url: "/library",
-        icon: BookOpen,
-      },
-      {
-        title: "Rédacteur de Résumés",
-        url: "/summaries",
-        icon: FileText,
-      },
-      {
-        title: "Constructeur de QCM",
-        url: "/qcm",
-        icon: CheckSquare,
-      },
-      {
-        title: "Mode Infini",
-        url: "/infini",
-        icon: InfinityIcon,
-      },
-      {
-        title: "Paramètres",
-        url: "/settings",
-        icon: Settings,
-      },
-    ],
+    title: "Flashcards",
+    url: "/flashcards",
+    matchPrefixes: ["/review"],
+    icon: Layers,
   },
   {
-    id: "memorization",
-    label: "MÉMORISATION & DÉFIS",
-    shortLabel: "2. Mémorisation",
-    items: [
-      {
-        title: "Smart Flashcards",
-        url: "/smart-flashcards",
-        icon: Sparkles,
-      },
-      {
-        title: "Flashcards",
-        url: "/flashcards",
-        icon: Layers,
-      },
-      {
-        title: "Probabilités & Ciblage",
-        url: "/predictions",
-        icon: Target,
-      },
-      {
-        title: "Duels Académiques",
-        url: "/duels",
-        icon: Swords,
-      },
-      {
-        title: "Planification",
-        url: "/planning",
-        icon: Calendar,
-      },
-      {
-        title: "Statistiques",
-        url: "/stats",
-        icon: BarChart3,
-      },
-      {
-        title: "Examens Blancs",
-        url: "/examen-blanc",
-        icon: FileCheck2,
-      },
-      {
-        title: "Communauté",
-        url: "/community",
-        icon: MessageSquare,
-      },
-    ],
+    title: "Smart Flashcards",
+    url: "/smart-flashcards",
+    icon: Sparkles,
   },
 ];
 
+const SECONDARY_NAV_ITEMS: NavItem[] = [
+  { title: "Agenda", url: "/planning", icon: CalendarDays },
+  { title: "Progrès", url: "/stats", matchPrefixes: ["/statistics"], icon: TrendingUp },
+  { title: "Ciblage", url: "/predictions", icon: Target },
+  { title: "Duels", url: "/duels", matchPrefixes: ["/duel"], icon: Swords },
+  { title: "Communauté", url: "/community", icon: MessageSquare },
+];
+
+function isRouteActive(pathname: string, item: NavItem): boolean {
+  if (pathname === item.url || pathname.startsWith(`${item.url}/`)) return true;
+  if (item.matchPrefixes) {
+    return item.matchPrefixes.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+    );
+  }
+  return false;
+}
+
+const EASE_OUT_SNAP = [0.23, 1, 0.32, 1] as const;
+
 export function AppSidebar() {
   const { state, toggleSidebar, isMobile, setOpenMobile } = useSidebar();
+  const { studioTheme, setStudioTheme, resolvedMode } = useTheme();
   const collapsed = state === "collapsed" && !isMobile;
   const location = useLocation();
+  const reducedMotion = useReducedMotion();
+  const { unreadCount } = useNotifications();
   const {
     level,
     rankTitle,
     totalXp,
-    xpInCurrentLevel,
-    xpRequiredForNextLevel,
     levelProgressPercent,
     streakDays,
     badges,
     unlockedBadges,
+    totalBadgesCount,
   } = useGamification();
 
-  // État du Carrousel des Pôles de Navigation (0 = Atelier & Cours, 1 = Mémorisation & Défis)
-  const [activeNavSlide, setActiveNavSlide] = useState<number>(() => {
-    const isMemRoute = [
-      "/flashcards",
-      "/smart-flashcards",
-      "/predictions",
-      "/stats",
-      "/duels",
-      "/planning",
-      "/exams",
-      "/examen-blanc",
-      "/examens-blancs",
-      "/community",
-    ].some((p) => location.pathname.startsWith(p));
-    return isMemRoute ? 1 : 0;
-  });
+  const isOnFichesRoute = FICHES_SUBITEMS.some((item) =>
+    isRouteActive(location.pathname, item)
+  );
+  const isOnSecondaryRoute = SECONDARY_NAV_ITEMS.some((item) =>
+    isRouteActive(location.pathname, item)
+  );
 
-  // Synchronisation automatique du pôle actif lors des navigations SPA
-  React.useEffect(() => {
-    const isMemRoute = [
-      "/flashcards",
-      "/smart-flashcards",
-      "/predictions",
-      "/stats",
-      "/duels",
-      "/planning",
-      "/exams",
-      "/examen-blanc",
-      "/examens-blancs",
-      "/community",
-    ].some((p) => location.pathname.startsWith(p));
-    setActiveNavSlide(isMemRoute ? 1 : 0);
-  }, [location.pathname]);
-
-  // État du Carrousel Tactile de Pied de Sidebar (0 = Cadence 7j, 1 = Grade & XP, 2 = Objectif 100 Badges)
-  const [activeFooterSlide, setActiveFooterSlide] = useState<number>(0);
+  const [fichesOpen, setFichesOpen] = useState<boolean>(isOnFichesRoute);
+  const [collapsedFichesOpen, setCollapsedFichesOpen] = useState<boolean>(false);
+  const [moreExpanded, setMoreExpanded] = useState<boolean>(isOnSecondaryRoute);
+  const [collapsedMoreOpen, setCollapsedMoreOpen] = useState<boolean>(false);
+  const [collapsedPaletteOpen, setCollapsedPaletteOpen] = useState<boolean>(false);
+  const [utilityRibbonOpen, setUtilityRibbonOpen] = useState<boolean>(false);
   const [isBadgeVaultOpen, setIsBadgeVaultOpen] = useState<boolean>(false);
+  const [badgeVaultSection, setBadgeVaultSection] = useState<"dragon" | "distinctions">("distinctions");
+  const utilityRibbonRef = useRef<HTMLDivElement | null>(null);
 
-  const currentDeck = NAVIGATION_DECKS[activeNavSlide];
+  useEffect(() => {
+    if (isOnFichesRoute) setFichesOpen(true);
+  }, [isOnFichesRoute]);
+
+  useEffect(() => {
+    if (isOnSecondaryRoute) setMoreExpanded(true);
+  }, [isOnSecondaryRoute]);
+
+  useEffect(() => {
+    if (!utilityRibbonOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUtilityRibbonOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (utilityRibbonRef.current?.contains(target)) return;
+      if (target.closest("[data-radix-popper-content-wrapper]")) return;
+      if (target.closest("[role='dialog']")) return;
+      setUtilityRibbonOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [utilityRibbonOpen]);
+
+  const dragonStage = getDragonStageForLevel(level);
 
   const handleMobileNavClick = () => {
     if (isMobile) {
@@ -214,102 +178,164 @@ export function AppSidebar() {
     }
   };
 
-  const triggerQuickSearch = () => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "k",
-        metaKey: true,
-        ctrlKey: true,
-        bubbles: true,
-      })
+  const renderStandardNavItem = (item: NavItem) => {
+    const Icon = item.icon;
+    const active = isRouteActive(location.pathname, item);
+    return (
+      <SidebarMenuItem key={item.url}>
+        <SidebarMenuButton asChild isActive={active}>
+          <NavLink
+            to={item.url}
+            onClick={handleMobileNavClick}
+            className={cn(
+              "group/nav relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13.5px] transition-[color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "text-foreground font-semibold"
+                : "text-foreground/75 hover:text-foreground font-medium"
+            )}
+          >
+            {active && (
+              <motion.span
+                layoutId="dawjangSidebarActivePill"
+                transition={
+                  reducedMotion
+                    ? { duration: 0 }
+                    : { type: "spring", stiffness: 440, damping: 34 }
+                }
+                className="pointer-events-none absolute inset-0 rounded-xl bg-card shadow-[0_2px_10px_-4px_rgba(18,22,20,0.12)] ring-1 ring-border/90"
+              />
+            )}
+            {active && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-0 top-2.5 bottom-2.5 z-10 w-[3px] rounded-r-full bg-primary"
+              />
+            )}
+            <Icon
+              className={cn(
+                "relative z-10 h-[17px] w-[17px] shrink-0 transition-transform duration-150 ease-out group-hover/nav:translate-x-[1px]",
+                active
+                  ? "text-primary"
+                  : "text-muted-foreground group-hover/nav:text-foreground"
+              )}
+              strokeWidth={active ? 2.1 : 1.8}
+              aria-hidden="true"
+            />
+            <span className="relative z-10 truncate">{item.title}</span>
+          </NavLink>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
     );
+  };
+
+  const renderCollapsedLink = (item: NavItem) => {
+    const Icon = item.icon;
+    const active = isRouteActive(location.pathname, item);
+    return (
+      <SidebarMenuItem key={item.url} className="flex w-full justify-center">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <NavLink
+              to={item.url}
+              aria-label={item.title}
+              className={cn(
+                "group/rail relative flex h-10 w-10 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "bg-primary/12 text-primary"
+                  : "text-foreground/75 hover:bg-foreground/[0.07] hover:text-foreground"
+              )}
+            >
+              <Icon
+                className="h-[19px] w-[19px] shrink-0 transition-transform duration-150 group-hover/rail:scale-105"
+                strokeWidth={active ? 2.1 : 1.8}
+                aria-hidden="true"
+              />
+            </NavLink>
+          </TooltipTrigger>
+          <TooltipContent
+            side="right"
+            sideOffset={12}
+            className={SIDEBAR_TOOLTIP_CLASS}
+          >
+            {item.title}
+          </TooltipContent>
+        </Tooltip>
+      </SidebarMenuItem>
+    );
+  };
+
+  const navTop: NavItem[] = [
+    { title: "Accueil", url: "/dashboard", icon: Home },
+    { title: "Cours", url: "/library", matchPrefixes: ["/courses"], icon: BookOpen },
+    {
+      title: "QCM",
+      url: "/qcm",
+      matchPrefixes: ["/quiz", "/constructeur-qcm", "/create-quiz"],
+      icon: CheckCircle2,
+    },
+    {
+      title: "Résumés",
+      url: "/summaries",
+      matchPrefixes: ["/summary", "/generate-summary"],
+      icon: FileText,
+    },
+  ];
+
+  const examensItem: NavItem = {
+    title: "Examens",
+    url: "/examen-blanc",
+    matchPrefixes: ["/exams", "/examens-blancs"],
+    icon: GraduationCap,
   };
 
   return (
     <>
       <Sidebar
         collapsible="icon"
+        data-collapsed-style={collapsed ? "seamless" : "panel"}
         style={
           {
-            "--sidebar-width": "17.25rem",
-            "--sidebar-width-icon": "3.75rem",
+            "--sidebar-width": "13.5rem",
+            "--sidebar-width-icon": "4rem",
           } as React.CSSProperties
         }
-        className="border-r border-[#DFD8CA] dark:border-stone-800/80 bg-[#F2EDE4] dark:bg-[#151413] backdrop-blur-md select-none transition-all duration-300 shadow-[2px_0_20px_-8px_rgba(24,24,27,0.06)]"
+        className={cn(
+          "select-none transition-[width,background-color,border-color] duration-200",
+          collapsed
+            ? "border-r-0 border-transparent bg-transparent shadow-none"
+            : "border-r border-sidebar-border bg-sidebar"
+        )}
       >
-        <div className={cn(collapsed ? "sr-only" : "hidden")}>
-          <GlobalSearch />
-        </div>
-
-        {/* ==================================================================
-            1. EN-TÊTE : IDENTITÉ DAWJANG VERROUILLÉE & RECHERCHE RAPIDE
-        ================================================================== */}
+        {/* 1. EN-TÊTE : DAWJANG + « STUDIO ACADÉMIQUE » (DÉPLIÉ) / LOGO ↔ OUVERTURE GEMINI (COMPRESSÉ) */}
         <SidebarHeader
           className={cn(
-            "shrink-0 pt-3 pb-2 transition-all",
-            collapsed ? "px-1.5 items-center space-y-1.5" : "px-3.5 space-y-2.5"
+            "shrink-0",
+            collapsed ? "px-0 pt-3 pb-2 items-center" : "pt-3.5 pb-2.5 px-3"
           )}
         >
           {!collapsed ? (
-            <>
-              <div className="flex items-center justify-between px-0.5">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Link
-                      to="/"
-                      onClick={handleMobileNavClick}
-                      className="group/brand flex items-center gap-2.5 focus:outline-none"
-                    >
-                      {/* Dragon noir pur sans boîte ni contour blanc (Version Verrouillée) */}
-                      <DawJangDragonIcon className="h-8 w-8 text-foreground transition-transform duration-300 group-hover/brand:scale-105" />
-                      <div className="flex flex-col items-center">
-                        <DawJangWordmark size="md" />
-                        <span className="text-[10px] font-sans font-medium text-muted-foreground leading-none mt-0.5">
-                          Studio Académique
-                        </span>
-                      </div>
-                    </Link>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="text-[11.5px]">
-                    Retourner à la page d'accueil
-                  </TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={toggleSidebar}
-                      aria-label="Replier le menu latéral"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary/80 hover:text-foreground transition-colors"
-                    >
-                      <PanelLeftClose className="h-4 w-4" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right" className="text-[12px]">
-                    {isMobile ? "Fermer le menu" : "Replier le menu (⌘B)"}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-
-              <div className="w-full [&>*]:w-full">
-                <GlobalSearch />
-              </div>
-            </>
-          ) : (
-            /* RAIL COMPRESSÉ : PROPORTIONS UNIFORMES 32x32px (h-8 w-8) */
-            <div className="flex flex-col items-center gap-1.5 w-full">
+            <div className="flex items-center justify-between gap-1 px-0.5">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
                     to="/"
-                    aria-label="Page d'accueil DawJang"
-                    className="group/logo flex h-8 w-8 items-center justify-center rounded-lg transition-transform duration-200 hover:scale-105"
+                    onClick={handleMobileNavClick}
+                    className="group/brand flex items-center gap-2 min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <DawJangDragonIcon className="h-7 w-7 text-foreground" />
+                    <DawJangDragonIcon className="h-7 w-7 text-foreground shrink-0 transition-transform duration-200 ease-out group-hover/brand:scale-105" />
+                    <div className="flex flex-col min-w-0">
+                      <DawJangWordmark size="sm" />
+                      <span className="text-[10px] font-medium tracking-[0.015em] text-muted-foreground leading-none mt-0.5 truncate">
+                        Studio Académique
+                      </span>
+                    </div>
                   </Link>
                 </TooltipTrigger>
-                <TooltipContent side="right" className="text-[12px] font-medium">
+                <TooltipContent
+                  side="bottom"
+                  sideOffset={8}
+                  className={SIDEBAR_TOOLTIP_CLASS}
+                >
                   Page d'accueil DawJang
                 </TooltipContent>
               </Tooltip>
@@ -319,403 +345,821 @@ export function AppSidebar() {
                   <button
                     type="button"
                     onClick={toggleSidebar}
-                    aria-label="Déployer le menu latéral"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                    aria-label="Replier la barre latérale"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <PanelLeftOpen className="h-4 w-4" />
+                    <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="right" className="text-[12px]">
-                  Déployer le menu (⌘B)
+                <TooltipContent
+                  side="right"
+                  sideOffset={10}
+                  className={SIDEBAR_TOOLTIP_CLASS}
+                >
+                  {isMobile ? "Fermer le menu" : "Replier (⌘B)"}
                 </TooltipContent>
               </Tooltip>
-
+            </div>
+          ) : (
+            <div className="flex flex-col items-center w-full">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    onClick={triggerQuickSearch}
-                    aria-label="Recherche rapide (⌘K)"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
+                    onClick={toggleSidebar}
+                    aria-label="Ouvrir la barre latérale"
+                    className="group/expand relative flex h-11 w-11 items-center justify-center rounded-full text-foreground transition-colors duration-200 hover:bg-foreground/[0.08] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Search className="h-3.5 w-3.5" />
+                    <DawJangDragonIcon
+                      className="h-8 w-8 text-current transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] opacity-100 scale-100 rotate-0 group-hover/expand:opacity-0 group-hover/expand:scale-75 group-hover/expand:-rotate-6 group-focus-visible/expand:opacity-0 group-focus-visible/expand:scale-75"
+                      aria-hidden="true"
+                    />
+                    <PanelLeftOpen
+                      className="pointer-events-none absolute h-[23px] w-[23px] text-current transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] opacity-0 scale-75 rotate-6 group-hover/expand:opacity-100 group-hover/expand:scale-100 group-hover/expand:rotate-0 group-focus-visible/expand:opacity-100 group-focus-visible/expand:scale-100 group-focus-visible/expand:rotate-0"
+                      strokeWidth={1.85}
+                      aria-hidden="true"
+                    />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="right" className="text-[12px]">
-                  Recherche rapide (⌘K)
+                <TooltipContent
+                  side="right"
+                  sideOffset={12}
+                  className={SIDEBAR_TOOLTIP_CLASS}
+                >
+                  Ouvrir la barre latérale
                 </TooltipContent>
               </Tooltip>
             </div>
           )}
         </SidebarHeader>
 
-        {/* ==================================================================
-            2. CORPS : CARROUSEL DE NAVIGATION PAR PÔLES (100% RESPONSIVE MOBILE & DESKTOP)
-        ================================================================== */}
+        {/* 2. CORPS : 6 ESSENTIELS (DONT MENU DÉROULANT FICHES) + TIROIR « PLUS » */}
         <SidebarContent
           className={cn(
-            "py-1.5 flex-1 min-h-0 flex flex-col overflow-hidden",
-            collapsed ? "px-1" : "px-3"
+            "py-1.5 flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain scrollbar-none",
+            collapsed ? "px-1" : "px-2.5"
           )}
         >
           {!collapsed ? (
-            <div className="flex flex-col flex-1 min-h-0 gap-2">
-              {/* Sélecteur de Carrousel de Pôles (Glissière Horizontale Épinglée en Haut) */}
-              <div className="shrink-0 p-1 rounded-xl bg-[#E7E0D3]/85 dark:bg-stone-900 border border-[#DCD4C4] dark:border-stone-800 flex items-center justify-between gap-1 shadow-2xs">
-                {NAVIGATION_DECKS.map((deck, idx) => {
-                  const isSelected = activeNavSlide === idx;
-                  return (
-                    <button
-                      key={deck.id}
-                      type="button"
-                      onClick={() => setActiveNavSlide(idx)}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all duration-200 truncate ${
-                        isSelected
-                          ? "bg-white dark:bg-stone-800 text-[#18181B] dark:text-white font-bold shadow-[0_2px_8px_-2px_rgba(24,24,27,0.08)]"
-                          : "text-[#52525B] dark:text-stone-400 hover:text-[#18181B] dark:hover:text-white hover:bg-white/60 dark:hover:bg-stone-800/60"
-                      }`}
-                    >
-                      {deck.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="flex flex-col gap-0.5">
+              <SidebarMenu className="space-y-0.5">
+                {navTop.map(renderStandardNavItem)}
 
-              {/* En-tête du Pôle actif avec contrôles de glissement < > (Épinglé) */}
-              <div className="shrink-0 flex items-center justify-between px-2 pt-0.5">
-                <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#71717A] dark:text-stone-400">
-                  {currentDeck.label} ({currentDeck.items.length})
-                </span>
-                <div className="flex items-center gap-1">
+                {/* MENU DÉROULANT « FICHES » (Flashcards + Smart Flashcards) */}
+                <SidebarMenuItem>
                   <button
                     type="button"
-                    onClick={() =>
-                      setActiveNavSlide((prev) =>
-                        prev === 0 ? NAVIGATION_DECKS.length - 1 : prev - 1
-                      )
-                    }
-                    className="w-5 h-5 rounded-md hover:bg-[#EAE4DC] dark:hover:bg-stone-800 flex items-center justify-center text-[#71717A] dark:text-stone-400 hover:text-[#18181B] dark:hover:text-white transition-all active:scale-95"
-                    title="Pôle précédent"
+                    onClick={() => setFichesOpen((v) => !v)}
+                    aria-expanded={fichesOpen}
+                    className={cn(
+                      "group/fiches relative flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13.5px] transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isOnFichesRoute
+                        ? "bg-card/85 text-foreground font-semibold ring-1 ring-border/80"
+                        : "text-foreground/75 hover:bg-card/55 hover:text-foreground font-medium"
+                    )}
                   >
-                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Layers
+                        className={cn(
+                          "h-[17px] w-[17px] shrink-0 transition-transform duration-150 group-hover/fiches:translate-x-[1px]",
+                          isOnFichesRoute
+                            ? "text-primary"
+                            : "text-muted-foreground group-hover/fiches:text-foreground"
+                        )}
+                        strokeWidth={isOnFichesRoute ? 2.1 : 1.8}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">Fiches</span>
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out",
+                        fichesOpen && "rotate-180 text-foreground"
+                      )}
+                      aria-hidden="true"
+                    />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveNavSlide(
-                        (prev) => (prev + 1) % NAVIGATION_DECKS.length
-                      )
-                    }
-                    className="w-5 h-5 rounded-md hover:bg-[#EAE4DC] dark:hover:bg-stone-800 flex items-center justify-center text-[#71717A] dark:text-stone-400 hover:text-[#18181B] dark:hover:text-white transition-all active:scale-95"
-                    title="Pôle suivant"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
 
-              {/* Liste défilable fluide des entrées du Pôle actif — zéro coupure sur mobile */}
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-0.5">
-                <SidebarMenu className="space-y-0.5 sm:space-y-1 transition-all duration-300">
-                  {currentDeck.items.map((item) => {
-                    const Icon = item.icon;
-                    const isActive =
-                      location.pathname === item.url ||
-                      location.pathname.startsWith(`${item.url}/`);
+                  <AnimatePresence initial={false}>
+                    {fichesOpen && (
+                      <motion.div
+                        initial={reducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
+                        exit={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                        transition={{ duration: 0.19, ease: EASE_OUT_SNAP }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-1 ml-3.5 pl-2.5 border-l border-border/80 space-y-0.5 py-0.5">
+                          {FICHES_SUBITEMS.map((sub, idx) => {
+                            const SubIcon = sub.icon;
+                            const subActive = isRouteActive(location.pathname, sub);
+                            return (
+                              <motion.div
+                                key={sub.url}
+                                initial={reducedMotion ? false : { opacity: 0, x: -4 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                transition={{
+                                  duration: 0.16,
+                                  delay: reducedMotion ? 0 : idx * 0.04,
+                                  ease: EASE_OUT_SNAP,
+                                }}
+                              >
+                                <NavLink
+                                  to={sub.url}
+                                  onClick={handleMobileNavClick}
+                                  className={cn(
+                                    "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    subActive
+                                      ? "bg-card text-foreground font-semibold shadow-2xs ring-1 ring-border/80"
+                                      : "text-muted-foreground hover:bg-card/60 hover:text-foreground font-medium"
+                                  )}
+                                >
+                                  <SubIcon
+                                    className={cn(
+                                      "h-3.5 w-3.5 shrink-0",
+                                      subActive
+                                        ? "text-primary"
+                                        : "text-muted-foreground"
+                                    )}
+                                    strokeWidth={1.85}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">{sub.title}</span>
+                                </NavLink>
+                              </motion.div>
+                            );
+                          })}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </SidebarMenuItem>
 
-                    return (
-                      <SidebarMenuItem key={item.url}>
-                        <SidebarMenuButton asChild isActive={isActive}>
-                          <NavLink
-                            to={item.url}
-                            onClick={handleMobileNavClick}
-                            className={`group relative flex items-center justify-between px-3 py-1.5 rounded-xl text-[12.5px] transition-all duration-200 ${
-                              isActive
-                                ? "bg-white dark:bg-stone-800/95 text-[#18181B] dark:text-white font-bold shadow-[0_4px_12px_-4px_rgba(24,24,27,0.08)] border border-[#E5DEC9]/90 dark:border-stone-700 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-r-full before:bg-[#D96B43]"
-                                : "text-[#52525B] dark:text-stone-300 hover:bg-white/75 dark:hover:bg-stone-800/70 hover:text-[#18181B] dark:hover:text-white font-medium hover:translate-x-0.5"
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <Icon
-                                className={`w-4 h-4 shrink-0 transition-all duration-200 ${
-                                  isActive
-                                    ? "text-[#D96B43] scale-105"
-                                    : "text-[#71717A] group-hover:text-[#D96B43] group-hover:scale-110"
-                                }`}
-                              />
-                              <span className="truncate">{item.title}</span>
-                            </div>
-                            {isActive && (
-                              <ChevronRight className="w-3.5 h-3.5 text-[#D96B43] shrink-0 group-hover:translate-x-0.5 transition-transform duration-200" />
-                            )}
-                          </NavLink>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
-              </div>
+                {renderStandardNavItem(examensItem)}
+              </SidebarMenu>
 
-              {/* Points de pagination du Carrousel de Pôles (Épinglés en bas du corps) */}
-              <div className="shrink-0 flex items-center justify-center gap-1.5 pt-0.5">
-                {NAVIGATION_DECKS.map((_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setActiveNavSlide(i)}
-                    className={`h-1.5 rounded-full transition-all duration-300 ${
-                      activeNavSlide === i
-                        ? "w-5 bg-[#D96B43]"
-                        : "w-1.5 bg-[#DFD8CA] dark:bg-stone-700"
-                    }`}
+              {/* TIROIR DISCRET « PLUS » */}
+              <div className="mt-2 pt-2 border-t border-border/65">
+                <button
+                  type="button"
+                  onClick={() => setMoreExpanded((v) => !v)}
+                  aria-expanded={moreExpanded}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-card/55 hover:text-foreground active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                    <span>Plus</span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 transition-transform duration-200 ease-out",
+                      moreExpanded && "rotate-180"
+                    )}
+                    aria-hidden="true"
                   />
-                ))}
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {moreExpanded && (
+                    <motion.div
+                      initial={reducedMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                      transition={{ duration: 0.2, ease: EASE_OUT_SNAP }}
+                      className="overflow-hidden"
+                    >
+                      <SidebarMenu className="mt-1 space-y-0.5 pl-1">
+                        {SECONDARY_NAV_ITEMS.map((item) => {
+                          const Icon = item.icon;
+                          const active = isRouteActive(location.pathname, item);
+                          return (
+                            <SidebarMenuItem key={item.url}>
+                              <SidebarMenuButton asChild isActive={active}>
+                                <NavLink
+                                  to={item.url}
+                                  onClick={handleMobileNavClick}
+                                  className={cn(
+                                    "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                    active
+                                      ? "bg-card text-foreground font-semibold shadow-2xs ring-1 ring-border/80"
+                                      : "text-muted-foreground hover:bg-card/60 hover:text-foreground font-medium"
+                                  )}
+                                >
+                                  <Icon
+                                    className={cn(
+                                      "h-3.5 w-3.5 shrink-0",
+                                      active
+                                        ? "text-primary"
+                                        : "text-muted-foreground"
+                                    )}
+                                    strokeWidth={1.8}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">{item.title}</span>
+                                </NavLink>
+                              </SidebarMenuButton>
+                            </SidebarMenuItem>
+                          );
+                        })}
+                      </SidebarMenu>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
           ) : (
-            /* RAIL COMPRESSÉ : ICÔNES DIRECTES */
-            <SidebarMenu className="items-center space-y-1 overflow-y-auto">
-              {NAVIGATION_DECKS.flatMap((d) => d.items).map((item) => {
-                const Icon = item.icon;
-                const isActive =
-                  location.pathname === item.url ||
-                  location.pathname.startsWith(`${item.url}/`);
-                return (
-                  <SidebarMenuItem
-                    key={item.url}
-                    className="flex w-full justify-center"
-                  >
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <NavLink
-                          to={item.url}
+            /* RAIL COMPRESSÉ : 6 ESSENTIELS (FICHES EN POPOVER FLASHCARDS / SMART FLASHCARDS) + PLUS */
+            <SidebarMenu className="items-center space-y-1 py-0.5">
+              {navTop.map(renderCollapsedLink)}
+
+              {/* Fiches Popover en mode compressé */}
+              <SidebarMenuItem className="flex w-full justify-center">
+                <Popover
+                  open={collapsedFichesOpen}
+                  onOpenChange={setCollapsedFichesOpen}
+                >
+                  <Tooltip open={collapsedFichesOpen ? false : undefined}>
+                    <TooltipTrigger asChild>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label="Fiches (Flashcards & Smart Flashcards)"
                           className={cn(
-                            "group/rail relative flex h-8 w-8 items-center justify-center rounded-lg transition-all duration-200",
-                            isActive
-                              ? "bg-card text-[#D96B43] border border-border/90 shadow-2xs"
-                              : "text-muted-foreground hover:text-foreground hover:bg-secondary/75"
+                            "flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            isOnFichesRoute
+                              ? "bg-primary/12 text-primary"
+                              : "text-foreground/75 hover:bg-foreground/[0.07] hover:text-foreground"
                           )}
                         >
-                          {isActive && (
-                            <span className="absolute -left-[6px] top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-[#D96B43]" />
-                          )}
-                          <Icon
-                            className="h-4 w-4 shrink-0"
-                            strokeWidth={isActive ? 2.1 : 1.8}
+                          <Layers
+                            className="h-[19px] w-[19px]"
+                            strokeWidth={isOnFichesRoute ? 2.1 : 1.8}
+                            aria-hidden="true"
                           />
-                        </NavLink>
-                      </TooltipTrigger>
-                      <TooltipContent
-                        side="right"
-                        sideOffset={8}
-                        className="text-[12px] font-medium"
-                      >
-                        {item.title}
-                      </TooltipContent>
-                    </Tooltip>
-                  </SidebarMenuItem>
-                );
-              })}
+                        </button>
+                      </PopoverTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="right"
+                      sideOffset={12}
+                      className={SIDEBAR_TOOLTIP_CLASS}
+                    >
+                      Fiches
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <PopoverContent
+                    side="right"
+                    align="start"
+                    sideOffset={12}
+                    className="w-52 rounded-2xl border border-border/90 bg-card/98 p-1.5 shadow-xl backdrop-blur-xl z-[80]"
+                  >
+                    <div className="space-y-0.5">
+                      {FICHES_SUBITEMS.map((sub) => {
+                        const SubIcon = sub.icon;
+                        const active = isRouteActive(location.pathname, sub);
+                        return (
+                          <NavLink
+                            key={sub.url}
+                            to={sub.url}
+                            onClick={() => setCollapsedFichesOpen(false)}
+                            className={cn(
+                              "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors",
+                              active
+                                ? "bg-secondary text-foreground font-semibold"
+                                : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                            )}
+                          >
+                            <SubIcon
+                              className={cn(
+                                "h-4 w-4 shrink-0",
+                                active && "text-primary"
+                              )}
+                              strokeWidth={1.8}
+                              aria-hidden="true"
+                            />
+                            <span>{sub.title}</span>
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </SidebarMenuItem>
+
+              {renderCollapsedLink(examensItem)}
+
+              {/* Popover discret « Plus » en mode compressé */}
+              <SidebarMenuItem className="flex w-full justify-center pt-0.5">
+                <Popover
+                  open={collapsedMoreOpen}
+                  onOpenChange={setCollapsedMoreOpen}
+                >
+                  <Tooltip open={collapsedMoreOpen ? false : undefined}>
+                    <TooltipTrigger asChild>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label="Plus d'outils"
+                          className={cn(
+                            "flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            isOnSecondaryRoute
+                              ? "bg-primary/12 text-primary"
+                              : "text-foreground/70 hover:bg-foreground/[0.07] hover:text-foreground"
+                          )}
+                        >
+                          <MoreHorizontal
+                            className="h-[19px] w-[19px]"
+                            strokeWidth={1.8}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </PopoverTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="right"
+                      sideOffset={12}
+                      className={SIDEBAR_TOOLTIP_CLASS}
+                    >
+                      Plus d'outils
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <PopoverContent
+                    side="right"
+                    align="start"
+                    sideOffset={12}
+                    className="w-48 rounded-2xl border border-border/90 bg-card/98 p-1.5 shadow-xl backdrop-blur-xl z-[80]"
+                  >
+                    <div className="space-y-0.5">
+                      {SECONDARY_NAV_ITEMS.map((item) => {
+                        const Icon = item.icon;
+                        const active = isRouteActive(location.pathname, item);
+                        return (
+                          <NavLink
+                            key={item.url}
+                            to={item.url}
+                            onClick={() => setCollapsedMoreOpen(false)}
+                            className={cn(
+                              "flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors",
+                              active
+                                ? "bg-secondary text-foreground font-semibold"
+                                : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                            )}
+                          >
+                            <Icon
+                              className={cn(
+                                "h-4 w-4 shrink-0",
+                                active && "text-primary"
+                              )}
+                              strokeWidth={1.8}
+                              aria-hidden="true"
+                            />
+                            <span>{item.title}</span>
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </SidebarMenuItem>
             </SidebarMenu>
           )}
         </SidebarContent>
 
-        {/* ==================================================================
-            3. PIED DE SIDEBAR : CARROUSEL TACTILE 3-EN-1 + PROFIL UTILISATEUR
-        ================================================================== */}
+        {/* 3. PIED DE SIDEBAR : BANDEROLE UTILITAIRE DÉROULANTE VERS LE HAUT + COMPAGNON DRAGON + PROFIL */}
         <SidebarFooter
           className={cn(
-            "shrink-0 border-t border-[#EAE4DC] dark:border-stone-800/80 transition-all",
-            collapsed ? "p-1.5 items-center space-y-1.5" : "p-2.5 sm:p-3 space-y-2"
+            "shrink-0 relative",
+            collapsed
+              ? "border-t-0 px-0 pt-2 pb-3.5 items-center gap-1.5"
+              : "border-t border-border/70 p-2.5 space-y-2"
           )}
         >
           {!collapsed ? (
             <>
-              {/* CARROUSEL DE PROGRESSION (CADENCE 7J / PALIER XP / 100 BADGES) */}
-              <div className="rounded-2xl bg-white/90 dark:bg-stone-900 border border-[#E5DEC9]/90 dark:border-stone-800 p-2.5 sm:p-3 shadow-[0_2px_10px_-4px_rgba(24,24,27,0.05)] space-y-2 hover:border-[#D96B43]/40 transition-colors">
-                {/* Barre de contrôle supérieure du mini-carrousel */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1">
-                    {[0, 1, 2].map((idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setActiveFooterSlide(idx)}
-                        className={`h-1.5 rounded-full transition-all duration-300 ${
-                          activeFooterSlide === idx
-                            ? "w-4 bg-[#D96B43]"
-                            : "w-1.5 bg-[#DFD8CA] dark:bg-stone-700"
-                        }`}
-                      />
-                    ))}
+              {/* Compagnon Dragon évolutif compact */}
+              <button
+                type="button"
+                onClick={() => {
+                  setBadgeVaultSection("dragon");
+                  setIsBadgeVaultOpen(true);
+                }}
+                className="group flex w-full items-center gap-2 rounded-xl border border-border/80 bg-card/90 px-2 py-1.5 text-left transition-colors hover:border-foreground/25 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <DawJangDragonMascot
+                  level={level}
+                  mood={streakDays >= 3 ? "streak" : "idle"}
+                  size="xs"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                    <span className="font-semibold text-foreground truncate">
+                      {dragonStage.shortName}
+                    </span>
+                    <span className="font-mono text-[10px] font-semibold text-primary tabular-nums shrink-0">
+                      LV.{level}
+                    </span>
                   </div>
-
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveFooterSlide((s) => (s === 0 ? 2 : s - 1))
-                      }
-                      className="w-5 h-5 rounded-md hover:bg-[#FAF8F5] dark:hover:bg-stone-800 flex items-center justify-center text-[#71717A] hover:text-[#18181B] dark:hover:text-white transition-all active:scale-95"
-                    >
-                      <ChevronLeft className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveFooterSlide((s) => (s + 1) % 3)}
-                      className="w-5 h-5 rounded-md hover:bg-[#FAF8F5] dark:hover:bg-stone-800 flex items-center justify-center text-[#71717A] hover:text-[#18181B] dark:hover:text-white transition-all active:scale-95"
-                    >
-                      <ChevronRight className="w-3 h-3" />
-                    </button>
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
+                    <div
+                      className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-300"
+                      style={{
+                        transform: `scaleX(${Math.max(0.06, levelProgressPercent / 100)})`,
+                      }}
+                    />
                   </div>
                 </div>
+              </button>
 
-                {/* SLIDE 0 : Cadence d'étude & Série */}
-                {activeFooterSlide === 0 && (
-                  <div className="space-y-2 animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[#27272A] dark:text-stone-200">
-                        <Flame className="w-3.5 h-3.5 text-[#D96B43]" />
-                        Cadence d'étude
-                      </span>
-                      <span className="font-mono text-xs font-bold text-[#18181B] dark:text-white tabular-nums">
-                        {streakDays} j
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-7 gap-1 pt-0.5">
-                      {["L", "M", "M", "J", "V", "S", "D"].map((d, i) => (
-                        <div
-                          key={i}
-                          className="flex flex-col items-center gap-1"
-                        >
-                          <span
-                            className={`w-full h-1.5 rounded-full ${
-                              i < 6 ? "bg-[#D96B43]" : "bg-[#D96B43]/25"
-                            }`}
-                          />
-                          <span className="text-[9px] font-mono text-[#71717A]">
-                            {d}
+              {/* Banderole utilitaire qui se déroule vers le haut sans décaler la sidebar */}
+              <div ref={utilityRibbonRef} className="relative">
+                <AnimatePresence>
+                  {utilityRibbonOpen && (
+                    <motion.div
+                      initial={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, y: 12, scaleY: 0.88 }
+                      }
+                      animate={{ opacity: 1, y: 0, scaleY: 1 }}
+                      exit={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, y: 10, scaleY: 0.9 }
+                      }
+                      transition={{ duration: 0.2, ease: EASE_OUT_SNAP }}
+                      style={{ transformOrigin: "bottom center" }}
+                      className="absolute bottom-full left-0 right-0 z-40 mb-2 rounded-xl border border-border/95 bg-card/98 p-1.5 shadow-[0_-14px_34px_-12px_rgba(18,22,20,0.24)] backdrop-blur-xl space-y-0.5"
+                    >
+                      <motion.div
+                        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.16, delay: 0.03 }}
+                        className="flex items-center justify-between rounded-lg px-2 py-1 hover:bg-secondary/60 transition-colors"
+                      >
+                        <span className="text-[12px] font-medium text-foreground">
+                          Notifications
+                        </span>
+                        <NotificationsDropdown collapsed={false} />
+                      </motion.div>
+
+                      <motion.div
+                        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.16, delay: 0.06 }}
+                        className="flex items-center justify-between rounded-lg px-2 py-1 hover:bg-secondary/60 transition-colors"
+                      >
+                        <span className="text-[12px] font-medium text-foreground">
+                          Apparence
+                        </span>
+                        <ThemeToggle />
+                      </motion.div>
+
+                      <motion.div
+                        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.16, delay: 0.08 }}
+                        className="rounded-lg px-2 py-1.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            Thème du Studio
+                          </span>
+                          <span className="text-[10px] font-medium text-foreground truncate max-w-[90px]">
+                            {STUDIO_THEMES.find((t) => t.id === studioTheme)?.name.split(" ")[0]}
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                        <div className="flex items-center justify-between gap-1">
+                          {STUDIO_THEMES.map((item) => {
+                            const selected = studioTheme === item.id;
+                            const dotColor =
+                              resolvedMode === "dark"
+                                ? item.previewDark[3]
+                                : item.previewLight[3];
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => setStudioTheme(item.id)}
+                                title={item.name}
+                                aria-label={`Activer le thème ${item.name}`}
+                                aria-pressed={selected}
+                                className={cn(
+                                  "relative flex h-5 w-5 items-center justify-center rounded-full transition-transform duration-150 hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  selected &&
+                                    "ring-2 ring-foreground ring-offset-2 ring-offset-card scale-105"
+                                )}
+                                style={{ backgroundColor: dotColor }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </motion.div>
 
-                {/* SLIDE 1 : Grade & Seuil XP Boosté */}
-                {activeFooterSlide === 1 && (
-                  <div className="space-y-1.5 animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-[#18181B] dark:text-white truncate">
-                        LV.{level} • {rankTitle}
-                      </span>
-                      <span className="font-mono text-[11px] font-bold text-[#D96B43] tabular-nums">
-                        {levelProgressPercent}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-[#EFECE4] dark:bg-stone-800 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#D96B43]"
-                        style={{ width: `${levelProgressPercent}%` }}
-                      />
-                    </div>
-                    <p className="text-[10px] font-mono text-[#71717A] flex justify-between tabular-nums">
-                      <span>Palier rehaussé</span>
-                      <span>
-                        {xpInCurrentLevel.toLocaleString("fr-FR")} /{" "}
-                        {xpRequiredForNextLevel.toLocaleString("fr-FR")} XP
-                      </span>
-                    </p>
-                  </div>
-                )}
-
-                {/* SLIDE 2 : Panthéon des 100 Badges (Ouvre la galerie au clic) */}
-                {activeFooterSlide === 2 && (
-                  <div
-                    onClick={() => setIsBadgeVaultOpen(true)}
-                    className="space-y-2 cursor-pointer group animate-in fade-in duration-200"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-[#18181B] dark:text-white group-hover:text-[#D96B43] transition-colors">
-                        <Award className="w-3.5 h-3.5 text-[#D96B43]" />
-                        Distinctions
-                      </span>
-                      <span className="font-mono text-[11px] font-bold text-[#D96B43] tabular-nums">
-                        {unlockedBadges.length} / 100
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 overflow-hidden py-0.5">
-                      {unlockedBadges.slice(-4).map((b) => (
-                        <AcademicBadgeCrest key={b.id} badge={b} size="sm" />
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Carte Profil Utilisateur + Panthéon + Thème — Sans aucun débordement */}
-              <div className="flex items-center justify-between rounded-2xl bg-white/90 dark:bg-stone-900 border border-[#E5DEC9]/90 dark:border-stone-800 px-2 py-1 shadow-[0_2px_10px_-4px_rgba(24,24,27,0.05)] w-full overflow-hidden hover:border-[#D96B43]/40 transition-colors">
-                <UserAvatar
-                  collapsed={false}
-                  extraActions={
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setIsBadgeVaultOpen(true)}
-                        className="w-7 h-7 rounded-lg hover:bg-[#FAF8F5] dark:hover:bg-stone-800 flex items-center justify-center text-[#52525B] dark:text-stone-300 hover:text-[#D96B43] transition-colors shrink-0"
-                        title="Ouvrir le Panthéon des 100 Badges"
+                      <motion.div
+                        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.16, delay: 0.1 }}
                       >
-                        <Award className="w-3.5 h-3.5" />
-                      </button>
-                      <ThemeToggle />
-                    </>
-                  }
-                />
+                        <NavLink
+                          to="/settings"
+                          onClick={() => {
+                            setUtilityRibbonOpen(false);
+                            handleMobileNavClick();
+                          }}
+                          className="flex items-center justify-between rounded-lg px-2 py-1.5 text-[12px] font-medium text-foreground hover:bg-secondary/60 transition-colors"
+                        >
+                          <span>Paramètres</span>
+                          <Settings className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                        </NavLink>
+                      </motion.div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Profil + Bouton déclencheur de la banderole vers le haut */}
+                <div className="flex items-center justify-between rounded-xl border border-border/80 bg-card/90 px-2 py-1 w-full overflow-hidden">
+                  <UserAvatar
+                    collapsed={false}
+                    hideNotifications={true}
+                    extraActions={
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onClick={() => setUtilityRibbonOpen((v) => !v)}
+                            aria-expanded={utilityRibbonOpen}
+                            aria-label="Afficher Notifications, Thème et Paramètres"
+                            className={cn(
+                              "relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              utilityRibbonOpen
+                                ? "bg-foreground text-background"
+                                : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                            )}
+                          >
+                            {utilityRibbonOpen ? (
+                              <ChevronUp className="h-3.5 w-3.5 rotate-180 transition-transform" aria-hidden="true" />
+                            ) : (
+                              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            {unreadCount > 0 && !utilityRibbonOpen && (
+                              <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary" />
+                            )}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent
+                          side="top"
+                          sideOffset={6}
+                          className={SIDEBAR_TOOLTIP_CLASS}
+                        >
+                          Notifications · Thème · Paramètres
+                        </TooltipContent>
+                      </Tooltip>
+                    }
+                  />
+                </div>
               </div>
             </>
           ) : (
-            <div className="flex flex-col items-center gap-1.5 w-full">
+            /* MODE COMPRESSÉ : BANDEROLE UTILITAIRE DÉROULANTE VERS LE HAUT + AVATAR */
+            <div ref={utilityRibbonRef} className="relative flex flex-col items-center gap-1.5 w-full">
+              <AnimatePresence>
+                {utilityRibbonOpen && (
+                  <motion.div
+                    initial={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: 14, scale: 0.9 }
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={
+                      reducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: 10, scale: 0.9 }
+                    }
+                    transition={{ duration: 0.2, ease: EASE_OUT_SNAP }}
+                    style={{ transformOrigin: "bottom center" }}
+                    className="absolute bottom-full left-1/2 -translate-x-1/2 z-40 mb-2 flex flex-col items-center gap-1 rounded-full border border-border/90 bg-card/95 py-1.5 px-1 shadow-[0_-12px_30px_-10px_rgba(18,22,20,0.24)] backdrop-blur-xl"
+                  >
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUtilityRibbonOpen(false);
+                            setBadgeVaultSection("distinctions");
+                            setIsBadgeVaultOpen(true);
+                          }}
+                          aria-label={`${dragonStage.name} · LV.${level}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-full text-foreground/75 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+                        >
+                          <Award className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side="right"
+                        sideOffset={12}
+                        className={SIDEBAR_TOOLTIP_CLASS}
+                      >
+                        Distinctions ({unlockedBadges.length}/{totalBadgesCount})
+                      </TooltipContent>
+                    </Tooltip>
+
+                    <NotificationsDropdown collapsed={true} />
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <ThemeToggle minimal hideNativeTitle className="h-9 w-9" />
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side="right"
+                        sideOffset={12}
+                        className={SIDEBAR_TOOLTIP_CLASS}
+                      >
+                        Mode clair / sombre
+                      </TooltipContent>
+                    </Tooltip>
+
+                    <Popover
+                      open={collapsedPaletteOpen}
+                      onOpenChange={setCollapsedPaletteOpen}
+                    >
+                      <Tooltip open={collapsedPaletteOpen ? false : undefined}>
+                        <TooltipTrigger asChild>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="Couleur du Studio"
+                              className="flex h-9 w-9 items-center justify-center rounded-full text-foreground/75 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+                            >
+                              <Palette
+                                className="h-[18px] w-[18px] text-primary"
+                                strokeWidth={1.85}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </PopoverTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent
+                          side="right"
+                          sideOffset={12}
+                          className={SIDEBAR_TOOLTIP_CLASS}
+                        >
+                          Thème de couleur
+                        </TooltipContent>
+                      </Tooltip>
+
+                      <PopoverContent
+                        side="right"
+                        align="end"
+                        sideOffset={12}
+                        className="w-56 rounded-2xl border border-border bg-card/98 p-2 shadow-xl backdrop-blur-xl z-[85]"
+                      >
+                        <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Thème du Studio
+                        </p>
+                        <div className="space-y-0.5">
+                          {STUDIO_THEMES.map((item) => {
+                            const selected = studioTheme === item.id;
+                            const dotColor =
+                              resolvedMode === "dark"
+                                ? item.previewDark[3]
+                                : item.previewLight[3];
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setStudioTheme(item.id);
+                                  setCollapsedPaletteOpen(false);
+                                }}
+                                className={cn(
+                                  "flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left text-[12.5px] transition-colors",
+                                  selected
+                                    ? "bg-primary/12 text-foreground font-semibold"
+                                    : "text-muted-foreground hover:bg-secondary hover:text-foreground font-medium"
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "h-3.5 w-3.5 rounded-full shrink-0 border border-black/10 dark:border-white/20",
+                                    selected && "ring-2 ring-primary ring-offset-1 ring-offset-card"
+                                  )}
+                                  style={{ backgroundColor: dotColor }}
+                                />
+                                <span className="truncate">{item.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <NavLink
+                          to="/settings"
+                          onClick={() => setUtilityRibbonOpen(false)}
+                          aria-label="Paramètres"
+                          className={cn(
+                            "flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            location.pathname === "/settings"
+                              ? "bg-primary/12 text-primary"
+                              : "text-foreground/75 hover:bg-foreground/[0.07] hover:text-foreground"
+                          )}
+                        >
+                          <Settings className="h-[18px] w-[18px]" strokeWidth={1.8} />
+                        </NavLink>
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side="right"
+                        sideOffset={12}
+                        className={SIDEBAR_TOOLTIP_CLASS}
+                      >
+                        Paramètres
+                      </TooltipContent>
+                    </Tooltip>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Trace Compagnon Persistante en sidebar repliée (Dragon + anneau XP circulaire + flamme) */}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => setIsBadgeVaultOpen(true)}
-                    className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-border/70 bg-card text-[#D96B43] hover:border-[#D96B43]/50 transition-colors"
-                  >
-                    <Award className="h-3.5 w-3.5" />
-                    <span className="absolute -top-1 -right-1 rounded-full bg-secondary border border-border px-1 font-mono text-[8px] font-bold text-foreground">
-                      {unlockedBadges.length}
-                    </span>
-                  </button>
+                  <div>
+                    <DragonCompanionMedallion
+                      level={level}
+                      levelProgressPercent={levelProgressPercent}
+                      streakDays={streakDays}
+                      size="md"
+                      onClick={() => {
+                        setUtilityRibbonOpen(false);
+                        setBadgeVaultSection("dragon");
+                        setIsBadgeVaultOpen(true);
+                      }}
+                    />
+                  </div>
                 </TooltipTrigger>
-                <TooltipContent side="right" className="text-[12px]">
-                  Panthéon : {unlockedBadges.length}/100 badges • {streakDays}j
+                <TooltipContent
+                  side="right"
+                  sideOffset={12}
+                  className={SIDEBAR_TOOLTIP_CLASS}
+                >
+                  {dragonStage.name} · LV.{level} ({levelProgressPercent}%)
                 </TooltipContent>
               </Tooltip>
 
-              <UserAvatar collapsed={true} />
+              {/* Déclencheur circulaire de la banderole vers le haut */}
+              <Tooltip open={utilityRibbonOpen ? false : undefined}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => setUtilityRibbonOpen((v) => !v)}
+                    aria-expanded={utilityRibbonOpen}
+                    aria-label="Ouvrir Notifications, Thème et Paramètres"
+                    className={cn(
+                      "relative flex h-10 w-10 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      utilityRibbonOpen
+                        ? "bg-foreground text-background"
+                        : "text-foreground/75 hover:bg-foreground/[0.07] hover:text-foreground"
+                    )}
+                  >
+                    <ChevronUp
+                      className={cn(
+                        "h-[19px] w-[19px] transition-transform duration-200 ease-out",
+                        utilityRibbonOpen && "rotate-180"
+                      )}
+                      strokeWidth={1.9}
+                      aria-hidden="true"
+                    />
+                    {unreadCount > 0 && !utilityRibbonOpen && (
+                      <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="right"
+                  sideOffset={12}
+                  className={SIDEBAR_TOOLTIP_CLASS}
+                >
+                  Notifications · Thème · Paramètres
+                </TooltipContent>
+              </Tooltip>
 
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border/70 bg-card/70">
-                <ThemeToggle />
-              </div>
+              <UserAvatar collapsed={true} hideNotifications={true} />
             </div>
           )}
         </SidebarFooter>
       </Sidebar>
 
-      {/* Modale des 100 Badges accessible depuis la Sidebar */}
       <BadgeDisplayModal
         isOpen={isBadgeVaultOpen}
         onClose={() => setIsBadgeVaultOpen(false)}
-        badges={badges}
-        totalXp={totalXp}
-        level={level}
-        rankTitle={rankTitle}
+        initialSection={badgeVaultSection}
       />
     </>
   );
 }
 
 export default AppSidebar;
-
-

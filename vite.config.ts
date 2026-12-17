@@ -110,6 +110,17 @@ export default defineConfig(({ mode }) => ({
             }
           },
           {
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin &&
+              (url.pathname.startsWith('/rive/') || url.pathname.endsWith('.wasm')),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'static-rive-v1',
+              expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [200] }
+            }
+          },
+          {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',
             options: {

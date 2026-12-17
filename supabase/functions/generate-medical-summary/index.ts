@@ -366,7 +366,7 @@ serve(async (req) => {
 
     const modelName = openAiKey
       ? "gpt-4o-2024-08-06"
-      : "google/gemini-2.5-flash";
+      : "google/gemini-3.7-flash";
 
     // Construction du message multimodal (Texte + Images des diapos si disponibles)
     // B — customSystemExtra injecté dans USER uniquement (jamais dans SYSTEM) pour prévenir l'injection

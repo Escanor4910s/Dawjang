@@ -11,7 +11,7 @@ import {
   updateAppNotification,
 } from "@/lib/notificationHub";
 
-const TOAST_LIMIT = 4;
+const TOAST_LIMIT = 3;
 
 export interface ToasterToast {
   id: string;
@@ -23,7 +23,14 @@ export interface ToasterToast {
   open: boolean;
 }
 
-const toastTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+interface ToastTimerEntry {
+  timer: ReturnType<typeof setTimeout> | null;
+  startedAt: number;
+  remainingMs: number;
+  pausedByUser: boolean;
+}
+
+const toastTimeouts = new Map<string, ToastTimerEntry>();
 
 function extractPlainText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -47,30 +54,59 @@ function broadcast(next: State) {
 }
 
 export const pauseToastTimeout = (toastId: string) => {
-  const existing = toastTimeouts.get(toastId);
-  if (existing) {
-    clearTimeout(existing);
-    toastTimeouts.delete(toastId);
+  const entry = toastTimeouts.get(toastId);
+  if (!entry) return;
+  if (entry.timer) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    const elapsed = Math.max(0, Date.now() - entry.startedAt);
+    entry.remainingMs = Math.max(800, entry.remainingMs - elapsed);
   }
+  entry.pausedByUser = true;
 };
 
-export const resumeToastTimeout = (toastId: string, delayMs = 3200) => {
-  pauseToastTimeout(toastId);
-  const timer = setTimeout(() => {
-    toastTimeouts.delete(toastId);
-    dismissToastInternal(toastId);
-  }, delayMs);
-  toastTimeouts.set(toastId, timer);
+export const resumeToastTimeout = (toastId: string, delayMs?: number) => {
+  const existing = toastTimeouts.get(toastId);
+  if (existing?.timer) {
+    clearTimeout(existing.timer);
+  }
+  const nextRemaining =
+    typeof delayMs === "number"
+      ? delayMs
+      : existing?.remainingMs ?? 3200;
+
+  const isDocHidden =
+    typeof document !== "undefined" && document.hidden;
+
+  const entry: ToastTimerEntry = {
+    timer: null,
+    startedAt: Date.now(),
+    remainingMs: Math.max(600, nextRemaining),
+    pausedByUser: false,
+  };
+
+  if (!isDocHidden) {
+    entry.timer = setTimeout(() => {
+      toastTimeouts.delete(toastId);
+      dismissToastInternal(toastId);
+    }, entry.remainingMs);
+  }
+
+  toastTimeouts.set(toastId, entry);
 };
 
 function dismissToastInternal(toastId?: string) {
   if (toastId) {
-    pauseToastTimeout(toastId);
+    const entry = toastTimeouts.get(toastId);
+    if (entry?.timer) clearTimeout(entry.timer);
+    toastTimeouts.delete(toastId);
     broadcast({
       toasts: memoryState.toasts.filter((t) => t.id !== toastId),
     });
   } else {
-    toastTimeouts.forEach((t) => clearTimeout(t));
+    toastTimeouts.forEach((entry) => {
+      if (entry.timer) clearTimeout(entry.timer);
+    });
     toastTimeouts.clear();
     broadcast({ toasts: [] });
   }
@@ -80,6 +116,30 @@ let hubListenersInstalled = false;
 function ensureHubBridge() {
   if (hubListenersInstalled || typeof window === "undefined") return;
   hubListenersInstalled = true;
+
+  // Pause les minuteurs quand l'onglet est masqué (principe Sonner : zéro alerte perdue hors-onglet)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      toastTimeouts.forEach((entry) => {
+        if (entry.timer) {
+          clearTimeout(entry.timer);
+          entry.timer = null;
+          const elapsed = Math.max(0, Date.now() - entry.startedAt);
+          entry.remainingMs = Math.max(1000, entry.remainingMs - elapsed);
+        }
+      });
+    } else {
+      toastTimeouts.forEach((entry, id) => {
+        if (!entry.pausedByUser && !entry.timer) {
+          entry.startedAt = Date.now();
+          entry.timer = setTimeout(() => {
+            toastTimeouts.delete(id);
+            dismissToastInternal(id);
+          }, entry.remainingMs);
+        }
+      });
+    }
+  });
 
   window.addEventListener(HUB_PUSH_EVENT, (e: Event) => {
     const notif = (e as CustomEvent<DawJangNotification>).detail;

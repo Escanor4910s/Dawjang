@@ -39,6 +39,9 @@ import {
 } from "@/components/ui/dialog";
 import { getSavedCourses, StoredCourse } from "./Library";
 import { useToast } from "@/hooks/use-toast";
+import { recordStudyAction } from "@/hooks/useGamification";
+import { playDragonSound } from "@/lib/dragonAudio";
+import { DragonPageCompanionStrip } from "@/components/mascot/DragonPageCompanionStrip";
 import { cn } from "@/lib/utils";
 
 interface ExamArchiveDoc {
@@ -414,6 +417,12 @@ export default function Predictions() {
     item: LessonProbabilityItem,
     route: "/quiz" | "/summaries" | "/flashcards"
   ) => {
+    playDragonSound("click");
+    recordStudyAction({
+      type: "weak_spot_targeted",
+      label: item.lessonTitle,
+      subjectKey: item.moduleName,
+    });
     const shortcutCourse: StoredCourse = {
       id: item.id,
       code: "CIBLE",
@@ -460,6 +469,28 @@ export default function Predictions() {
           <span>Mode d'emploi (?)</span>
         </button>
       </header>
+
+      {/* RADAR COMPAGNON DRAGON */}
+      <DragonPageCompanionStrip
+        title={
+          vitalLessons[0]
+            ? `Radar du Dragon · Cible prioritaire (${vitalLessons[0].probability2026}%)`
+            : "Radar du Dragon · Ciblage stratégique"
+        }
+        message={
+          vitalLessons[0]
+            ? `« ${vitalLessons[0].lessonTitle} » (${vitalLessons[0].moduleName}) affiche la plus forte probabilité de chute aux prochaines épreuves.`
+            : "Importez vos leçons et annales pour calculer les chapitres à plus fort rendement d'examen."
+        }
+        mood="forging"
+        prop="stethoscope"
+        actionLabel={vitalLessons[0] ? "Cibler ce chapitre" : undefined}
+        onAction={
+          vitalLessons[0]
+            ? () => launchTargetedAction(vitalLessons[0], "/quiz")
+            : undefined
+        }
+      />
 
       {/* =====================================================================
           2. POSTE D'IMPORTATION EN MASSE (LEÇONS DU MODULE + ANNALES 2018-2026)

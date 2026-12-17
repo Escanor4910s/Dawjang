@@ -386,7 +386,7 @@ export const AdminDashboard = () => {
                   <p className="text-[12px] text-muted-foreground max-w-sm mx-auto">
                     Appuyez sur « Réactiver Données Pré-enregistrées » pour importer automatiquement les cours R2C recommandés.
                   </p>
-                  <Button onClick={handleSeedData} className="rounded-lg h-8 px-4 text-[12px] bg-primary text-white">
+                  <Button onClick={handleSeedData} className="rounded-lg h-8 px-4 text-[12px] bg-primary text-primary-foreground">
                     Réactiver Maintenant
                   </Button>
                 </div>

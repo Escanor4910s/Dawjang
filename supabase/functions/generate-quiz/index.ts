@@ -22,7 +22,7 @@ import {
   shuffleArray,
   type OptionLetter,
 } from "../_shared/examen-blanc-ai.ts";
-import { callGemini25Json, callSonnet46Json, getAiPoolSummary } from "../_shared/sonnet-pool.ts";
+import { callGemini25Json, callSonnet46Json, getAiPoolSummary, getLastPoolError } from "../_shared/sonnet-pool.ts";
 
 const MAX_QUESTIONS_PER_BATCH = 10;
 const MAX_CONCURRENT_BATCHES = 2;
@@ -330,10 +330,106 @@ serve(async (req) => {
       });
     }
 
-    // Action dédiée pour ConstructeurQCM / dawiaQcmEngine (remplace le contournement via mor-chat)
+    // Extraction structurée du profil stylistique d'un professeur à partir d'annales (Calibrer sur une annale)
+    if (body.action === "extract_professor_style") {
+      const annalesText = sanitizeUserString(body.annalesText || "", 35_000).trim();
+      if (annalesText.length < 40) {
+        return new Response(JSON.stringify({ error: "Texte d'annales trop court." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const requestId =
+        typeof body.requestId === "string" && body.requestId.trim().length >= 8
+          ? body.requestId.trim().slice(0, 80)
+          : crypto.randomUUID();
+
+      const reservation = await reserveAiUnits({
+        userId: userInfo.userId,
+        requestId,
+        feature: "qcm_std",
+        units: 1,
+        plan: userInfo.plan,
+      });
+      if (!reservation.allowed) {
+        return new Response(JSON.stringify({ error: "Quota quotidien de QCM atteint." }), {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const styleSystemPrompt = `Tu es un docimologue universitaire expert des facultés de médecine (UCAD Dakar, Internat, EDN/R2C).
+Analyse INTÉGRALEMENT cet extrait d'annales officielles et extrais la signature exacte de l'enseignant au format JSON strict.
+RÈGLES IMPÉRATIVES :
+1. Compte RÉELLEMENT les questions présentes dans le texte pour calculer les pourcentages de "formatWeights" (somme = 100). Mets STRICTEMENT 0 aux formats totalement absents de l'annale !
+2. Dans "fewShotStructuralExamples", extrais 3 à 5 VRAIS exemples COMPLETS de l'annale (énoncé exact + les 5 propositions A à E + mécanique du piège) en gardant le niveau exact de densité, de piège et de longueur du professeur !
+3. Mesure la longueur moyenne des énoncés (en mots) et des propositions (en mots).
+
+FORMAT JSON STRICT ATTENDU :
+{
+  "formatWeights": {
+    "election": 0,
+    "censure": 0,
+    "complement_multiple": 0,
+    "groupage": 0,
+    "jumelage": 0,
+    "association": 0,
+    "cas_clinique": 0
+  },
+  "inferredDifficulty": "Niveau Concours",
+  "avgStemWords": 24,
+  "avgOptionWords": 12,
+  "favoriteStemOpeners": ["amorce exacte 1...", "amorce exacte 2..."],
+  "trapSignatures": ["mécanique précise de piège 1 (ex: inversion de seuil chiffré)", "piège 2"],
+  "clinicalCaseStyle": "Structure exacte des dossiers/vignettes du professeur (ou vide si absent)",
+  "fewShotStructuralExamples": [
+    "FORMAT: [format] | ÉNONCÉ: [énoncé exact] | OPTIONS: A) ... / B) ... / C) ... / D) ... / E) ... | PIÈGE: [pourquoi les distracteurs sont subtils]"
+  ],
+  "summaryLabel": "Résumé précis en 1 phrase (ex: 60% Complément multiple, 30% Censure, vignettes concises avec pièges de posologie)"
+}`;
+
+      try {
+        const styleRes = await callGemini25Json<Record<string, unknown>>({
+          systemPrompt: styleSystemPrompt,
+          userPrompt: `ANNALES À ANALYSER (${annalesText.length} caractères) :\n\n${annalesText}`,
+          thinkingLevel: "LOW",
+          temperature: 0.1,
+          maxTokens: 4096,
+          timeoutMs: 28000,
+          validate: (p) => Boolean(p && typeof p === "object" && (p.formatWeights || p.summaryLabel)),
+        });
+
+        if (!styleRes?.data) {
+          await finalizeAiUnits({ userId: userInfo.userId, requestId, status: "refunded", plan: userInfo.plan });
+          return new Response(JSON.stringify({ error: "Impossible d'extraire le profil d'annales." }), {
+            status: 502,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        await finalizeAiUnits({
+          userId: userInfo.userId,
+          requestId,
+          status: "committed",
+          actualUnits: 1,
+          plan: userInfo.plan,
+        });
+        return new Response(JSON.stringify({ ok: true, profile: styleRes.data }), {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      } catch (styleErr) {
+        await finalizeAiUnits({ userId: userInfo.userId, requestId, status: "refunded", plan: userInfo.plan });
+        throw styleErr;
+      }
+    }
+
+    // Action dédiée pour ConstructeurQCM / dawiaQcmEngine (avec Prompt Caching réel & zéro cascade coûteuse inutile)
     if (body.action === "generate_qcm_raw") {
       const systemPrompt = sanitizeUserString(body.systemPrompt || "", 20_000).trim();
       const userPrompt = sanitizeUserString(body.userPrompt || "", 90_000).trim();
+      const cachedCoursePrefix = sanitizeUserString(body.cachedCoursePrefix || "", 50_000).trim();
       if (!userPrompt || userPrompt.length < 30) {
         return new Response(JSON.stringify({ error: "Prompt de génération QCM insuffisant." }), {
           status: 400,
@@ -387,42 +483,114 @@ serve(async (req) => {
 
       try {
         let replyText = "";
-        if (engine === "dawia2") {
-          const sonnetRes = await callSonnet46Json<unknown>({
-            systemPrompt: systemPrompt || "Tu es un professeur agrégé de médecine expert en docimologie.",
+        let modelUsed = "";
+        const effectiveSystem =
+          systemPrompt || "Tu es un professeur agrégé de médecine expert en docimologie.";
+        const expertModelEnv = Deno.env.get("OPENROUTER_QCM_EXPERT_MODEL")?.trim() || "";
+
+        if (engine === "dawia1") {
+          // Mode Entraînement & tests longue durée : modèles économiques ($0.09-$0.10 / 1M in) avec Prompt Caching natif
+          const fastRes = await callGemini25Json<unknown>({
+            systemPrompt: effectiveSystem,
             userPrompt,
+            cachedCoursePrefix: cachedCoursePrefix || undefined,
+            thinkingLevel: "LOW",
             temperature,
             maxTokens: 8192,
-            timeoutMs: 36000,
+            timeoutMs: 32000,
+          });
+          if (fastRes?.data) {
+            replyText = JSON.stringify(fastRes.data);
+            modelUsed = fastRes.model;
+          }
+        } else if (expertModelEnv && /sonnet|opus/i.test(expertModelEnv)) {
+          // Mode Haute Docimologie Sonnet explicite (activable par variable d'env)
+          const sonnetRes = await callSonnet46Json<unknown>({
+            systemPrompt: effectiveSystem,
+            userPrompt,
+            cachedCoursePrefix: cachedCoursePrefix || undefined,
+            temperature,
+            maxTokens: 8192,
+            timeoutMs: 40000,
           });
           if (sonnetRes?.data) {
             replyText = JSON.stringify(sonnetRes.data);
+            modelUsed = sonnetRes.model;
           }
-        }
-        if (!replyText) {
-          const geminiRes = await callGemini25Json<unknown>({
-            systemPrompt: systemPrompt || "Tu es un professeur agrégé de médecine expert en docimologie.",
+        } else {
+          // Mode Concours / Annales économique ($0.10-$0.25 / 1M in, 12x moins cher que Sonnet, cache actif)
+          const expertRes = await callGemini25Json<unknown>({
+            systemPrompt: effectiveSystem,
             userPrompt,
+            cachedCoursePrefix: cachedCoursePrefix || undefined,
+            modelOverride: expertModelEnv || "google/gemini-3.1-flash-lite",
+            thinkingLevel: "MEDIUM",
             temperature,
             maxTokens: 8192,
-            timeoutMs: 28000,
+            timeoutMs: 34000,
           });
-          if (geminiRes?.data) {
-            replyText = JSON.stringify(geminiRes.data);
+          if (expertRes?.data) {
+            replyText = JSON.stringify(expertRes.data);
+            modelUsed = expertRes.model;
           }
         }
+
+        if (!replyText && Deno.env.get("OPENAI_API_KEY")) {
+          const openAiKey = Deno.env.get("OPENAI_API_KEY")!;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 28000);
+          try {
+            const openAiRes = await fetch("https://api.openai.com/v1/chat/completions", {
+              method: "POST",
+              signal: controller.signal,
+              headers: {
+                Authorization: `Bearer ${openAiKey}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                model: "gpt-4o-mini",
+                messages: [
+                  ...(effectiveSystem ? [{ role: "system" as const, content: effectiveSystem }] : []),
+                  {
+                    role: "user" as const,
+                    content: cachedCoursePrefix ? `${cachedCoursePrefix}\n\n${userPrompt}` : userPrompt,
+                  },
+                ],
+                response_format: { type: "json_object" },
+                temperature,
+                max_tokens: 8192,
+              }),
+            });
+            if (openAiRes.ok) {
+              const payload = await openAiRes.json();
+              replyText = String(payload?.choices?.[0]?.message?.content || "").trim();
+              modelUsed = "gpt-4o-mini";
+            } else {
+              const errTxt = await openAiRes.text().catch(() => "");
+              console.warn(`[generate-quiz:openai-fallback] HTTP ${openAiRes.status}: ${errTxt.slice(0, 200)}`);
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
         if (!replyText && hasAiKey()) {
           const fallbackRes = await callAI({
             messages: [
-              ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
-              { role: "user" as const, content: userPrompt },
+              ...(effectiveSystem ? [{ role: "system" as const, content: effectiveSystem }] : []),
+              {
+                role: "user" as const,
+                content: cachedCoursePrefix ? `${cachedCoursePrefix}\n\n${userPrompt}` : userPrompt,
+              },
             ],
+            response_format: { type: "json_object" },
             temperature,
             max_tokens: 8192,
           });
           if (fallbackRes.ok) {
             const payload = await fallbackRes.json();
             replyText = String(payload?.choices?.[0]?.message?.content || "").trim();
+            modelUsed = "fallback-gateway";
           }
         }
 
@@ -439,10 +607,16 @@ serve(async (req) => {
             inputChars: userPrompt.length,
             status: 502,
           });
-          return new Response(JSON.stringify({ error: "Le moteur IA n'a renvoyé aucune question." }), {
-            status: 502,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return new Response(
+            JSON.stringify({
+              error: "Le moteur IA n'a renvoyé aucune question.",
+              detail: getLastPoolError() || undefined,
+            }),
+            {
+              status: 502,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            }
+          );
         }
 
         await finalizeAiUnits({
@@ -463,6 +637,7 @@ serve(async (req) => {
           JSON.stringify({
             reply: replyText,
             engineUsed: engine,
+            modelUsed: modelUsed || engine,
             remainingDay: reservation.remainingDay,
             remainingMonth: reservation.remainingMonth,
           }),

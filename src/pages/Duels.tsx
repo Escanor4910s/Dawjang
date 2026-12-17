@@ -54,11 +54,16 @@ import {
 } from "@/lib/studentProfile";
 import {
   getStoredUserStats,
-  USER_GAMIFICATION_KEY,
   UserStatsState,
   resolveUserPlanBadge,
   syncUserProfileWithBackend,
 } from "@/components/UserAvatar";
+import { recordStudyAction } from "@/hooks/useGamification";
+import {
+  DuelIntroClash,
+  DuelLiveMomentumHud,
+  emitDuelArenaVerdict,
+} from "@/components/duel/DuelArenaChoreography";
 import { DawJangDragonIcon } from "@/components/landing/HippocampusLogo";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -186,6 +191,7 @@ function SidebarStylePlayerBadge({
 export default function Duels() {
   const { toast } = useToast();
   const [view, setView] = useState<"lobby" | "arena" | "result">("lobby");
+  const [introClashOpen, setIntroClashOpen] = useState(false);
 
   // Banque complète des QCM créés par l'utilisateur (LocalStorage + Supabase)
   const [availableDecks, setAvailableDecks] = useState<QuizDeck[]>(getSavedQuizDecks);
@@ -617,6 +623,7 @@ export default function Duels() {
     setPickedOptionId(null);
     setTimeLeft(selectedTimePerQuestion);
     setView("arena");
+    setIntroClashOpen(true);
   };
 
   const handleSelectOption = (optId: string, isCorrect: boolean) => {
@@ -661,14 +668,23 @@ export default function Duels() {
         JSON.stringify({ elo: nextElo, wins: nextWins })
       );
 
-      if (won) {
-        const stats = getStoredUserStats();
-        localStorage.setItem(
-          USER_GAMIFICATION_KEY,
-          JSON.stringify({ ...stats, xp: stats.xp + 80 })
-        );
-        window.dispatchEvent(new Event("hippocampus-stats-updated"));
-      }
+      const preStats = getStoredUserStats();
+      const duelXpReward = won ? 95 : 35;
+      emitDuelArenaVerdict({
+        myScore,
+        opponentScore: oppScore,
+        opponentName: connectedOpponent?.name || "Challenger",
+        level: preStats.level || 1,
+        rankTitle: preStats.rankTitle || "Auditeur Libre",
+        xpDelta: duelXpReward,
+      });
+      recordStudyAction({
+        type: "duel_complete",
+        won,
+        label: activeDeck.title,
+        subjectKey: activeDeck.subject,
+        deferVerdictToPage: true,
+      });
 
       setRealPlayers((prev) =>
         prev
@@ -702,7 +718,7 @@ export default function Duels() {
             <span>SERVEUR : DAKAR-01 (ACTIF)</span>
             <span className="hidden sm:inline">•</span>
             <span className="text-primary font-semibold hidden sm:inline">
-              GAIN VICTOIRE : +24 ELO / +80 XP
+              GAIN VICTOIRE : +24 ELO / +95 XP
             </span>
           </div>
         </div>
@@ -1317,8 +1333,26 @@ export default function Duels() {
       {/* =====================================================================
           4. VUE ARÈNE DE COMBAT EN DIRECT (HUD COMPÉTITIF & CARTES JOUEURS)
          ===================================================================== */}
+      <DuelIntroClash
+        open={introClashOpen && view === "arena"}
+        myName={myCompetitorProfile.name}
+        opponentName={connectedOpponent?.name || "Challenger"}
+        level={myCompetitorProfile.lv}
+        onFinish={() => setIntroClashOpen(false)}
+      />
+
       {view === "arena" && activeDeck && currentQuestion && (
         <div className="max-w-3xl mx-auto space-y-6 animate-in fade-in duration-200">
+          {/* ACTE 2 : Momentum en direct + Dragon d'arène */}
+          <DuelLiveMomentumHud
+            myScore={myScore}
+            opponentScore={oppScore}
+            comboCount={myCombo}
+            timeLeft={timeLeft}
+            level={myCompetitorProfile.lv}
+            opponentName={connectedOpponent?.name || "Challenger"}
+          />
+
           {/* HUD Face-à-Face */}
           <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
             <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-4">

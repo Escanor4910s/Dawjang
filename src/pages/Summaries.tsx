@@ -1,29 +1,42 @@
 // src/pages/Summaries.tsx
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
   Plus,
   Search,
-  Sparkles,
   BookOpen,
   Trash2,
   Target,
   Loader2,
   LayoutGrid,
   List as ListIcon,
+  Folder,
   FolderOpen,
   SlidersHorizontal,
-  FileText,
   Download,
+  FileDown,
   MoreHorizontal,
-  PenTool,
-  Flame,
+  Pencil,
+  Check,
+  X,
+  ArrowLeft,
+  ArrowUpDown,
+  CheckSquare,
+  ChevronDown,
+  ShieldCheck,
+  FolderInput,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,17 +45,31 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { EditorSummaryItem } from "@/components/synthesis/EditorView";
-import { useToast } from "@/hooks/use-toast";
+import { notify } from "@/lib/notificationHub";
 import { supabase } from "@/integrations/supabase/client";
+import { untypedTable } from "@/lib/untypedDb";
 import { permanentlyDeleteEntity, filterOutTombstoned } from "@/lib/syncEngine";
 import { cleanAndStructureMarkdown } from "@/utils/formatters";
 import { DOCTRINE_LABELS, type Doctrine } from "@/config/doctrineConfig";
 import { getSavedCourses, type StoredCourse } from "@/pages/Library";
-import { SUBJECT_FILTERS, detectSubjectFromCourse } from "@/lib/disciplineProfileEngine";
+import {
+  COMPREHENSIVE_MEDICAL_SUBJECTS,
+  detectSubjectFromCourse,
+} from "@/lib/disciplineProfileEngine";
 import { getLocalSummaries, saveLocalSummaries } from "@/lib/summaryStorage";
+import {
+  buildCleanSummaryExcerpt,
+  countSummaryObjectives,
+  countSummaryTables,
+  estimateReadingMinutes,
+  groupItemsBySubject,
+  isArgonSummary,
+  normalizeEntityKey,
+} from "@/lib/studioLibraryHelpers";
 import { exportArgonSummaryToPDF } from "@/utils/argonPdfExport";
 import { exportSummaryToPDF } from "@/utils/pdfEngine";
 import { getSavedStudentProfile } from "@/lib/studentProfile";
+import { cn } from "@/lib/utils";
 
 export type SynthesisDoctrine =
   | "objectives_verbatim"
@@ -51,85 +78,102 @@ export type SynthesisDoctrine =
   | "arva"
   | "world_number_one";
 
-/**
- * Nettoie l'aperçu textuel d'une synthèse en retirant les bandeaux structurels
- * (=== VOLET 1 ===, === OBJECTIF 1 : ... ===, ## Objectif 1, etc.) pour afficher
- * directement la première vraie phrase clinique du cours.
- */
-function buildCleanSummaryExcerpt(rawHtml: string): string {
-  if (!rawHtml) return "";
-  return rawHtml
-    .replace(/<[^>]*>/g, " ")
-    .replace(/^@SYNTHESE_META_[^\n]*$/gim, " ")
-    .replace(/^===\s*VOLET\s*\d+[^=\n]*===\s*/gim, " ")
-    .replace(/^===\s*PARTIE\s*(?:I{1,3}V?|\d+)[^=\n]*===\s*/gim, " ")
-    .replace(/^===\s*OBJECTIF\s*\d+[^=\n]*===\s*/gim, " ")
-    .replace(/^#{1,3}\s*(?:VOLET\s*\d+|PARTIE\s*(?:I{1,3}V?|\d+)|OBJECTIF\s*\d+|Sous-partie\s*\d+|\d+\.\d+\.)[^\n]*$/gim, " ")
-    .replace(/^★[^\n]*$/gim, " ")
-    .replace(/^\[\s*(?:RAPPEL\s+CLINIQUE|R[ÈE]GLE\s+D['’]OR|AVERTISSEMENT|PI[ÈE]GE|[ÉE]TAPE)[^\]]*\]/gim, " ")
-    .replace(/\|[^\n]+\|/g, " ")
-    .replace(/==/g, "")
-    .replace(/[#*`>|•◦✓→-]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// ============================================================================
-// MENU 3 POINTS (•••) UNIFIÉ AVEC LA BANQUE DE QCM (SANS FLOUTAGE D'ÉCRAN)
-// ============================================================================
+type ViewMode = "folders" | "grid" | "list";
+type SortMode = "recent" | "title" | "length";
 
 const SummaryThreeDotsMenu: React.FC<{
+  isExporting: boolean;
   onOpenSummary: () => void;
+  onRename: () => void;
   onDownloadPdf: (e: React.MouseEvent) => void;
+  onDownloadWord: (e: React.MouseEvent) => void;
+  onLaunchQcm: (e: React.MouseEvent) => void;
   onRecalibrate: (e: React.MouseEvent) => void;
   onDelete: (e: React.MouseEvent) => void;
-}> = ({ onOpenSummary, onDownloadPdf, onRecalibrate, onDelete }) => (
+}> = ({
+  isExporting,
+  onOpenSummary,
+  onRename,
+  onDownloadPdf,
+  onDownloadWord,
+  onLaunchQcm,
+  onRecalibrate,
+  onDelete,
+}) => (
   <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild>
-      <Button
-        variant="ghost"
-        size="icon"
+      <button
+        type="button"
         onClick={(e) => e.stopPropagation()}
-        className="h-8 w-8 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/80 shrink-0"
-        title="Options de la synthèse"
+        aria-label="Options de la synthèse"
+        className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 cursor-pointer"
       >
-        <MoreHorizontal className="w-4 h-4" />
-      </Button>
+        {isExporting ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+        ) : (
+          <MoreHorizontal className="h-4 w-4" />
+        )}
+      </button>
     </DropdownMenuTrigger>
     <DropdownMenuContent
       align="end"
       sideOffset={6}
       onClick={(e) => e.stopPropagation()}
-      className="w-56 rounded-2xl bg-popover text-popover-foreground border border-border shadow-xl p-1.5 z-[100]"
+      className="w-56 rounded-xl p-1"
     >
       <DropdownMenuItem
         onClick={onOpenSummary}
-        className="rounded-xl text-xs font-bold cursor-pointer flex items-center gap-2.5 py-2.5 text-primary focus:text-primary"
+        className="rounded-lg text-xs font-medium cursor-pointer gap-2 py-2"
       >
-        <BookOpen className="w-3.5 h-3.5" />
-        Lire & Annoter la synthèse
+        <BookOpen className="h-3.5 w-3.5 text-primary" />
+        Lire &amp; annoter
       </DropdownMenuItem>
       <DropdownMenuItem
-        onClick={(e) => onDownloadPdf(e)}
-        className="rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-2.5 py-2.5"
+        onClick={onRename}
+        className="rounded-lg text-xs cursor-pointer gap-2 py-2"
       >
-        <Download className="w-3.5 h-3.5" />
+        <Pencil className="h-3.5 w-3.5" />
+        Renommer / Matière
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        disabled={isExporting}
+        onClick={onDownloadPdf}
+        className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+      >
+        <Download className="h-3.5 w-3.5" />
         Télécharger en PDF
       </DropdownMenuItem>
       <DropdownMenuItem
-        onClick={(e) => onRecalibrate(e)}
-        className="rounded-xl text-xs font-medium cursor-pointer flex items-center gap-2.5 py-2.5"
+        disabled={isExporting}
+        onClick={onDownloadWord}
+        className="rounded-lg text-xs cursor-pointer gap-2 py-2"
       >
-        <SlidersHorizontal className="w-3.5 h-3.5" />
+        <FileDown className="h-3.5 w-3.5" />
+        Exporter en Word (.docx)
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onClick={onLaunchQcm}
+        className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+      >
+        <CheckSquare className="h-3.5 w-3.5 text-primary" />
+        Générer des QCM
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={onRecalibrate}
+        className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+      >
+        <SlidersHorizontal className="h-3.5 w-3.5" />
         Recalibrer / Régénérer
       </DropdownMenuItem>
-      <DropdownMenuSeparator className="my-1 bg-border" />
+      <DropdownMenuSeparator />
       <DropdownMenuItem
-        onClick={(e) => onDelete(e)}
-        className="rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-2.5 py-2.5 text-destructive focus:text-destructive focus:bg-destructive/10"
+        onClick={onDelete}
+        className="rounded-lg text-xs cursor-pointer gap-2 py-2 text-destructive focus:text-destructive focus:bg-destructive/10"
       >
-        <Trash2 className="w-3.5 h-3.5" />
-        Supprimer cette synthèse
+        <Trash2 className="h-3.5 w-3.5" />
+        Supprimer
       </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
@@ -137,8 +181,8 @@ const SummaryThreeDotsMenu: React.FC<{
 
 export default function Summaries() {
   const navigate = useNavigate();
-  const { toast } = useToast();
   const [searchParams] = useSearchParams();
+  const prefersReducedMotion = useReducedMotion();
 
   const [summaries, setSummaries] = useState<EditorSummaryItem[]>(getLocalSummaries);
   const [isLoadingSummaries, setIsLoadingSummaries] = useState(true);
@@ -146,12 +190,28 @@ export default function Summaries() {
     () => getSavedCourses().length
   );
 
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [selectedSubject, setSelectedSubject] = useState("Tous");
+  const [openedFolder, setOpenedFolder] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [layoutMode, setLayoutMode] = useState<"mosaic" | "list">("mosaic");
   const [selectedSummaryIds, setSelectedSummaryIds] = useState<string[]>([]);
+  const [exportingId, setExportingId] = useState<string | null>(null);
 
-  // Si l'URL contient ?new=1 ou ?courseId=..., rediriger vers la page dédiée /summaries/new
+  // Modale d'édition rapide (titre + matière)
+  const [editingSummary, setEditingSummary] = useState<EditorSummaryItem | null>(null);
+  const [editTitleDraft, setEditTitleDraft] = useState("");
+  const [editSubjectDraft, setEditSubjectDraft] = useState("");
+
+  // Modale de gestion de dossier matière / classement groupé
+  const [folderModalState, setFolderModalState] = useState<
+    | { kind: "rename"; oldName: string; draft: string }
+    | { kind: "move_bulk"; ids: string[]; draft: string }
+    | { kind: "delete_folder"; folderName: string; count: number }
+    | null
+  >(null);
+
+  // Redirection propre si ?new=1 ou ?courseId=...
   useEffect(() => {
     const courseIdParam = searchParams.get("courseId");
     const isNewParam = searchParams.get("new");
@@ -170,38 +230,59 @@ export default function Summaries() {
     setLibraryCoursesCount(getSavedCourses().length);
 
     try {
+      const { data: authData } = await supabase.auth.getUser();
+      const userId = authData?.user?.id;
+      if (!userId) {
+        setSummaries(localItems);
+        return;
+      }
+
       const { data, error } = await supabase
         .from("summaries")
         .select("*")
+        .eq("user_id", userId)
         .order("created_at", { ascending: false });
 
       if (!error && data) {
-        const remoteItems: EditorSummaryItem[] = data.map((row: any) => {
-          const rawContent = row.content || "";
-          const cleanedMarkdown = cleanAndStructureMarkdown(rawContent);
-          const plain = cleanedMarkdown.replace(/[#*`>|=]/g, " ");
-          const wc = Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length);
-          const meta = row.metadata || {};
+        const localById = new Map(localItems.map((item) => [item.id, item]));
+        const remoteItems: EditorSummaryItem[] = (data as Array<Record<string, unknown>>).map(
+          (row) => {
+            const rawContent = String(row.content || "");
+            const cleanedMarkdown = cleanAndStructureMarkdown(rawContent);
+            const plain = cleanedMarkdown.replace(/[#*`>|=]/g, " ");
+            const wc = Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length);
+            const meta = (row.metadata || {}) as Record<string, unknown>;
+            const localOverride = localById.get(String(row.id));
 
-          return {
-            id: row.id,
-            title: row.title || "Synthèse sans titre",
-            subject: meta.subject || row.summary_type || "Médecine",
-            updatedAt: row.created_at
-              ? new Date(row.created_at).toLocaleDateString("fr-FR", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                })
-              : "Aujourd'hui",
-            wordCount: wc,
-            doctrineLabel:
-              meta.doctrineLabel ||
-              DOCTRINE_LABELS[meta.doctrine as Doctrine] ||
-              DOCTRINE_LABELS.objectives_verbatim,
-            htmlContent: cleanedMarkdown,
-          };
-        });
+            return {
+              id: String(row.id),
+              title: String(row.title || localOverride?.title || "Synthèse sans titre"),
+              subject: String(
+                meta.subject ||
+                  localOverride?.subject ||
+                  (row.summary_type && !String(row.summary_type).includes("_")
+                    ? row.summary_type
+                    : "") ||
+                  detectSubjectFromCourse(String(row.title || ""), cleanedMarkdown) ||
+                  "Médecine"
+              ),
+              updatedAt: row.created_at
+                ? new Date(String(row.created_at)).toLocaleDateString("fr-FR", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })
+                : "Aujourd'hui",
+              wordCount: wc,
+              doctrineLabel: String(
+                meta.doctrineLabel ||
+                  DOCTRINE_LABELS[meta.doctrine as Doctrine] ||
+                  DOCTRINE_LABELS.objectives_verbatim
+              ),
+              htmlContent: cleanedMarkdown,
+            };
+          }
+        );
 
         const byId = new Map<string, EditorSummaryItem>();
         remoteItems.forEach((item) => byId.set(item.id, item));
@@ -225,38 +306,55 @@ export default function Summaries() {
   }, []);
 
   useEffect(() => {
-    fetchSummariesFromDb();
+    void fetchSummariesFromDb();
+    const syncLocal = () => {
+      setSummaries(getLocalSummaries());
+      setLibraryCoursesCount(getSavedCourses().length);
+    };
+    window.addEventListener("dawjang_summaries_updated", syncLocal);
+    window.addEventListener("dawjang_courses_updated", syncLocal);
+    return () => {
+      window.removeEventListener("dawjang_summaries_updated", syncLocal);
+      window.removeEventListener("dawjang_courses_updated", syncLocal);
+    };
   }, [fetchSummariesFromDb]);
 
-  const handleDeleteSummary = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const target = summaries.find((s) => s.id === id);
+  // Regroupement dynamique uniquement sur les matières réelles des synthèses
+  const subjectGroups = useMemo(
+    () => groupItemsBySubject(summaries, "Médecine"),
+    [summaries]
+  );
 
-    await permanentlyDeleteEntity("summary", id, target?.title);
+  const availableSubjects = useMemo(
+    () => ["Tous", ...subjectGroups.map((g) => g.name)],
+    [subjectGroups]
+  );
 
-    setSummaries((prev) => {
-      const updated = filterOutTombstoned(
-        "summary",
-        prev.filter((s) => s.id !== id)
-      );
-      saveLocalSummaries(updated);
-      return updated;
-    });
-    setSelectedSummaryIds((prev) => prev.filter((item) => item !== id));
+  useEffect(() => {
+    if (selectedSubject !== "Tous" && !availableSubjects.includes(selectedSubject)) {
+      setSelectedSubject("Tous");
+    }
+    if (openedFolder && !subjectGroups.some((g) => g.name === openedFolder)) {
+      setOpenedFolder(null);
+    }
+  }, [availableSubjects, selectedSubject, openedFolder, subjectGroups]);
 
-    toast({
-      title: "Synthèse supprimée",
-      description: "Le résumé a été retiré de votre bibliothèque.",
-    });
-  };
+  const totalReadingMinutes = useMemo(
+    () =>
+      summaries.reduce(
+        (sum, s) => sum + estimateReadingMinutes(s.wordCount),
+        0
+      ),
+    [summaries]
+  );
 
-  const handleBulkDeleteSummaries = async () => {
-    if (selectedSummaryIds.length === 0) return;
-    const toDelete = new Set(selectedSummaryIds);
+  const handleDeleteSummaries = async (ids: string[], customMessage?: string) => {
+    if (ids.length === 0) return;
+    const toDelete = new Set(ids);
+    const targets = summaries.filter((s) => toDelete.has(s.id));
 
-    for (const id of selectedSummaryIds) {
-      const target = summaries.find((s) => s.id === id);
-      await permanentlyDeleteEntity("summary", id, target?.title);
+    for (const target of targets) {
+      await permanentlyDeleteEntity("summary", target.id, target.title);
     }
 
     setSummaries((prev) => {
@@ -267,511 +365,1072 @@ export default function Summaries() {
       saveLocalSummaries(updated);
       return updated;
     });
+    setSelectedSummaryIds((prev) => prev.filter((item) => !toDelete.has(item)));
 
-    const count = selectedSummaryIds.length;
-    setSelectedSummaryIds([]);
-    toast({
-      title: `${count} synthèse(s) supprimée(s)`,
-      description: "La sélection a été retirée de votre bibliothèque.",
+    notify.warning(
+      ids.length === 1 ? "Synthèse supprimée" : `${ids.length} synthèses supprimées`,
+      customMessage ||
+        (targets.length === 1
+          ? `« ${targets[0].title} » a été retirée de vos résumés.`
+          : "La sélection a été retirée.")
+    );
+  };
+
+  const handleSaveSummaryMeta = async (
+    summaryId: string,
+    nextTitle: string,
+    nextSubject: string
+  ) => {
+    const cleanTitle = nextTitle.trim();
+    const cleanSubject = nextSubject.trim() || "Médecine";
+    if (!cleanTitle) return;
+
+    const updated = summaries.map((s) =>
+      s.id === summaryId
+        ? { ...s, title: cleanTitle, subject: cleanSubject, updatedAt: "Aujourd'hui" }
+        : s
+    );
+    setSummaries(updated);
+    saveLocalSummaries(updated);
+
+    try {
+      await untypedTable("summaries")
+        .update({ title: cleanTitle })
+        .eq("id", summaryId);
+    } catch {
+      // Sauvegarde locale effectuée
+    }
+
+    notify.success("Synthèse mise à jour", `« ${cleanTitle} » (${cleanSubject}).`, {
+      category: "study",
     });
+  };
+
+  const handleMoveOrRenameSubject = async (
+    targetIds: string[],
+    newSubjectName: string,
+    successTitle: string
+  ) => {
+    const cleanSubj = newSubjectName.trim();
+    if (!cleanSubj || targetIds.length === 0) return;
+    const idSet = new Set(targetIds);
+
+    const updated = summaries.map((s) =>
+      idSet.has(s.id) ? { ...s, subject: cleanSubj } : s
+    );
+    setSummaries(updated);
+    saveLocalSummaries(updated);
+
+    if (
+      openedFolder &&
+      folderModalState?.kind === "rename" &&
+      openedFolder === folderModalState.oldName
+    ) {
+      setOpenedFolder(cleanSubj);
+    }
+    setSelectedSummaryIds([]);
+    setFolderModalState(null);
+    notify.success(
+      successTitle,
+      `${targetIds.length} synthèse${targetIds.length > 1 ? "s" : ""} classée${
+        targetIds.length > 1 ? "s" : ""
+      } dans « ${cleanSubj} ».`,
+      { category: "study" }
+    );
   };
 
   const handleDirectPdfDownload = async (item: EditorSummaryItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    const isAudit =
-      (item.doctrineLabel || "").toLowerCase().includes("argon") ||
-      (item.doctrineLabel || "").toLowerCase().includes("audit") ||
-      (item.htmlContent || "").includes("VOLET 2");
+    if (exportingId) return;
+    setExportingId(item.id);
+    try {
+      const isAudit = isArgonSummary(item);
+      const resolvedSubject =
+        (item.subject || "").trim() ||
+        detectSubjectFromCourse(item.title, item.htmlContent || "");
+      const profile = getSavedStudentProfile();
+      const facultyName =
+        profile.university?.split("—")[0]?.trim() ||
+        profile.faculty?.trim() ||
+        "Faculté de Médecine";
+      const authorName =
+        profile.fullName?.trim() ||
+        [profile.studyLevel, resolvedSubject].filter(Boolean).join(" · ") ||
+        "Étudiant en Médecine";
 
-    const resolvedSubject =
-      (item.subject || "").trim() ||
-      detectSubjectFromCourse(item.title, item.htmlContent || "");
-    const profile = getSavedStudentProfile();
-    const facultyName =
-      profile.university?.split("—")[0]?.trim() ||
-      profile.faculty?.trim() ||
-      "Faculté de Médecine • Cursus Hospitalo-Universitaire";
-    const authorName =
-      profile.fullName?.trim() ||
-      [profile.studyLevel, resolvedSubject].filter(Boolean).join(" • ") ||
-      "Étudiant en Médecine";
+      if (isAudit) {
+        exportArgonSummaryToPDF({
+          title: item.title,
+          content: item.htmlContent,
+          summaryType: "objectives_audit",
+          subject: resolvedSubject,
+          facultyName,
+          authorName,
+        });
+      } else {
+        await exportSummaryToPDF(item.title, item.htmlContent, {
+          subject: resolvedSubject,
+          type: "Synthèse de cours",
+          architectureLabel: item.doctrineLabel || "Fidèle aux Objectifs",
+          authorName,
+          facultyName,
+        });
+      }
 
-    if (isAudit) {
-      exportArgonSummaryToPDF({
-        title: item.title,
-        content: item.htmlContent,
-        summaryType: "objectives_audit",
-        subject: resolvedSubject,
-        facultyName,
-        authorName,
-      });
-    } else {
-      await exportSummaryToPDF(item.title, item.htmlContent, {
-        subject: resolvedSubject,
-        type: "Monographie de Synthèse",
-        architectureLabel: item.doctrineLabel || "Fidèle aux Objectifs",
-        authorName,
-        facultyName,
-      });
+      notify.success(
+        "PDF téléchargé",
+        `« ${item.title} » (${resolvedSubject}) a été exporté.`,
+        { category: "study" }
+      );
+    } catch {
+      notify.error(
+        "Export PDF impossible",
+        "Une erreur est survenue lors de la préparation du fichier PDF."
+      );
+    } finally {
+      setExportingId(null);
     }
+  };
 
-    toast({
-      title: isAudit ? "PDF Synthèse Unifiée téléchargé" : "Monographie PDF téléchargée",
-      description: `« ${item.title} » (${resolvedSubject}) exporté avec succès.`,
-    });
+  const handleDirectWordDownload = async (item: EditorSummaryItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (exportingId) return;
+    setExportingId(item.id);
+    try {
+      const { exportSummaryToWord } = await import("@/utils/wordEngine");
+      await exportSummaryToWord(item.title, item.htmlContent);
+      notify.success("Export Word (.docx) réussi", `« ${item.title}.docx » téléchargé.`, {
+        category: "study",
+      });
+    } catch {
+      notify.error("Export Word impossible", "Réessayez dans un instant.");
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const buildShortcutPayload = (item: EditorSummaryItem): StoredCourse => {
+    const savedCourses = getSavedCourses();
+    const matchingCourse = savedCourses.find(
+      (c) => normalizeEntityKey(c.title) === normalizeEntityKey(item.title)
+    );
+    return (
+      matchingCourse || {
+        id: item.id,
+        code: (item.subject || "COURS").slice(0, 8).toUpperCase(),
+        title: item.title,
+        subject:
+          (item.subject || "").trim() ||
+          detectSubjectFromCourse(item.title, item.htmlContent || ""),
+        updatedAt: item.updatedAt,
+        wordCount: item.wordCount,
+        content: item.htmlContent,
+      }
+    );
+  };
+
+  const handleLaunchQcmFromSummary = (item: EditorSummaryItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const payload = buildShortcutPayload(item);
+    try {
+      localStorage.setItem("hippocampus_active_course_shortcut", JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+    navigate(`/quiz?courseId=${encodeURIComponent(payload.id)}`);
   };
 
   const handleRecalibrateSummary = (item: EditorSummaryItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    const savedCourses = getSavedCourses();
-    const matchingCourse = savedCourses.find(
-      (c) =>
-        (c.title || "").trim().toLowerCase() ===
-        (item.title || "").trim().toLowerCase()
-    );
-    const shortcutPayload: StoredCourse = matchingCourse || {
-      id: item.id,
-      code: (item.subject || "COURS").slice(0, 8).toUpperCase(),
-      title: item.title,
-      subject:
-        (item.subject || "").trim() ||
-        detectSubjectFromCourse(item.title, item.htmlContent || ""),
-      updatedAt: item.updatedAt,
-      wordCount: item.wordCount,
-      content: item.htmlContent,
-    };
+    const payload = buildShortcutPayload(item);
     try {
-      localStorage.setItem(
-        "hippocampus_active_course_shortcut",
-        JSON.stringify(shortcutPayload)
-      );
+      localStorage.setItem("hippocampus_active_course_shortcut", JSON.stringify(payload));
     } catch {
       // ignore
     }
     navigate("/summaries/new");
   };
 
-  // Compteur de synthèses par matière pour les filtres
-  const subjectCounts = useMemo(() => {
-    const counts: Record<string, number> = { Tous: summaries.length };
-    summaries.forEach((s) => {
-      const subj = s.subject || "Autre";
-      counts[subj] = (counts[subj] || 0) + 1;
-    });
-    return counts;
-  }, [summaries]);
-
-  const filteredSummaries = summaries.filter((s) => {
-    const matchSubject = selectedSubject === "Tous" || s.subject === selectedSubject;
-    const q = (searchQuery || "").trim().toLowerCase();
-    const matchQuery =
-      !q ||
-      (s.title || "").toLowerCase().includes(q) ||
-      (s.subject || "").toLowerCase().includes(q) ||
-      (s.doctrineLabel || "").toLowerCase().includes(q);
-    return matchSubject && matchQuery;
-  });
-
-  const toggleSelectSummary = (id: string) => {
+  const toggleSelectSummary = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
     setSelectedSummaryIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
-  const toggleSelectAllSummaries = () => {
-    if (
-      filteredSummaries.length > 0 &&
-      selectedSummaryIds.length === filteredSummaries.length
-    ) {
-      setSelectedSummaryIds([]);
-    } else {
-      setSelectedSummaryIds(filteredSummaries.map((s) => s.id));
+  const activeSubjectFilter = openedFolder || selectedSubject;
+
+  const filteredSummaries = useMemo(() => {
+    const q = (searchQuery || "").trim().toLowerCase();
+    const list = summaries.filter((s) => {
+      const matchSubject =
+        activeSubjectFilter === "Tous" ||
+        normalizeEntityKey(s.subject) === normalizeEntityKey(activeSubjectFilter);
+      const matchQuery =
+        !q ||
+        (s.title || "").toLowerCase().includes(q) ||
+        (s.subject || "").toLowerCase().includes(q) ||
+        (s.doctrineLabel || "").toLowerCase().includes(q) ||
+        buildCleanSummaryExcerpt(s.htmlContent, 240).toLowerCase().includes(q);
+      return matchSubject && matchQuery;
+    });
+
+    if (sortMode === "title") {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title, "fr"));
     }
-  };
+    if (sortMode === "length") {
+      return [...list].sort((a, b) => (b.wordCount || 0) - (a.wordCount || 0));
+    }
+    return list;
+  }, [summaries, activeSubjectFilter, searchQuery, sortMode]);
+
+  const filteredFolders = useMemo(() => {
+    const q = (searchQuery || "").trim().toLowerCase();
+    if (!q) return subjectGroups;
+    return subjectGroups.filter(
+      (g) =>
+        g.name.toLowerCase().includes(q) ||
+        g.items.some((s) => (s.title || "").toLowerCase().includes(q))
+    );
+  }, [subjectGroups, searchQuery]);
+
+  const showingFoldersGrid = viewMode === "folders" && !openedFolder && !searchQuery.trim();
+  const effectiveItemView: "grid" | "list" = viewMode === "list" ? "list" : "grid";
 
   return (
-    <div className="container max-w-6xl mx-auto py-6 px-4 sm:px-6 space-y-6">
-      {/* =====================================================================
-          EN-TÊTE STUDIO ACADÉMIQUE (UNIFIÉ AVEC CONSTRUCTEUR & BANQUE DE QCM)
-      ===================================================================== */}
-      <header className="w-full space-y-2 pb-5 border-b border-border/80">
-        <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <span className="w-2 h-2 rounded-full bg-primary shrink-0" />
-          <span>
-            Atelier de synthèse médicale • Fidèle aux Objectifs &amp; Synthèse Unifiée (Protocole Argon)
-          </span>
-        </div>
+    <div className="min-h-full w-full">
+      {/* Conteneur optiquement centré quel que soit l'état de la sidebar */}
+      <div className="mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 py-7 sm:py-9 pb-28 space-y-7">
+        {/* EN-TÊTE SOBRE ET AUTORITAIRE */}
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-border/70">
+          <div className="space-y-1.5 min-w-0">
+            {openedFolder ? (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setOpenedFolder(null)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Toutes les matières</span>
+                </button>
+                <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight truncate">
+                  {openedFolder}
+                </h1>
+              </div>
+            ) : (
+              <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight">
+                Résumés
+              </h1>
+            )}
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {openedFolder
+                ? `${filteredSummaries.length} synthèse${filteredSummaries.length > 1 ? "s" : ""} dans cette matière`
+                : `${summaries.length} synthèse${summaries.length > 1 ? "s" : ""} · ${
+                    subjectGroups.length
+                  } matière${subjectGroups.length > 1 ? "s" : ""} · ~${totalReadingMinutes} min de lecture`}
+            </p>
+          </div>
 
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pt-0.5">
-          <h1 className="font-serif text-2xl sm:text-[28px] font-bold tracking-tight text-foreground leading-tight shrink-0">
-            Synthèses &amp; Monographies
-          </h1>
-
-          <nav
-            aria-label="Actions Synthèses"
-            className="inline-flex flex-nowrap items-center gap-1 p-1.5 rounded-2xl bg-muted/90 border border-border/80 w-fit max-w-full overflow-x-auto shrink-0"
-          >
-            <button
-              type="button"
-              className="relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 bg-card text-foreground shadow-sm border border-border/60"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-primary shrink-0" />
-              <span>Mes Synthèses</span>
-              <span className="px-1.5 py-0.5 rounded-md text-[11px] font-bold leading-none bg-primary/15 text-primary">
-                {summaries.length}
-              </span>
-            </button>
-
-            <button
+          {/* CTA unique + choix de mode discret */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
               type="button"
               onClick={() => navigate("/summaries/new?mode=objectives_verbatim")}
-              className="relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 text-muted-foreground hover:text-foreground"
+              className="h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-4 text-xs font-semibold transition-colors active:scale-[0.98]"
             >
-              <Target className="w-3.5 h-3.5 shrink-0" />
-              <span>Fidèle aux Objectifs</span>
-            </button>
+              <Plus className="h-4 w-4" />
+              <span>Nouvelle synthèse</span>
+            </Button>
 
-            <button
-              type="button"
-              onClick={() => navigate("/summaries/new?mode=drive_objective_strategy")}
-              className="relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 text-muted-foreground hover:text-foreground"
-            >
-              <Flame className="w-3.5 h-3.5 text-primary shrink-0" />
-              <span>Objectifs &amp; Audit d&apos;Annales</span>
-            </button>
-          </nav>
-        </div>
-      </header>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Choisir le mode de création"
+                  className="h-10 w-10 rounded-xl border-border/80 bg-card text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 rounded-xl p-1">
+                <DropdownMenuItem
+                  onClick={() => navigate("/summaries/new?mode=objectives_verbatim")}
+                  className="rounded-lg text-xs cursor-pointer gap-2.5 py-2.5"
+                >
+                  <Target className="h-4 w-4 text-primary shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">Fidèle aux objectifs</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Objectif par objectif depuis le cours
+                    </div>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => navigate("/summaries/new?mode=drive_objective_strategy")}
+                  className="rounded-lg text-xs cursor-pointer gap-2.5 py-2.5"
+                >
+                  <ShieldCheck className="h-4 w-4 text-primary shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">Audit d&apos;annales (Argon)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Cours croisé avec vos sujets d&apos;examens
+                    </div>
+                  </div>
+                </DropdownMenuItem>
+                {libraryCoursesCount > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => navigate("/summaries/new?source=library")}
+                      className="rounded-lg text-xs cursor-pointer gap-2.5 py-2"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <span>Depuis mes cours ({libraryCoursesCount})</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </header>
 
-      {/* =====================================================================
-          BARRE D'OUTILS : RECHERCHE, SÉLECTION DE MASSE, MOSAÏQUE / ALIGNEMENT
-      ===================================================================== */}
-      <div className="space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 flex-1 min-w-[240px]">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        {/* BARRE DE CONTRÔLE : RECHERCHE, TRI, VUE & MATIÈRES RÉELLES */}
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 sm:max-w-sm">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Rechercher parmi vos synthèses..."
+                placeholder="Rechercher une synthèse, une notion, une matière…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 pr-8 rounded-2xl bg-card border-border h-10 text-xs sm:text-sm"
+                className="h-10 pl-10 pr-8 text-sm rounded-xl border-border/80 bg-card focus-visible:ring-primary/25"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs px-1"
-                  title="Effacer la recherche"
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                 >
-                  ✕
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
 
-            {filteredSummaries.length > 0 && (
+            <div className="flex items-center gap-2 self-end sm:self-auto">
+              {/* Tri */}
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-border/80 bg-card text-xs font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors cursor-pointer"
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {sortMode === "recent"
+                        ? "Récents"
+                        : sortMode === "title"
+                        ? "Titre A–Z"
+                        : "Temps de lecture"}
+                    </span>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44 rounded-xl p-1">
+                  {[
+                    { id: "recent" as const, label: "Plus récentes" },
+                    { id: "title" as const, label: "Ordre alphabétique" },
+                    { id: "length" as const, label: "Plus détaillées" },
+                  ].map((opt) => (
+                    <DropdownMenuItem
+                      key={opt.id}
+                      onClick={() => setSortMode(opt.id)}
+                      className="rounded-lg text-xs cursor-pointer flex items-center justify-between py-2"
+                    >
+                      <span>{opt.label}</span>
+                      {sortMode === opt.id && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {/* Sélecteur de vue : Matières / Grille / Liste */}
+              <div
+                role="tablist"
+                aria-label="Mode d'affichage des résumés"
+                className="inline-flex items-center rounded-xl border border-border/80 bg-muted/60 p-1"
+              >
+                {[
+                  { id: "folders" as const, label: "Matières", icon: Folder },
+                  { id: "grid" as const, label: "Grille", icon: LayoutGrid },
+                  { id: "list" as const, label: "Liste", icon: ListIcon },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const active = viewMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setViewMode(tab.id);
+                        if (tab.id !== "folders") setOpenedFolder(null);
+                      }}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                        active
+                          ? "bg-card text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span className="hidden md:inline">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Ruban des disciplines réelles uniquement (zéro pilule vide à 0) */}
+          {!showingFoldersGrid && !openedFolder && availableSubjects.length > 2 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {availableSubjects.map((subj) => {
+                const active = selectedSubject === subj;
+                const count =
+                  subj === "Tous"
+                    ? summaries.length
+                    : subjectGroups.find((g) => g.name === subj)?.items.length || 0;
+                return (
+                  <button
+                    key={subj}
+                    type="button"
+                    onClick={() => setSelectedSubject(subj)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                      active
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                    )}
+                  >
+                    <span>{subj}</span>
+                    <span
+                      className={cn(
+                        "font-mono text-[10.5px] tabular-nums",
+                        active ? "text-background/75" : "text-muted-foreground/75"
+                      )}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* CONTENU PRINCIPAL */}
+        {isLoadingSummaries && summaries.length === 0 ? (
+          <div className="py-20 text-center space-y-3">
+            <Loader2 className="h-6 w-6 text-primary animate-spin mx-auto" />
+            <p className="text-sm text-muted-foreground">Chargement de vos synthèses…</p>
+          </div>
+        ) : summaries.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-border bg-card/60 px-6 py-16 text-center space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-foreground">
+              <BookOpen className="h-5 w-5" />
+            </div>
+            <div className="space-y-1 max-w-md mx-auto">
+              <h2 className="font-serif text-xl font-semibold text-foreground">
+                Aucune synthèse enregistrée
+              </h2>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                Importez un polycopié ou sélectionnez l&apos;un de vos cours pour générer une fiche structurée par objectifs ou croisée avec vos annales.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              {libraryCoursesCount > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => navigate("/summaries/new?source=library")}
+                  className="h-10 rounded-xl text-xs font-medium gap-2"
+                >
+                  <FolderOpen className="h-4 w-4 text-primary" />
+                  <span>Choisir un cours ({libraryCoursesCount})</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                onClick={() => navigate("/summaries/new")}
+                className="h-10 rounded-xl text-xs font-semibold gap-2 bg-foreground text-background hover:bg-primary hover:text-primary-foreground"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Créer ma première synthèse</span>
+              </Button>
+            </div>
+          </div>
+        ) : showingFoldersGrid ? (
+          /* VUE DOSSIERS PAR MATIÈRE / UE */
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredFolders.map((folder) => {
+              const totalObjectives = folder.items.reduce(
+                (acc, s) => acc + countSummaryObjectives(s.htmlContent),
+                0
+              );
+
+              return (
+                <div
+                  key={folder.key}
+                  onClick={() => setOpenedFolder(folder.name)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setOpenedFolder(folder.name);
+                    }
+                  }}
+                  className="group rounded-2xl border border-border/80 bg-card p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,transform] duration-200 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted/80 text-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
+                        <FolderOpen className="h-5 w-5" />
+                      </div>
+
+                      <DropdownMenu modal={false}>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`Options pour ${folder.name}`}
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          onClick={(e) => e.stopPropagation()}
+                          className="w-52 rounded-xl p-1"
+                        >
+                          <DropdownMenuItem
+                            onClick={() =>
+                              setFolderModalState({
+                                kind: "rename",
+                                oldName: folder.name,
+                                draft: folder.name,
+                              })
+                            }
+                            className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Renommer la matière
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() =>
+                              setFolderModalState({
+                                kind: "delete_folder",
+                                folderName: folder.name,
+                                count: folder.items.length,
+                              })
+                            }
+                            className="rounded-lg text-xs cursor-pointer gap-2 py-2 text-destructive focus:text-destructive focus:bg-destructive/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Supprimer le dossier ({folder.items.length})
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+
+                    <div>
+                      <h2 className="font-serif text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                        {folder.name}
+                      </h2>
+                      <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
+                        {folder.items.length} synthèse{folder.items.length > 1 ? "s" : ""} · ~{folder.readingMinutes} min de lecture
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                    <span>{totalObjectives} objectifs traités</span>
+                    <span className="text-primary font-medium">Ouvrir</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : filteredSummaries.length === 0 ? (
+          <div className="rounded-2xl border border-border/80 bg-card px-6 py-14 text-center space-y-3">
+            <p className="text-sm font-semibold text-foreground">
+              Aucune synthèse ne correspond à « {searchQuery || activeSubjectFilter} »
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Essayez un autre mot-clé ou réinitialisez vos filtres.
+            </p>
+            <div className="pt-1">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={toggleSelectAllSummaries}
-                className="rounded-xl text-xs h-10 gap-2"
+                onClick={() => {
+                  setSearchQuery("");
+                  setSelectedSubject("Tous");
+                  setOpenedFolder(null);
+                }}
+                className="rounded-xl text-xs"
               >
-                <Checkbox
-                  checked={
-                    filteredSummaries.length > 0 &&
-                    selectedSummaryIds.length === filteredSummaries.length
-                  }
-                />
-                <span>Tout sélectionner</span>
+                Réinitialiser les filtres
               </Button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            {selectedSummaryIds.length > 0 && (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={handleBulkDeleteSummaries}
-                className="rounded-xl h-10 px-4 text-xs font-bold gap-2 shadow-sm"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Supprimer la sélection ({selectedSummaryIds.length})</span>
-              </Button>
-            )}
-
-            <div className="inline-flex items-center p-1 rounded-xl bg-muted border border-border">
-              <button
-                type="button"
-                onClick={() => setLayoutMode("mosaic")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  layoutMode === "mosaic"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5" /> Mosaïque
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayoutMode("list")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  layoutMode === "list"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <ListIcon className="w-3.5 h-3.5" /> Alignement
-              </button>
             </div>
-
-            <Button
-              type="button"
-              onClick={() => navigate("/summaries/new")}
-              className="rounded-xl h-10 px-4 text-xs font-bold gap-2 bg-foreground text-background hover:bg-foreground/90"
-            >
-              <Plus className="w-3.5 h-3.5" /> Nouvelle synthèse
-            </Button>
           </div>
-        </div>
+        ) : effectiveItemView === "grid" ? (
+          /* VUE GRILLE ÉDITORIALE CALME */
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredSummaries.map((item) => {
+              const isSelected = selectedSummaryIds.includes(item.id);
+              const previewText = buildCleanSummaryExcerpt(item.htmlContent, 155);
+              const sectionsCount = countSummaryObjectives(item.htmlContent);
+              const tablesCount = countSummaryTables(item.htmlContent);
+              const argon = isArgonSummary(item);
+              const readingMinutes = estimateReadingMinutes(item.wordCount);
 
-        {/* RUBAN DES DISCIPLINES MÉDICALES */}
-        <div className="flex items-center gap-1.5 overflow-x-auto py-1 no-scrollbar scroll-smooth">
-          {SUBJECT_FILTERS.map((subj) => {
-            const active = selectedSubject === subj;
-            const count = subjectCounts[subj] || 0;
-            return (
-              <button
-                key={subj}
-                type="button"
-                onClick={() => setSelectedSubject(subj)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 whitespace-nowrap shrink-0 ${
-                  active
-                    ? "bg-foreground text-background shadow-xs"
-                    : "bg-card text-muted-foreground hover:text-foreground border border-border hover:border-primary/40"
-                }`}
-              >
-                <span>{subj}</span>
-                {count > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-md font-mono text-[10px] ${
-                      active
-                        ? "bg-background/20 text-background"
-                        : "bg-muted text-muted-foreground"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* =====================================================================
-          GRILLE MOSAÏQUE OU LISTE ALIGNEMENT (AVEC MENU ••• ÉPURÉ)
-      ===================================================================== */}
-      {isLoadingSummaries ? (
-        <div className="py-16 text-center space-y-3">
-          <Loader2 className="h-7 w-7 text-primary animate-spin mx-auto" />
-          <p className="text-sm text-muted-foreground">
-            Synchronisation de vos synthèses académiques...
-          </p>
-        </div>
-      ) : filteredSummaries.length === 0 ? (
-        <Card className="bg-card border-border/80 rounded-3xl p-14 text-center space-y-4">
-          <div className="text-base font-bold text-foreground">
-            Aucune synthèse trouvée dans cette sélection
-          </div>
-          <p className="text-xs text-muted-foreground max-w-md mx-auto">
-            Importez un polycopié PDF/DOCX ou choisissez un cours de votre Bibliothèque ({libraryCoursesCount}) pour générer une synthèse structurée.
-          </p>
-          <div className="flex items-center justify-center gap-2.5 pt-1">
-            <Button
-              variant="outline"
-              onClick={() => navigate("/summaries/new?source=library")}
-              className="rounded-xl font-semibold text-xs gap-2"
-            >
-              <FolderOpen className="w-3.5 h-3.5 text-primary" />
-              Depuis la Bibliothèque ({libraryCoursesCount})
-            </Button>
-            <Button
-              onClick={() => navigate("/summaries/new")}
-              className="rounded-xl font-bold text-xs gap-2 bg-foreground text-background"
-            >
-              <Sparkles className="w-3.5 h-3.5" /> Nouvelle synthèse
-            </Button>
-          </div>
-        </Card>
-      ) : layoutMode === "mosaic" ? (
-        /* VUE MOSAÏQUE ÉPURÉE (ALIGNÉE SUR LA BANQUE DE QCM) */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredSummaries.map((item) => {
-            const isSelected = selectedSummaryIds.includes(item.id);
-            const rawHtml = item.htmlContent || "";
-            const previewText = buildCleanSummaryExcerpt(rawHtml);
-
-            const h2Matches =
-              rawHtml.match(/(?:^##\s+.+$|^===\s*OBJECTIF.+===$)/gim) || [];
-            const objectiveHeadings = h2Matches.filter(
-              (h) => !/objectifs\s+p[ée]dagogiques/i.test(h)
-            );
-            const sectionsCount = Math.max(
-              1,
-              objectiveHeadings.length || h2Matches.length || 1
-            );
-            const tablesCount = (
-              rawHtml.match(/\|.*\|.*\n\|[\s\-:|]+\|/g) || []
-            ).length;
-            const labelLower = (item.doctrineLabel || "").toLowerCase();
-            const isArgon =
-              labelLower.includes("argon") ||
-              labelLower.includes("audit") ||
-              rawHtml.includes("PARTIE I") ||
-              rawHtml.includes("VOLET 2");
-            const readingMinutes = Math.max(
-              1,
-              Math.ceil((item.wordCount || 100) / 200)
-            );
-
-            return (
-              <Card
-                key={item.id}
-                onClick={() => navigate(`/summary/${item.id}`)}
-                className={`group bg-card rounded-2xl border transition-all cursor-pointer ${
-                  isSelected
-                    ? "border-primary ring-2 ring-primary/20 bg-primary/5"
-                    : "border-border hover:border-primary/50 shadow-sm hover:shadow-md"
-                }`}
-              >
-                <CardContent className="p-5 flex flex-col justify-between h-full space-y-4">
+              return (
+                <article
+                  key={item.id}
+                  onClick={() => navigate(`/summary/${item.id}`)}
+                  className={cn(
+                    "group relative rounded-2xl border bg-card p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,background-color] duration-200",
+                    isSelected
+                      ? "border-primary ring-2 ring-primary/20 bg-primary/[0.03]"
+                      : "border-border/80 hover:border-primary/45 hover:shadow-md"
+                  )}
+                >
                   <div className="space-y-3">
-                    {/* Ligne supérieure : Case à cocher + Matière + Menu ••• */}
+                    {/* Ligne supérieure : sélection discrète + matière + badge Argon si pertinent + menu ••• */}
                     <div className="flex items-center justify-between gap-2">
-                      <div
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleSelectSummary(item.id);
-                        }}
-                        className="flex items-center gap-2.5 min-w-0"
-                      >
-                        <Checkbox checked={isSelected} />
-                        <Badge variant="secondary" className="text-[10.5px] font-bold truncate">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={(e) => toggleSelectSummary(item.id, e)}
+                          aria-label={
+                            isSelected
+                              ? `Désélectionner ${item.title}`
+                              : `Sélectionner ${item.title}`
+                          }
+                          className={cn(
+                            "h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-opacity cursor-pointer",
+                            isSelected
+                              ? "bg-primary border-primary text-primary-foreground opacity-100"
+                              : "border-border bg-background opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                            selectedSummaryIds.length > 0 && "opacity-100"
+                          )}
+                        >
+                          {isSelected && <Check className="h-3 w-3" />}
+                        </button>
+                        <span className="text-xs font-medium text-muted-foreground truncate">
                           {item.subject}
-                        </Badge>
-                        {isArgon && (
-                          <span className="text-[10px] font-mono font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-md shrink-0">
-                            Audit Annales
+                        </span>
+                        {argon && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[10.5px] font-medium shrink-0">
+                            Annales
                           </span>
                         )}
                       </div>
 
                       <SummaryThreeDotsMenu
+                        isExporting={exportingId === item.id}
                         onOpenSummary={() => navigate(`/summary/${item.id}`)}
-                        onDownloadPdf={(e) => handleDirectPdfDownload(item, e)}
+                        onRename={() => {
+                          setEditingSummary(item);
+                          setEditTitleDraft(item.title);
+                          setEditSubjectDraft(item.subject);
+                        }}
+                        onDownloadPdf={(e) => void handleDirectPdfDownload(item, e)}
+                        onDownloadWord={(e) => void handleDirectWordDownload(item, e)}
+                        onLaunchQcm={(e) => handleLaunchQcmFromSummary(item, e)}
                         onRecalibrate={(e) => handleRecalibrateSummary(item, e)}
-                        onDelete={(e) => handleDeleteSummary(item.id, e)}
+                        onDelete={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteSummaries([item.id]);
+                        }}
                       />
                     </div>
 
-                    {/* Titre & Méta-ligne sobre */}
-                    <div className="space-y-1">
-                      <h3 className="text-base font-bold text-foreground group-hover:text-primary transition-colors line-clamp-2 leading-snug">
+                    {/* Titre éditorial + extrait propre */}
+                    <div className="space-y-1.5">
+                      <h3 className="font-serif text-[17px] font-semibold text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
                         {item.title}
                       </h3>
-                      <p className="text-xs text-muted-foreground">
-                        {`${sectionsCount} objectif${sectionsCount > 1 ? "s" : ""} traité${sectionsCount > 1 ? "s" : ""}`}
-                        {tablesCount > 0
-                          ? ` • ${tablesCount} tableau${tablesCount > 1 ? "x" : ""}`
-                          : ""}
-                        {` • ~${readingMinutes} min`}
-                      </p>
+                      {previewText && (
+                        <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                          {previewText}
+                        </p>
+                      )}
                     </div>
-
-                    {/* Extrait propre du cours (sans les bandeaux VOLET 1 / OBJECTIF 1) */}
-                    {previewText && (
-                      <p className="text-xs text-muted-foreground/90 line-clamp-2 leading-relaxed">
-                        {previewText}
-                      </p>
-                    )}
                   </div>
 
-                  {/* Pied de carte harmonisé avec Mes QCM */}
-                  <div className="pt-3 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span>
-                      {item.updatedAt} • {item.wordCount.toLocaleString("fr-FR")} mots
+                  {/* Pied sobre */}
+                  <div className="pt-3 border-t border-border/60 flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+                    <span className="truncate">
+                      {sectionsCount} objectif{sectionsCount > 1 ? "s" : ""}
+                      {tablesCount > 0
+                        ? ` · ${tablesCount} tableau${tablesCount > 1 ? "x" : ""}`
+                        : ""}
+                      {` · ~${readingMinutes} min`}
                     </span>
-                    <span className="font-bold text-primary group-hover:underline">
-                      Ouvrir la synthèse →
+                    <span className="shrink-0 text-[11px] text-muted-foreground/80">
+                      {item.updatedAt}
                     </span>
                   </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      ) : (
-        /* VUE ALIGNEMENT AVEC SÉLECTION DE MASSE & MENU ••• */
-        <div className="bg-card border border-border rounded-2xl divide-y divide-border shadow-sm">
-          {filteredSummaries.map((item) => {
-            const isSelected = selectedSummaryIds.includes(item.id);
-            const rawHtml = item.htmlContent || "";
-            const h2Matches =
-              rawHtml.match(/(?:^##\s+.+$|^===\s*OBJECTIF.+===$)/gim) || [];
-            const objectiveHeadings = h2Matches.filter(
-              (h) => !/objectifs\s+p[ée]dagogiques/i.test(h)
-            );
-            const sectionsCount = Math.max(
-              1,
-              objectiveHeadings.length || h2Matches.length || 1
-            );
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          /* VUE LISTE DENSE */
+          <div className="rounded-2xl border border-border/80 bg-card divide-y divide-border/70 overflow-hidden">
+            {filteredSummaries.map((item) => {
+              const isSelected = selectedSummaryIds.includes(item.id);
+              const sectionsCount = countSummaryObjectives(item.htmlContent);
+              const readingMinutes = estimateReadingMinutes(item.wordCount);
+              const argon = isArgonSummary(item);
 
-            return (
-              <div
-                key={item.id}
-                onClick={() => navigate(`/summary/${item.id}`)}
-                className={`flex items-center justify-between gap-4 px-5 py-3.5 transition-colors cursor-pointer ${
-                  isSelected ? "bg-primary/5" : "hover:bg-muted/40"
-                }`}
-              >
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleSelectSummary(item.id);
-                    }}
-                  >
-                    <Checkbox checked={isSelected} />
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => navigate(`/summary/${item.id}`)}
+                  className={cn(
+                    "group flex items-center justify-between gap-4 px-4 sm:px-5 py-3.5 cursor-pointer transition-colors",
+                    isSelected ? "bg-primary/[0.04]" : "hover:bg-muted/40"
+                  )}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={(e) => toggleSelectSummary(item.id, e)}
+                      aria-label={
+                        isSelected
+                          ? `Désélectionner ${item.title}`
+                          : `Sélectionner ${item.title}`
+                      }
+                      className={cn(
+                        "h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-opacity cursor-pointer",
+                        isSelected
+                          ? "bg-primary border-primary text-primary-foreground opacity-100"
+                          : "border-border bg-background opacity-40 group-hover:opacity-100"
+                      )}
+                    >
+                      {isSelected && <Check className="h-3 w-3" />}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                          {item.title}
+                        </h3>
+                        {argon && (
+                          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[10.5px] font-medium shrink-0">
+                            Annales
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate tabular-nums mt-0.5">
+                        {item.subject} · {sectionsCount} objectif{sectionsCount > 1 ? "s" : ""} ·{" "}
+                        {item.wordCount.toLocaleString("fr-FR")} mots · ~{readingMinutes} min ·{" "}
+                        {item.updatedAt}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold text-foreground truncate">
-                      {item.title}
-                    </div>
-                    <div className="text-xs text-muted-foreground truncate">
-                      {item.subject} • {sectionsCount} objectif(s) • {item.wordCount.toLocaleString("fr-FR")} mots • {item.updatedAt}
-                    </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={exportingId === item.id}
+                      onClick={(e) => void handleDirectPdfDownload(item, e)}
+                      className="hidden md:inline-flex h-8 rounded-lg text-xs text-muted-foreground hover:text-foreground gap-1.5"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>PDF</span>
+                    </Button>
+
+                    <SummaryThreeDotsMenu
+                      isExporting={exportingId === item.id}
+                      onOpenSummary={() => navigate(`/summary/${item.id}`)}
+                      onRename={() => {
+                        setEditingSummary(item);
+                        setEditTitleDraft(item.title);
+                        setEditSubjectDraft(item.subject);
+                      }}
+                      onDownloadPdf={(e) => void handleDirectPdfDownload(item, e)}
+                      onDownloadWord={(e) => void handleDirectWordDownload(item, e)}
+                      onLaunchQcm={(e) => handleLaunchQcmFromSummary(item, e)}
+                      onRecalibrate={(e) => handleRecalibrateSummary(item, e)}
+                      onDelete={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteSummaries([item.id]);
+                      }}
+                    />
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
-                <div className="flex items-center gap-3 shrink-0">
-                  <Badge variant="outline" className="text-[11px] hidden sm:inline-flex">
-                    {sectionsCount} obj.
-                  </Badge>
-                  <SummaryThreeDotsMenu
-                    onOpenSummary={() => navigate(`/summary/${item.id}`)}
-                    onDownloadPdf={(e) => handleDirectPdfDownload(item, e)}
-                    onRecalibrate={(e) => handleRecalibrateSummary(item, e)}
-                    onDelete={(e) => handleDeleteSummary(item.id, e)}
-                  />
-                </div>
+      {/* BARRE FLOTTANTE DE SÉLECTION MULTIPLE */}
+      <AnimatePresence>
+        {selectedSummaryIds.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-xl"
+          >
+            <span className="text-xs font-semibold text-foreground tabular-nums pr-1">
+              {selectedSummaryIds.length} sélectionnée{selectedSummaryIds.length > 1 ? "s" : ""}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                setSelectedSummaryIds(
+                  selectedSummaryIds.length === filteredSummaries.length
+                    ? []
+                    : filteredSummaries.map((s) => s.id)
+                )
+              }
+              className="h-8 rounded-lg text-xs"
+            >
+              {selectedSummaryIds.length === filteredSummaries.length ? "Aucune" : "Tout"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setFolderModalState({
+                  kind: "move_bulk",
+                  ids: selectedSummaryIds,
+                  draft: "",
+                })
+              }
+              className="h-8 gap-1.5 rounded-lg text-xs"
+            >
+              <FolderInput className="h-3.5 w-3.5" />
+              <span>Classer</span>
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => void handleDeleteSummaries(selectedSummaryIds)}
+              className="h-8 gap-1.5 rounded-lg text-xs"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Supprimer</span>
+            </Button>
+            <button
+              type="button"
+              onClick={() => setSelectedSummaryIds([])}
+              aria-label="Fermer la sélection"
+              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* MODALE : RENOMMER / CHANGER LA MATIÈRE */}
+      <Dialog
+        open={Boolean(editingSummary)}
+        onOpenChange={(open) => {
+          if (!open) setEditingSummary(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[440px] rounded-2xl border border-border bg-card">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-lg font-semibold">
+              Modifier la synthèse
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Mettez à jour l&apos;intitulé ou classez cette fiche dans une autre matière.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3.5 py-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">Titre</label>
+              <Input
+                value={editTitleDraft}
+                onChange={(e) => setEditTitleDraft(e.target.value)}
+                className="h-10 text-sm rounded-xl"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">Matière / UE</label>
+              <Input
+                value={editSubjectDraft}
+                onChange={(e) => setEditSubjectDraft(e.target.value)}
+                list="dawjang-summaries-subjects-datalist"
+                className="h-10 text-sm rounded-xl"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setEditingSummary(null)}>
+              Annuler
+            </Button>
+            <Button
+              disabled={!editTitleDraft.trim()}
+              onClick={async () => {
+                if (!editingSummary) return;
+                await handleSaveSummaryMeta(
+                  editingSummary.id,
+                  editTitleDraft,
+                  editSubjectDraft
+                );
+                setEditingSummary(null);
+              }}
+            >
+              Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODALE : RENOMMER / CLASSER / SUPPRIMER UN DOSSIER MATIÈRE */}
+      <Dialog
+        open={Boolean(folderModalState)}
+        onOpenChange={(open) => {
+          if (!open) setFolderModalState(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[420px] rounded-2xl border border-border bg-card">
+          {folderModalState?.kind === "delete_folder" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-serif text-lg font-semibold">
+                  Supprimer le dossier « {folderModalState.folderName} » ?
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Les {folderModalState.count} synthèse{folderModalState.count > 1 ? "s" : ""} de cette matière seront définitivement retirées.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="pt-2">
+                <Button variant="ghost" onClick={() => setFolderModalState(null)}>
+                  Annuler
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={async () => {
+                    const targetIds = summaries
+                      .filter(
+                        (s) =>
+                          normalizeEntityKey(s.subject) ===
+                          normalizeEntityKey(folderModalState.folderName)
+                      )
+                      .map((s) => s.id);
+                    const fname = folderModalState.folderName;
+                    setFolderModalState(null);
+                    await handleDeleteSummaries(
+                      targetIds,
+                      `Le dossier « ${fname} » a été supprimé.`
+                    );
+                  }}
+                >
+                  Supprimer ({folderModalState.count})
+                </Button>
+              </DialogFooter>
+            </>
+          ) : folderModalState ? (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-serif text-lg font-semibold">
+                  {folderModalState.kind === "rename"
+                    ? "Renommer la matière"
+                    : `Classer ${folderModalState.ids.length} synthèse${
+                        folderModalState.ids.length > 1 ? "s" : ""
+                      }`}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {folderModalState.kind === "rename"
+                    ? `Toutes les synthèses de « ${folderModalState.oldName} » seront déplacées sous ce nom.`
+                    : "Choisissez une matière existante ou saisissez un nouveau dossier."}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="py-2">
+                <Input
+                  value={folderModalState.draft}
+                  onChange={(e) =>
+                    setFolderModalState({ ...folderModalState, draft: e.target.value })
+                  }
+                  list="dawjang-summaries-subjects-datalist"
+                  placeholder="Ex : Hématologie, Cardiologie…"
+                  className="h-10 text-sm rounded-xl"
+                />
               </div>
-            );
-          })}
-        </div>
-      )}
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => setFolderModalState(null)}>
+                  Annuler
+                </Button>
+                <Button
+                  disabled={!folderModalState.draft.trim()}
+                  onClick={async () => {
+                    if (folderModalState.kind === "rename") {
+                      const ids = summaries
+                        .filter(
+                          (s) =>
+                            normalizeEntityKey(s.subject) ===
+                            normalizeEntityKey(folderModalState.oldName)
+                        )
+                        .map((s) => s.id);
+                      await handleMoveOrRenameSubject(
+                        ids,
+                        folderModalState.draft,
+                        "Matière renommée"
+                      );
+                    } else {
+                      await handleMoveOrRenameSubject(
+                        folderModalState.ids,
+                        folderModalState.draft,
+                        "Synthèses classées"
+                      );
+                    }
+                  }}
+                >
+                  Confirmer
+                </Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      <datalist id="dawjang-summaries-subjects-datalist">
+        {Array.from(
+          new Set([
+            ...subjectGroups.map((g) => g.name),
+            ...COMPREHENSIVE_MEDICAL_SUBJECTS.filter(
+              (s) => s !== "Tous" && !s.startsWith("Auto-")
+            ),
+          ])
+        ).map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
     </div>
   );
 }

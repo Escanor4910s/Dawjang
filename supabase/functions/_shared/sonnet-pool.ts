@@ -36,7 +36,23 @@ export interface PoolCallResult<T> {
 const DEFAULT_SONNET_MODEL = "claude-sonnet-4-6";
 const DEFAULT_OPENROUTER_SONNET_MODEL = "anthropic/claude-sonnet-4.6";
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-const DEFAULT_OPENROUTER_GEMINI_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_OPENROUTER_GEMINI_MODEL = "anthropic/claude-haiku-5.5";
+
+const OPENROUTER_GEMINI_FALLBACK_MODELS = [
+  "google/gemini-2.5-flash-lite",
+  "deepseek/deepseek-v4-flash",
+  "google/gemini-3.1-flash-lite",
+];
+
+function modelSupportsTemperature(model: string): boolean {
+  const lower = String(model || "").toLowerCase();
+  return !/claude-(?:haiku|sonnet|opus|fable|mythos)-5/.test(lower);
+}
+
+function modelSupportsOpenRouterCache(model: string): boolean {
+  const lower = String(model || "").toLowerCase();
+  return /^anthropic\/|^google\/gemini/.test(lower);
+}
 
 export type ThinkingLevel = "NONE" | "LOW" | "MEDIUM";
 
@@ -106,7 +122,7 @@ export function buildOpenRouterReasoningConfig(
   level: ThinkingLevel = "LOW"
 ): Record<string, unknown> | undefined {
   const lower = String(model || "").toLowerCase();
-  if (!/gemini-2\.5|gemini-3|gemini-4|claude-3\.7|claude-sonnet-4|claude-sonnet-5/.test(lower)) {
+  if (!/gemini-2\.5|gemini-3|gemini-4|claude-3\.7|claude-sonnet-4|claude-sonnet-5|claude-haiku-5|deepseek-v4/.test(lower)) {
     return undefined;
   }
   if (level === "NONE") {
@@ -312,11 +328,70 @@ export function safeParseJsonObject(rawText: string): any | null {
   const direct = tryParse(stripped);
   if (direct !== null) return direct;
 
-  const first = stripped.indexOf("{");
-  const last = stripped.lastIndexOf("}");
-  if (first !== -1 && last > first) {
-    return tryParse(stripped.slice(first, last + 1));
+  const firstBrace = stripped.indexOf("{");
+  const firstBracket = stripped.indexOf("[");
+
+  // Si la réponse commence par un tableau JSON [...], tenter d'abord l'extraction entre '[' et ']'
+  if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
+    const lastBracket = stripped.lastIndexOf("]");
+    if (lastBracket > firstBracket) {
+      const arrParsed = tryParse(stripped.slice(firstBracket, lastBracket + 1));
+      if (arrParsed !== null) return arrParsed;
+    }
   }
+
+  if (firstBrace !== -1) {
+    const lastBrace = stripped.lastIndexOf("}");
+    if (lastBrace > firstBrace) {
+      const objParsed = tryParse(stripped.slice(firstBrace, lastBrace + 1));
+      if (objParsed !== null) return objParsed;
+    }
+  }
+
+  // Récupération chirurgicale des objets complets si la sortie a été tronquée en fin de flux
+  const arrayAnchor =
+    stripped.indexOf('"questions"') !== -1
+      ? stripped.indexOf("[", stripped.indexOf('"questions"'))
+      : firstBracket;
+  if (arrayAnchor !== -1) {
+    const content = stripped.slice(arrayAnchor + 1);
+    const salvaged: unknown[] = [];
+    let depth = 0;
+    let objStart = -1;
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < content.length; i++) {
+      const ch = content[i];
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (ch === "\\") {
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = !inStr;
+        continue;
+      }
+      if (inStr) continue;
+      if (ch === "{") {
+        if (depth === 0) objStart = i;
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0 && objStart !== -1) {
+          const item = tryParse(content.slice(objStart, i + 1));
+          if (item && typeof item === "object") salvaged.push(item);
+          objStart = -1;
+        }
+      }
+    }
+    if (salvaged.length > 0) {
+      return stripped.indexOf('"questions"') !== -1 ? { questions: salvaged } : salvaged;
+    }
+  }
+
   return null;
 }
 
@@ -505,6 +580,7 @@ async function invokeSingleGeminiKey(params: {
   sessionId?: string;
   thinkingLevel?: ThinkingLevel;
   responseJsonSchema?: Record<string, unknown>;
+  modelOverride?: string;
   temperature: number;
   maxTokens: number;
   expectJson: boolean;
@@ -518,13 +594,15 @@ async function invokeSingleGeminiKey(params: {
     sessionId,
     thinkingLevel = "LOW",
     responseJsonSchema,
+    modelOverride,
     temperature,
     maxTokens,
     expectJson,
     timeoutMs,
   } = params;
   const geminiModel = resolveDraftGeminiModel("gemini");
-  const openrouterModel = resolveDraftGeminiModel("openrouter");
+  const openrouterModel =
+    (modelOverride && modelOverride.trim()) || resolveDraftGeminiModel("openrouter");
   const activeModel = entry.provider === "gemini" ? geminiModel : openrouterModel;
 
   try {
@@ -625,36 +703,72 @@ async function invokeSingleGeminiKey(params: {
       messages.push({ role: "user", content: userContent });
     }
 
-    const reasoningCfg =
-      entry.provider === "openrouter" ? buildOpenRouterReasoningConfig(openrouterModel, thinkingLevel) : undefined;
+    const candidateModels =
+      entry.provider === "openrouter"
+        ? Array.from(new Set([openrouterModel, ...OPENROUTER_GEMINI_FALLBACK_MODELS]))
+        : [openrouterModel];
 
-    const resp = await fetchWithTimeout(
-      url,
-      {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: openrouterModel,
-          temperature,
-          max_tokens: maxTokens,
-          ...(reasoningCfg ? { reasoning: reasoningCfg } : {}),
-          ...(entry.provider === "openrouter" && sessionId ? { user: sessionId } : {}),
-          ...(expectJson ? { response_format: { type: "json_object" } } : {}),
-          messages,
-        }),
-      },
-      timeoutMs
-    );
-    if (!resp.ok) {
-      const errBody = await resp.text().catch(() => "");
-      markKeyFailure(entry.provider, openrouterModel, entry.key, resp.status, errBody);
-      console.warn(`[gemini-pool:${entry.provider}#slot-${entry.slotIndex}] HTTP ${resp.status}: ${errBody.slice(0, 220)}`);
-      return null;
+    const plainMessages =
+      typeof userContent === "string"
+        ? [
+            ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
+            {
+              role: "user",
+              content:
+                cachedCoursePrefix && !prefixAlreadyInUser
+                  ? `${cachedCoursePrefix}\n\n${userContent}`
+                  : userContent,
+            },
+          ]
+        : messages;
+
+    const nowTs = Date.now();
+    for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+      const targetModel = candidateModels[mIdx];
+      const cooledUntil = keyCooldownUntil.get(cooldownKey(entry.provider, targetModel, entry.key)) || 0;
+      if (cooledUntil > nowTs && mIdx + 1 < candidateModels.length) {
+        continue;
+      }
+
+      const reasoningCfg =
+        entry.provider === "openrouter" ? buildOpenRouterReasoningConfig(targetModel, thinkingLevel) : undefined;
+      const effectiveMessages =
+        entry.provider === "openrouter" && useOpenRouterCache && modelSupportsOpenRouterCache(targetModel)
+          ? messages
+          : plainMessages;
+
+      const resp = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: targetModel,
+            ...(modelSupportsTemperature(targetModel) ? { temperature } : {}),
+            max_tokens: maxTokens,
+            ...(reasoningCfg ? { reasoning: reasoningCfg } : {}),
+            ...(entry.provider === "openrouter" && sessionId ? { user: sessionId } : {}),
+            ...(expectJson ? { response_format: { type: "json_object" } } : {}),
+            messages: effectiveMessages,
+          }),
+        },
+        timeoutMs
+      );
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => "");
+        console.warn(`[gemini-pool:${entry.provider}#slot-${entry.slotIndex}:${targetModel}] HTTP ${resp.status}: ${errBody.slice(0, 220)}`);
+        markKeyFailure(entry.provider, targetModel, entry.key, resp.status, errBody);
+        if ((resp.status === 404 || resp.status === 400 || resp.status === 503) && mIdx + 1 < candidateModels.length) {
+          continue;
+        }
+        return null;
+      }
+      markKeySuccess(entry.provider, targetModel, entry.key);
+      const data = await resp.json();
+      const text = String(data?.choices?.[0]?.message?.content || "").trim();
+      if (text) return { text, model: targetModel };
     }
-    markKeySuccess(entry.provider, openrouterModel, entry.key);
-    const data = await resp.json();
-    const text = String(data?.choices?.[0]?.message?.content || "").trim();
-    return text ? { text, model: openrouterModel } : null;
+    return null;
   } catch (err: any) {
     markKeyFailure(entry.provider, activeModel, entry.key, 0, String(err?.message || err));
     console.warn(`[gemini-pool:${entry.provider}#slot-${entry.slotIndex}]`, err?.message || err);
@@ -688,8 +802,8 @@ export async function callSonnet46Json<T = any>(params: {
       cachedCoursePrefix: params.cachedCoursePrefix,
       sessionId: params.sessionId,
       temperature: params.temperature ?? 0.35,
-      maxTokens: Math.min(6144, Math.max(1024, params.maxTokens ?? 4096)),
-      timeoutMs: params.timeoutMs ?? 28000,
+      maxTokens: Math.min(8192, Math.max(1024, params.maxTokens ?? 4096)),
+      timeoutMs: params.timeoutMs ?? 38000,
     });
     if (!raw?.text) continue;
     const parsed = safeParseJsonObject(raw.text);
@@ -721,6 +835,7 @@ export async function callGemini25Json<T = any>(params: {
   sessionId?: string;
   thinkingLevel?: ThinkingLevel;
   responseJsonSchema?: Record<string, unknown>;
+  modelOverride?: string;
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
@@ -730,7 +845,8 @@ export async function callGemini25Json<T = any>(params: {
   if (pool.length === 0) return null;
 
   const geminiModel = resolveDraftGeminiModel("gemini");
-  const openrouterModel = resolveDraftGeminiModel("openrouter");
+  const openrouterModel =
+    (params.modelOverride && params.modelOverride.trim()) || resolveDraftGeminiModel("openrouter");
   const ordered = rotateOrder(pool, geminiCursor, (e) => (e.provider === "gemini" ? geminiModel : openrouterModel));
   geminiCursor = (geminiCursor + 1) % pool.length;
 
@@ -743,6 +859,7 @@ export async function callGemini25Json<T = any>(params: {
       sessionId: params.sessionId,
       thinkingLevel: params.thinkingLevel ?? "LOW",
       responseJsonSchema: params.responseJsonSchema,
+      modelOverride: params.modelOverride,
       temperature: params.temperature ?? 0.1,
       maxTokens: Math.min(8192, Math.max(1024, params.maxTokens ?? 4096)),
       expectJson: true,

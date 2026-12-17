@@ -80,8 +80,8 @@ export function renderLatexExpression(latexRaw: string, isBlock = false): React.
     <span
       className={
         isBlock
-          ? "my-2.5 flex items-center justify-center py-2.5 px-4 rounded-xl bg-[#FAF8F5] dark:bg-zinc-800/80 border border-[#EAE4DC] dark:border-zinc-700 font-serif text-[15px] text-[#18181B] dark:text-zinc-100 shadow-2xs"
-          : "inline-flex items-center px-2 py-0.5 mx-0.5 rounded-lg bg-[#FAF8F5] dark:bg-zinc-800 border border-[#EAE4DC] dark:border-zinc-700 font-serif text-[0.96em] text-[#18181B] dark:text-zinc-100"
+          ? "my-2.5 flex items-center justify-center py-2.5 px-4 rounded-xl bg-background dark:bg-zinc-800/80 border border-border dark:border-zinc-700 font-serif text-[15px] text-[#18181B] dark:text-zinc-100 shadow-2xs"
+          : "inline-flex items-center px-2 py-0.5 mx-0.5 rounded-lg bg-background dark:bg-zinc-800 border border-border dark:border-zinc-700 font-serif text-[0.96em] text-[#18181B] dark:text-zinc-100"
       }
     >
       {parts}
@@ -120,7 +120,7 @@ export function renderRichLineContent(text: string): React.ReactNode {
       return (
         <strong
           key={idx}
-          className="font-semibold text-[#18181B] dark:text-white bg-[#F5F2EB]/90 dark:bg-zinc-800 px-1 py-0.2 rounded"
+          className="font-semibold text-[#18181B] dark:text-white bg-secondary/90 dark:bg-zinc-800 px-1 py-0.2 rounded"
         >
           {token.slice(2, -2)}
         </strong>
@@ -147,8 +147,8 @@ function getSectionMeta(heading: string) {
     return {
       id: "core_concepts",
       badgeLabel: "01 · CORE CONCEPTS",
-      accentColor: "border-[#D96B43] text-[#D96B43]",
-      bgTint: "bg-[#D96B43]/[0.05]",
+      accentColor: "border-primary text-primary",
+      bgTint: "bg-primary/[0.05]",
       icon: BookOpen,
     };
   }
@@ -210,8 +210,8 @@ function getSectionMeta(heading: string) {
     return {
       id: "when_to_use_which",
       badgeLabel: "08 · WHEN TO USE WHICH",
-      accentColor: "border-[#D96B43] text-[#D96B43]",
-      bgTint: "bg-[#D96B43]/[0.05]",
+      accentColor: "border-primary text-primary",
+      bgTint: "bg-primary/[0.05]",
       icon: MapPin,
     };
   }
@@ -236,8 +236,8 @@ function getSectionMeta(heading: string) {
   return {
     id: `sec-${Math.random().toString(36).slice(2, 7)}`,
     badgeLabel: "SECTION CLINIQUE",
-    accentColor: "border-[#D96B43] text-[#D96B43]",
-    bgTint: "bg-[#FAF8F5]",
+    accentColor: "border-primary text-primary",
+    bgTint: "bg-background",
     icon: Layers,
   };
 }
@@ -282,14 +282,14 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
     <div className={`space-y-6 ${className}`}>
       {/* BARRE DE NAVIGATION PAR SECTION COGNITIVE (10 SECTIONS REMNOTE) */}
       {sections.length > 1 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-[#EAE4DC] dark:border-zinc-800 print:hidden no-scrollbar">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-border dark:border-zinc-800 print:hidden no-scrollbar">
           <button
             type="button"
             onClick={() => setSelectedSectionId("all")}
             className={`px-3 py-1.5 rounded-xl text-[11.5px] font-semibold transition-all whitespace-nowrap ${
               selectedSectionId === "all"
-                ? "bg-[#18181B] text-[#FAF8F5] dark:bg-white dark:text-zinc-900 shadow-2xs"
-                : "bg-[#FAF8F5] dark:bg-zinc-800 text-[#52525B] dark:text-zinc-300 border border-[#EAE4DC] dark:border-zinc-700 hover:border-[#D96B43]/50"
+                ? "bg-foreground text-background shadow-2xs"
+                : "bg-background dark:bg-zinc-800 text-[#52525B] dark:text-zinc-300 border border-border dark:border-zinc-700 hover:border-primary/50"
             }`}
           >
             Toutes les sections ({sections.length})
@@ -301,8 +301,8 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
               onClick={() => setSelectedSectionId(sec.id)}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-all whitespace-nowrap ${
                 selectedSectionId === sec.id
-                  ? "bg-[#D96B43] text-white shadow-2xs"
-                  : "bg-white dark:bg-zinc-900 text-[#52525B] dark:text-zinc-400 border border-[#EAE4DC] dark:border-zinc-800 hover:border-[#D96B43]/50"
+                  ? "bg-primary text-primary-foreground shadow-2xs"
+                  : "bg-white dark:bg-zinc-900 text-[#52525B] dark:text-zinc-400 border border-border dark:border-zinc-800 hover:border-primary/50"
               }`}
             >
               {sec.cleanTitle}
@@ -318,11 +318,11 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
           return (
             <section
               key={sec.id}
-              className="rounded-2xl border border-[#EAE4DC] dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-[0_4px_20px_-8px_rgba(24,24,27,0.05)] break-inside-avoid"
+              className="rounded-2xl border border-border dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden shadow-[0_4px_20px_-8px_rgba(24,24,27,0.05)] break-inside-avoid"
             >
               {/* En-tête de la section cognitive */}
               <div
-                className={`px-5 py-3.5 border-b border-[#EAE4DC] dark:border-zinc-800 border-l-4 ${sec.accentColor} ${sec.bgTint} flex items-center justify-between gap-3`}
+                className={`px-5 py-3.5 border-b border-border dark:border-zinc-800 border-l-4 ${sec.accentColor} ${sec.bgTint} flex items-center justify-between gap-3`}
               >
                 <div className="flex items-center gap-2.5">
                   <Icon className="h-4 w-4 shrink-0" />
@@ -330,7 +330,7 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
                     {sec.cleanTitle}
                   </h2>
                 </div>
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/80 dark:bg-zinc-900/80 border border-[#EAE4DC] dark:border-zinc-700 text-[#71717A] hidden sm:inline-block">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white/80 dark:bg-zinc-900/80 border border-border dark:border-zinc-700 text-[#71717A] hidden sm:inline-block">
                   {sec.badgeLabel}
                 </span>
               </div>
@@ -351,9 +351,9 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
                     return (
                       <div
                         key={lIdx}
-                        className="ml-5 sm:ml-7 flex items-start gap-2.5 py-1 pl-3 border-l-2 border-[#EAE4DC] dark:border-zinc-700 text-[14px] sm:text-[14.5px] text-[#27272A] dark:text-zinc-200 leading-[1.7]"
+                        className="ml-5 sm:ml-7 flex items-start gap-2.5 py-1 pl-3 border-l-2 border-border dark:border-zinc-700 text-[14px] sm:text-[14.5px] text-[#27272A] dark:text-zinc-200 leading-[1.7]"
                       >
-                        <span className="font-mono text-[11.5px] font-bold text-[#D96B43] bg-[#D96B43]/10 px-1.5 py-0.2 rounded shrink-0 mt-0.5">
+                        <span className="font-mono text-[11.5px] font-bold text-primary bg-primary/10 px-1.5 py-0.2 rounded shrink-0 mt-0.5">
                           {stepNum}.
                         </span>
                         <div className="flex-1 min-w-0">
@@ -367,9 +367,9 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
                     return (
                       <div
                         key={lIdx}
-                        className="ml-5 sm:ml-7 flex items-start gap-2.5 py-0.5 pl-3 border-l-2 border-[#EAE4DC]/80 dark:border-zinc-800 text-[13.5px] sm:text-[14px] text-[#3F3F46] dark:text-zinc-300 leading-[1.68]"
+                        className="ml-5 sm:ml-7 flex items-start gap-2.5 py-0.5 pl-3 border-l-2 border-border/80 dark:border-zinc-800 text-[13.5px] sm:text-[14px] text-[#3F3F46] dark:text-zinc-300 leading-[1.68]"
                       >
-                        <span className="w-1.5 h-1.5 rounded-full border border-[#D96B43] mt-2 shrink-0" />
+                        <span className="w-1.5 h-1.5 rounded-full border border-primary mt-2 shrink-0" />
                         <div className="flex-1 min-w-0">
                           {renderRichLineContent(cleanLine)}
                         </div>
@@ -382,7 +382,7 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
                       key={lIdx}
                       className="flex items-start gap-2.5 pt-1 text-[14.5px] sm:text-[15px] text-[#18181B] dark:text-zinc-100 leading-[1.72]"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#D96B43] mt-2.5 shrink-0" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-primary mt-2.5 shrink-0" />
                       <div className="flex-1 min-w-0">
                         {renderRichLineContent(cleanLine)}
                       </div>

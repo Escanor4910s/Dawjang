@@ -96,6 +96,7 @@ export const HUB_PUSH_EVENT = "dawjang:notification-pushed";
 export const HUB_UPDATE_EVENT = "dawjang:notification-updated";
 export const HUB_DISMISS_EVENT = "dawjang:notification-dismissed";
 export const HUB_STORE_SYNC_EVENT = "dawjang:notification-store-sync";
+export const HUB_OPEN_DETAIL_EVENT = "dawjang:notification-open-detail";
 
 const recentSignatures = new Map<string, number>();
 
@@ -160,6 +161,62 @@ export function formatRelativeNotificationTime(timestamp?: number, fallback?: st
   });
 }
 
+export function formatFullNotificationDateTime(timestamp?: number, fallback?: string): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return fallback || "Aujourd'hui";
+  const d = new Date(timestamp);
+  const now = new Date();
+  const timeStr = d.toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const isSameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (isSameDay) return `Aujourd'hui à ${timeStr}`;
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate();
+  if (isYesterday) return `Hier à ${timeStr}`;
+
+  const dateStr = d.toLocaleDateString("fr-FR", {
+    day: "numeric",
+    month: "short",
+    year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
+  });
+  return `${dateStr} à ${timeStr}`;
+}
+
+export async function copyNotificationText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function openNotificationDetail(notif: DawJangNotification) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(HUB_OPEN_DETAIL_EVENT, { detail: notif }));
+}
+
 function migrateLegacyIfNeeded(): DawJangNotification[] {
   try {
     const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
@@ -205,14 +262,14 @@ export function readStoredNotifications(): DawJangNotification[] {
     const welcome: DawJangNotification[] = [
       {
         id: "dawjang-welcome-hub",
-        title: "Centre d'activité DawJang actif",
+        title: "Bienvenue dans DawJang",
         message:
-          "Vos synthèses, examens blancs, rappels de flashcards et paliers LV. apparaissent ici en temps réel.",
+          "Vos synthèses, examens blancs et rappels de révision apparaîtront ici dès qu'ils seront prêts.",
         category: "system",
         tone: "info",
         createdAt: "Aujourd'hui",
         timestamp: Date.now(),
-        read: false,
+        read: true,
       },
     ];
     localStorage.setItem(HUB_STORAGE_KEY, JSON.stringify(welcome));
@@ -310,10 +367,17 @@ export function emitAppNotification(opts: NotifyOptions): string {
     source: opts.source,
   };
 
-  // 1. Archive dans le Centre de notifications (cloche)
+  // 1. Archive dans le Centre de notifications (cloche) avec pliage intelligent des doublons récents (< 5 min)
   if (!opts.skipCenter && tone !== "loading") {
     const current = readStoredNotifications();
-    const withoutDup = current.filter((n) => n.id !== id);
+    const withoutDup = current.filter((n) => {
+      if (n.id === id) return false;
+      const sameContent =
+        n.title.trim() === item.title &&
+        n.message.trim() === item.message &&
+        Math.abs(now - (n.timestamp || 0)) < 5 * 60 * 1000;
+      return !sameContent;
+    });
     writeStoredNotifications([item, ...withoutDup]);
   }
 
