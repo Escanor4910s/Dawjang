@@ -264,11 +264,11 @@ export const EcgMonitor = ({
       {/* Header bar */}
       <div className="flex items-center justify-between border-b border-white/5 pb-3">
         <div className="flex items-center gap-2">
-          <Activity className={`h-4.5 w-4.5 ${themeColors.text} ${status !== "stable" && "animate-pulse"}`} />
+          <Activity className={`h-4 w-4 ${themeColors.text} ${status !== "stable" && "animate-pulse"}`} />
           <span className="text-[10px] font-extrabold uppercase tracking-widest text-muted-foreground/80">Moniteur de Réanimation</span>
         </div>
         <div className="flex items-center gap-1.5">
-          <div className={`h-2 w-2 rounded-full ${pulse ? "scale-125 bg-rose-500" : "bg-muted-foreground/45"} transition-all duration-75`} />
+          <div className={`h-2 w-2 rounded-full ${pulse ? "scale-125 bg-rose-500" : "bg-muted-foreground/45"} transition-[transform,background-color] duration-75`} />
           <span className="text-[9px] font-extrabold uppercase tracking-widest text-muted-foreground/60">SYS ACTIVE</span>
         </div>
       </div>
@@ -289,7 +289,7 @@ export const EcgMonitor = ({
       </div>
 
       {/* Hospital constant grid readout */}
-      <div className="grid grid-cols-4 gap-3 pt-1">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 pt-1">
         {/* Heart Rate */}
         <div className="bg-[#0c111d] p-3 rounded-2xl border border-white/5 flex flex-col items-center justify-center relative overflow-hidden group">
           <div className="absolute top-1 left-2 flex items-center gap-1">

@@ -123,8 +123,8 @@ describe("Sprint 2 — Fiabilité Docimologique, Modèles 2026 & Constructeur Un
     const src = files.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
     expect(src).toContain("useFileReader");
     expect(src).not.toContain("extractTextFromUploadedFile");
-    expect(src).toContain("getCourseGenerationMemory");
-    expect(src).toContain("recordCourseGenerationMemory");
+    expect(src).toContain("segmentCourseV2");
+    expect(src).toContain("generateQcmV2");
     expect(src).toContain("sliceCourseSafely");
     expect(src).toContain("persistSeriesToCloud");
     expect(src).toContain("QCM_FORMAT_CATALOG");

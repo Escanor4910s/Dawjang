@@ -5,7 +5,34 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-const Sheet = SheetPrimitive.Root
+const Sheet = ({
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof SheetPrimitive.Root>) => {
+  const evictBackgroundFocus = React.useCallback(() => {
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('[data-sheet="true"],[role="dialog"]')) {
+      active.blur();
+    }
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!props.open) return;
+    evictBackgroundFocus();
+  }, [props.open, evictBackgroundFocus]);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) evictBackgroundFocus();
+      onOpenChange?.(nextOpen);
+    },
+    [evictBackgroundFocus, onOpenChange]
+  );
+
+  return <SheetPrimitive.Root {...props} onOpenChange={handleOpenChange} />;
+};
+Sheet.displayName = "Sheet"
 
 const SheetTrigger = SheetPrimitive.Trigger
 

@@ -1,5 +1,6 @@
 import type { EditorSummaryItem } from "@/components/synthesis/EditorView";
 import { DOCTRINE_LABELS } from "@/config/doctrineConfig";
+import { isCompiledSummaryDocument } from "@/lib/summaryCompilerClient";
 import { filterOutTombstoned, unTombstoneEntity } from "@/lib/syncEngine";
 
 export const LOCAL_SUMMARIES_KEY = "hippocampus_clean_summaries_v2";
@@ -36,6 +37,10 @@ export function getLocalSummaries(): EditorSummaryItem[] {
             wordCount: Number(item.wordCount) || 100,
             doctrineLabel: String(item.doctrineLabel || DOCTRINE_LABELS.objectives_verbatim),
             htmlContent: String(item.htmlContent || item.content || ""),
+            courseId: typeof item.courseId === "string" ? item.courseId : undefined,
+            remDocument: isCompiledSummaryDocument(item.remDocument)
+              ? item.remDocument
+              : undefined,
           });
         }
       } catch {

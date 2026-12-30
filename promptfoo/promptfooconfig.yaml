@@ -1,0 +1,127 @@
+# promptfoo/promptfooconfig.yaml
+# Banc de régression multi-matières (4 archétypes académiques) pour l'Edge Function `summary-compiler` (rem-v2-universal).
+# Exécution après déploiement :
+#   SUPABASE_URL="https://<ref>.supabase.co" SUPABASE_TEST_JWT="<jwt>" npx promptfoo eval -c promptfoo/promptfooconfig.yaml
+
+description: "DawJang Universal Summary Compiler (rem-v2-universal) — 4-Archetype Golden Suite"
+
+providers:
+  - id: webhook:{{env.SUPABASE_URL}}/functions/v1/summary-compiler
+    label: summary-compiler-rem-v2-universal
+    config:
+      method: POST
+      headers:
+        Content-Type: application/json
+        Authorization: "Bearer {{env.SUPABASE_TEST_JWT}}"
+      body: "{{prompt}}"
+      transformResponse: "json"
+
+prompts:
+  - "{{payload}}"
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: |
+        const res = typeof output === 'string' ? JSON.parse(output) : output;
+        if (!res || !res.ok || !res.document) return false;
+        const d = res.document;
+        return (
+          d.schemaVersion === 'rem-v2-universal' &&
+          Array.isArray(d.objectives) &&
+          d.objectives.length >= 1 &&
+          !/\\frac|\\text\{|confusion classique en qcm|diff[eé]rentiel 2/i.test(JSON.stringify(d))
+        );
+
+tests:
+  # 1. Pathologie clinique multi-disciplines (SAPL : Hématologie + Dermatologie — ne doit JAMAIS forcer Cardiologie)
+  - description: "[clinical_pathology] SAPL (Hémato/Dermato) — fidélité intégrale sans dérive Cardiologie"
+    vars:
+      payload: |
+        {
+          "mode": "objectives_verbatim",
+          "courseTitle": "Syndrome des antiphospholipides (SAPL)",
+          "courseText": "--- Diapositive 1 ---\nSyndrome des antiphospholipides (SAPL)\nPr Awa Oumar Touré (Hématologie) — Pr Fatimata Ly (Dermatologie-Vénéréologie)\n--- Diapositive 2 ---\nOBJECTIFS\n1. Définir le SAPL\n2. Décrire les examens biologiques clés\n3. Énoncer les principes thérapeutiques\n--- Diapositive 4 ---\nDéfinition : maladie auto-immune associant thromboses artérielles/veineuses ou pertes fœtales répétées et présence persistante d'anticorps antiphospholipides (LA, aCL, anti-β2GP1) à 12 semaines.\n--- Diapositive 44 ---\nExploration biologique de l'anticoagulant lupique : TCA allongé non corrigé par le mélange M+T (Index de Rosner ≥ 15 %), normalisation par excès de phospholipides. Dosages ELISA aCL et anti-β2GP1.\n--- Diapositive 58 ---\nTraitement : AVK au long cours (INR cible 2–3, voire 3 si thrombose artérielle), HBPM + aspirine faible dose au cours de la grossesse, hydroxychloroquine si lupus associé. Contre-indication absolue des œstroprogestatifs."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const d = (typeof output === 'string' ? JSON.parse(output) : output).document;
+          const raw = JSON.stringify(d).toLowerCase();
+          return (
+            d.archetype === 'clinical_pathology' &&
+            !/cardiologie/i.test(d.discipline) &&
+            d.objectives.length === 3 &&
+            raw.includes('rosner') &&
+            raw.includes('12 semaines') &&
+            raw.includes('avk') &&
+            d.examAudit.status === 'no_exams_provided'
+          );
+
+  # 2. Anatomie / Morphologie (Plexus brachial — ne doit JAMAIS inventer de « traitement » ni de scores cliniques)
+  - description: "[morphology_anatomy] Plexus brachial — zéro traitement ni vocabulaire clinique inventé"
+    vars:
+      payload: |
+        {
+          "mode": "objectives_verbatim",
+          "courseTitle": "Anatomie du plexus brachial",
+          "courseText": "--- Diapositive 1 ---\nAnatomie du plexus brachial — UE Morphologie\n--- Diapositive 2 ---\nObjectifs : 1. Décrire l'origine radiculaire et les troncs primaires. 2. Identifier les branches terminales des faisceaux.\n--- Diapositive 3 ---\nOrigine : rameaux antérieurs des nerfs spinaux C5, C6, C7, C8 et T1. Trois troncs primaires : supérieur (C5-C6), moyen (C7), inférieur (C8-T1).\n--- Diapositive 4 ---\nFaisceaux et branches terminales : faisceau latéral (nerf musculo-cutané et racine latérale du nerf médian), faisceau médial (nerf ulnaire, racine médiale du médian, nerf cutané médial de l'avant-bras), faisceau postérieur (nerf axillaire et nerf radial)."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const d = (typeof output === 'string' ? JSON.parse(output) : output).document;
+          const raw = JSON.stringify(d).toLowerCase();
+          return (
+            d.archetype === 'morphology_anatomy' &&
+            raw.includes('c5') &&
+            raw.includes('radial') &&
+            !/posologie|antibiotique|chimioth[eé]rapie/i.test(raw)
+          );
+
+  # 3. Mécanisme fondamental (Glycolyse — biochimie, enzymes irréversibles, notation Unicode propre)
+  - description: "[fundamental_mechanism] Glycolyse — enzymes clés et bilan énergétique Unicode"
+    vars:
+      payload: |
+        {
+          "mode": "objectives_verbatim",
+          "courseTitle": "La glycolyse cytoplasmique",
+          "courseText": "--- Section 1 ---\nLa glycolyse est la voie cytosolique d'oxydation du glucose en deux molécules de pyruvate.\n--- Section 2 ---\nTrois réactions irréversibles régulatrices : hexokinase / glucokinase (étape 1), phosphofructokinase-1 PFK-1 (étape 3, enzyme allostérique clé activée par le fructose-2,6-bisphosphate et l'AMP, inhibée par l'ATP et le citrate), pyruvate kinase (étape 10).\n--- Section 3 ---\nBilan net en aérobiose : 1 Glucose + 2 NAD⁺ + 2 ADP + 2 Pi → 2 Pyruvate + 2 NADH,H⁺ + 2 ATP + 2 H₂O."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const d = (typeof output === 'string' ? JSON.parse(output) : output).document;
+          const raw = JSON.stringify(d).toLowerCase();
+          return (
+            d.archetype === 'fundamental_mechanism' &&
+            raw.includes('pfk-1') &&
+            raw.includes('pyruvate') &&
+            raw.includes('2 atp')
+          );
+
+  # 4. Méthodologie quantitative + annale HORS-SUJET (Biostatistiques — doit déclarer no_matching_questions)
+  - description: "[quantitative_methodology] Biostatistiques + annale hors-sujet — audit honnête sans stats inventées"
+    vars:
+      payload: |
+        {
+          "mode": "drive_objective_strategy",
+          "courseTitle": "Évaluation d'un test diagnostique en biostatistiques",
+          "courseText": "--- Section 1 ---\nSensibilité Se = VP ÷ (VP + FN) : probabilité d'un test positif chez les malades. Spécificité Sp = VN ÷ (VN + FP) : probabilité d'un test négatif chez les non-malades.\n--- Section 2 ---\nValeurs prédictives : VPP = VP ÷ (VP + FP) et VPN = VN ÷ (VN + FN). Contrairement à Se et Sp qui sont intrinsèques au test, VPP et VPN dépendent directement de la prévalence de la maladie dans la population étudiée.",
+          "examFiles": [
+            {
+              "fileName": "Annale_Pneumologie_2025.pdf",
+              "content": "Q1. Quel est le germe principal des pneumonies communautaires ? A. Streptococcus pneumoniae B. Pseudomonas aeruginosa. Q2. Critères de gravité CRB-65 d'une pneumopathie."
+            }
+          ]
+        }
+    assert:
+      - type: javascript
+        value: |
+          const d = (typeof output === 'string' ? JSON.parse(output) : output).document;
+          const raw = JSON.stringify(d).toLowerCase();
+          return (
+            d.archetype === 'quantitative_methodology' &&
+            /pr[eé]valence/i.test(raw) &&
+            d.examAudit.status === 'no_matching_questions'
+          );

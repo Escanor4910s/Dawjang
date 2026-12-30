@@ -67,6 +67,9 @@ export function ObjectifEditor({
         </Badge>
       </div>
       <textarea
+        id="objectif-editor-input"
+        name="objectivesInput"
+        aria-label="Objectifs pédagogiques"
         value={input}
         onChange={(e) => handleChange(e.target.value)}
         rows={Math.max(5, Math.min(10, count + 1))}

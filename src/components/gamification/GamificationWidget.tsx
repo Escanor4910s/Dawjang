@@ -1,107 +1,129 @@
 // src/components/gamification/GamificationWidget.tsx
-import React, { useState, useEffect } from "react";
+// Widget de progression réel (zéro donnée codée en dur) :
+// - Vraie matrice 28 jours issue de studyEngine.ts
+// - Compteur 48 distinctions réelles ouvrant le vrai Panthéon
+// - Barre d'XP GPU (scaleX) + compteurs fluides <NumberFlow> + lastXpGain en direct
+
+import React, { useMemo, useEffect, useState } from "react";
+import NumberFlow from "@number-flow/react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronRight, Flame, ShieldCheck, Sparkles, User } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import {
-  Flame,
-  ChevronRight,
-  ShieldCheck,
-  Trophy,
-  User,
-  Sparkles,
-} from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { useGamification } from "@/hooks/useGamification";
-import {
-  BadgeDisplay,
-  getStoredQuestBadges,
-} from "./BadgeDisplay";
+import { BadgeDisplayModal } from "@/components/gamification/BadgeDisplay";
+import { MOTION_SPRINGS } from "@/gamification/tokens";
+import { STUDENT_AVATAR_STORAGE_KEY } from "@/lib/studentProfile";
 import { cn } from "@/lib/utils";
 
-const DAYS_HEADER = ["L", "M", "M", "J", "V", "S", "D"];
+const WEEKDAY_LETTERS = ["D", "L", "M", "M", "J", "V", "S"] as const;
 
-const REGULARITY_WEEKS = [
-  [2, 3, 1, 4, 3, 2, 1],
-  [3, 4, 2, 3, 4, 3, 2],
-  [2, 3, 4, 4, 3, 2, 3],
-  [4, 3, 4, 2, 4, 3, 4],
-];
+function buildRollingWeekdayHeaders(today: Date = new Date()): string[] {
+  const start = new Date(today);
+  start.setDate(today.getDate() - 27);
+  const startDow = start.getDay();
+  return Array.from({ length: 7 }, (_, idx) => WEEKDAY_LETTERS[(startDow + idx) % 7]);
+}
+
+function readAvatarSafe(): string | null {
+  try {
+    return typeof localStorage !== "undefined"
+      ? localStorage.getItem(STUDENT_AVATAR_STORAGE_KEY)
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export function GamificationWidget() {
-  const { stats, progress, lastXpGain } = useGamification();
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(
-    localStorage.getItem("hippocampus_user_avatar_url")
-  );
-  const [inspectOpen, setInspectOpen] = useState(false);
-  const [unlockedCount, setUnlockedCount] = useState<number>(
-    () => getStoredQuestBadges().filter((b) => b.unlocked).length
-  );
+  const {
+    stats,
+    progress,
+    lastXpGain,
+    unlockedBadges,
+    totalBadgesCount,
+    activityMatrix28d,
+    activePercent28d,
+    xpRemainingToLevelUp,
+  } = useGamification();
+
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(readAvatarSafe);
+  const [pantheonOpen, setPantheonOpen] = useState(false);
+  const weekdayHeaders = useMemo(() => buildRollingWeekdayHeaders(), []);
 
   useEffect(() => {
-    const syncAvatarAndBadges = () => {
-      setAvatarUrl(localStorage.getItem("hippocampus_user_avatar_url"));
-      setUnlockedCount(getStoredQuestBadges().filter((b) => b.unlocked).length);
+    let mounted = true;
+    const syncAvatar = () => {
+      if (mounted) setAvatarUrl(readAvatarSafe());
     };
 
     supabase.auth.getUser().then(({ data }) => {
+      if (!mounted) return;
       const metaPhoto =
         data?.user?.user_metadata?.avatar_url ||
         data?.user?.user_metadata?.picture ||
         null;
-      if (metaPhoto && !localStorage.getItem("hippocampus_user_avatar_url")) {
+      if (metaPhoto && !readAvatarSafe()) {
         setAvatarUrl(metaPhoto);
-        localStorage.setItem("hippocampus_user_avatar_url", metaPhoto);
+        try {
+          localStorage.setItem(STUDENT_AVATAR_STORAGE_KEY, metaPhoto);
+        } catch {
+          // Ignore quota
+        }
       }
     });
 
-    window.addEventListener("hippocampus-profile-updated", syncAvatarAndBadges);
-    window.addEventListener("hippocampus-stats-updated", syncAvatarAndBadges);
-    window.addEventListener("hippocampus-badges-updated", syncAvatarAndBadges);
+    window.addEventListener("hippocampus-profile-updated", syncAvatar);
     return () => {
-      window.removeEventListener("hippocampus-profile-updated", syncAvatarAndBadges);
-      window.removeEventListener("hippocampus-stats-updated", syncAvatarAndBadges);
-      window.removeEventListener("hippocampus-badges-updated", syncAvatarAndBadges);
+      mounted = false;
+      window.removeEventListener("hippocampus-profile-updated", syncAvatar);
     };
   }, []);
 
   return (
     <>
-      <div className="group rounded-2xl border border-border/85 bg-card p-5 space-y-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] transition-all duration-200 hover:border-foreground/25">
-        {/* Indicateur du dernier gain d'XP en direct */}
-        {lastXpGain && (
-          <div className="rounded-xl border border-primary/40 bg-primary/10 px-3.5 py-2.5 flex items-center justify-between gap-2 animate-in fade-in duration-200">
-            <div className="flex items-center gap-2 min-w-0">
-              <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="text-[12px] font-medium text-foreground truncate">
-                {lastXpGain.reason}
+      <div className="group space-y-5 rounded-2xl border border-border/85 bg-card p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] transition-colors duration-200 hover:border-foreground/25">
+        {/* Dernier gain XP en direct */}
+        <AnimatePresence>
+          {lastXpGain && (
+            <motion.div
+              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={MOTION_SPRINGS.snappy}
+              className="flex items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/10 px-3.5 py-2.5"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <Sparkles
+                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
+                <span className="truncate text-[12px] font-medium text-foreground">
+                  {lastXpGain.reason}
+                </span>
+              </div>
+              <span className="shrink-0 font-mono text-[11.5px] font-bold text-primary tabular-nums">
+                +<NumberFlow locales="fr-FR" value={lastXpGain.amount} /> XP
               </span>
-            </div>
-            <span className="font-mono text-[11.5px] font-bold text-primary shrink-0">
-              +{lastXpGain.amount} XP
-            </span>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {/* 1. EN-TÊTE : PHOTO UPLOADÉE + LV. DYNAMIQUE */}
+        {/* 1. En-tête : Avatar + Grade dynamique + Série */}
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex min-w-0 items-center gap-3.5">
             <div className="relative h-12 w-12 shrink-0">
               {avatarUrl ? (
                 <img
                   src={avatarUrl}
                   alt="Avatar utilisateur"
-                  className="h-12 w-12 rounded-2xl object-cover border border-border shadow-sm"
+                  className="h-12 w-12 rounded-2xl border border-border object-cover shadow-sm"
                 />
               ) : (
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/35 bg-primary/12 text-primary shadow-sm">
-                  <User className="h-5 w-5" />
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/35 bg-primary/10 text-primary shadow-sm">
+                  <User className="h-5 w-5" aria-hidden="true" />
                 </div>
               )}
-              <span className="absolute -top-1.5 -right-2 rounded-full bg-secondary border border-border px-1.5 py-[1px] font-mono text-[9px] font-bold text-foreground shadow-sm">
+              <span className="absolute -right-2 -top-1.5 rounded-full border border-border bg-secondary px-1.5 py-[1px] font-mono text-[9px] font-bold text-foreground shadow-sm tabular-nums">
                 LV.{stats.level}
               </span>
               {stats.isPremium && (
@@ -112,89 +134,93 @@ export function GamificationWidget() {
             </div>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono text-[11.5px] font-bold text-primary">
-                  LV. {stats.level}
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11.5px] font-bold text-primary tabular-nums">
+                  LV.{stats.level}
                 </span>
-                <span className="text-border">•</span>
-                <h3 className="text-[14px] font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+                <h3 className="truncate text-[14px] font-semibold text-foreground transition-colors group-hover:text-primary">
                   {stats.rankTitle}
                 </h3>
               </div>
-              <p className="text-[11.5px] text-muted-foreground mt-0.5 truncate">
+              <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
                 Prochain palier dans{" "}
-                <strong className="font-mono text-foreground">
-                  {Math.max(0, stats.nextLevelXp - stats.xp).toLocaleString("fr-FR")} XP
+                <strong className="font-mono text-foreground tabular-nums">
+                  <NumberFlow locales="fr-FR" value={xpRemainingToLevelUp} /> XP
                 </strong>
               </p>
             </div>
           </div>
 
-          <span className="inline-flex items-center gap-1 rounded-xl bg-secondary/80 border border-border/70 px-2.5 py-1 font-mono text-[11.5px] font-semibold text-foreground shrink-0">
-            <Flame className="h-3.5 w-3.5 text-primary" />
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-border/70 bg-secondary/80 px-2.5 py-1 font-mono text-[11.5px] font-semibold text-foreground tabular-nums">
+            <Flame className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             {stats.streak} j
           </span>
         </div>
 
-        {/* 2. BARRE D'EXPÉRIENCE TEMPS RÉEL */}
+        {/* 2. Barre d'XP temps réel (transform scaleX GPU) */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11.5px] font-mono">
+          <div className="flex items-center justify-between font-mono text-[11.5px]">
             <span className="text-muted-foreground">
-              Expérience LV. {stats.level}
+              Expérience LV.{stats.level}
             </span>
             <span className="font-semibold text-foreground tabular-nums">
-              {stats.xp.toLocaleString("fr-FR")} /{" "}
+              <NumberFlow locales="fr-FR" value={stats.xp} /> /{" "}
               {stats.nextLevelXp.toLocaleString("fr-FR")} XP ({progress}%)
             </span>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-secondary overflow-hidden">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-secondary">
             <div
-              className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${progress}%` }}
+              className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-500 ease-out"
+              style={{
+                transform: `scaleX(${Math.max(0.02, Math.min(1, progress / 100))})`,
+              }}
             />
           </div>
-          <div className="flex items-center justify-between text-[10.5px] font-mono text-muted-foreground pt-0.5">
+          <div className="flex items-center justify-between pt-0.5 font-mono text-[10.5px] text-muted-foreground">
             <span>XP totaux cumulés</span>
-            <span className="text-foreground font-semibold">
-              {stats.totalXp.toLocaleString("fr-FR")} XP
+            <span className="font-semibold text-foreground tabular-nums">
+              <NumberFlow locales="fr-FR" value={stats.totalXp} /> XP
             </span>
           </div>
         </div>
 
-        {/* 3. CANVAS DE RÉGULARITÉ (MATRICE COMPACTE 7 JOURS x 4 SEMAINES) */}
-        <div className="rounded-xl border border-border/75 bg-background/50 p-3.5 space-y-2.5">
+        {/* 3. Vraie matrice de régularité sur 28 jours glissants */}
+        <div className="space-y-2.5 rounded-xl border border-border/75 bg-background/50 p-3.5">
           <div className="flex items-center justify-between text-[11.5px]">
             <span className="font-semibold text-foreground">
-              Canvas de régularité (28j)
+              Régularité réelle (28 j)
             </span>
-            <span className="font-mono text-[11px] text-primary font-semibold">
-              96% actif
+            <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">
+              {activePercent28d}% actif
             </span>
           </div>
 
           <div className="grid grid-cols-7 gap-1.5 text-center font-mono text-[10px] text-muted-foreground">
-            {DAYS_HEADER.map((d, i) => (
+            {weekdayHeaders.map((d, i) => (
               <span key={i}>{d}</span>
             ))}
           </div>
 
-          <div className="space-y-1.5">
-            {REGULARITY_WEEKS.map((week, wIdx) => (
+          <div
+            className="space-y-1.5"
+            aria-label={`Activité quotidienne des 28 derniers jours : ${activePercent28d} % de jours actifs`}
+          >
+            {activityMatrix28d.map((week, wIdx) => (
               <div key={wIdx} className="grid grid-cols-7 gap-1.5">
                 {week.map((intensity, dIdx) => (
                   <div
                     key={dIdx}
                     className={cn(
-                      "h-5 w-full rounded-[5px] transition-all duration-150 hover:scale-105",
+                      "h-5 w-full rounded-[5px] transition-transform duration-150 hover:scale-105",
                       intensity === 0
-                        ? "bg-secondary border border-border/50"
+                        ? "border border-border/50 bg-secondary"
                         : intensity === 1
                         ? "bg-primary/25"
                         : intensity === 2
                         ? "bg-primary/50"
                         : intensity === 3
                         ? "bg-primary/75"
-                        : "bg-primary shadow-[0_1px_4px_rgba(201,100,66,0.25)]"
+                        : "bg-primary shadow-[0_1px_4px_rgba(40,190,128,0.28)]"
                     )}
                   />
                 ))}
@@ -203,34 +229,34 @@ export function GamificationWidget() {
           </div>
         </div>
 
-        {/* 4. BOUTON QUÊTES & MÉDAILLES */}
-        <div className="pt-1 flex items-center justify-between gap-2">
+        {/* 4. Accès direct au Panthéon complet (48 distinctions réelles) */}
+        <div className="flex items-center justify-between gap-2 pt-1">
           <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            <span>{unlockedCount} / 30 médailles débloquées</span>
+            <ShieldCheck
+              className="h-3.5 w-3.5 text-primary"
+              aria-hidden="true"
+            />
+            <span className="tabular-nums">
+              {unlockedBadges.length} / {totalBadgesCount} distinctions
+            </span>
           </div>
 
           <button
             type="button"
-            onClick={() => setInspectOpen(true)}
-            className="inline-flex items-center gap-1 text-[12px] font-semibold text-primary hover:underline"
+            onClick={() => setPantheonOpen(true)}
+            className="inline-flex items-center gap-1 rounded text-[12px] font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span>Quêtes & Badges</span>
-            <ChevronRight className="h-3.5 w-3.5" />
+            <span>Panthéon et Badges</span>
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <Dialog open={inspectOpen} onOpenChange={setInspectOpen}>
-        <DialogContent className="sm:max-w-[900px] max-h-[88vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="font-serif text-2xl font-normal">
-              Système de Paliers LV., Quêtes & Médailles
-            </DialogTitle>
-          </DialogHeader>
-          <BadgeDisplay />
-        </DialogContent>
-      </Dialog>
+      <BadgeDisplayModal
+        isOpen={pantheonOpen}
+        onClose={() => setPantheonOpen(false)}
+        initialSection="distinctions"
+      />
     </>
   );
 }

@@ -1,28 +1,7 @@
 // src/pages/Subscription.tsx
-// Cockpit d'abonnement 100 % basé sur la vérité serveur Supabase :
-// - profiles (plan, plan_expires_at, credits)
-// - public.payments (historique réel + confirmation Realtime/polling sur ?checkout=success&ref=...)
-// - RPC public.cancel_user_subscription(p_user_id)
-// Zéro simulation localStorage, zéro fausse facture, zéro champ carte bancaire.
-
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import {
-  AlertTriangle,
-  ArrowRight,
-  Calendar,
-  Check,
-  CheckCircle2,
-  Clock,
-  Download,
-  Loader2,
-  Receipt,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  XCircle,
-  Zap,
-} from "lucide-react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Loader2, MoreHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,20 +12,27 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  PlanTierIconBadge,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   resolveUserPlanBadge,
   syncUserProfileWithBackend,
   type PlanBadgeTier,
 } from "@/components/UserAvatar";
 import { ChariowCheckoutModal } from "@/components/checkout/ChariowCheckoutModal";
+import { openOfficialReceipt } from "@/components/subscription/receiptGenerator";
 import {
   CREDIT_PACK_OFFER,
   PRICING_CATALOG,
-  PRICING_PLAN_CARDS,
   computeSemesterSavings,
   formatPlanDisplayName,
   formatXof,
   getMaxSemesterDiscountPercent,
+  isPaidSku,
   type PaidSku,
 } from "@/config/pricingCatalog";
 import { supabase } from "@/integrations/supabase/client";
@@ -80,7 +66,80 @@ interface ServerProfileSubscription {
   displayName: string;
 }
 
-function formatDateFr(iso?: string | null): string {
+interface CleanPlanSpec {
+  code: "gratuit" | "taoiste" | "napoleon";
+  tier: PlanBadgeTier;
+  rank: number;
+  name: string;
+  subtitle: string;
+  monthlySku: "gratuit" | PaidSku;
+  semesterSku: "gratuit" | PaidSku;
+  recommended?: boolean;
+  staticFeatures: string[];
+}
+
+const PLAN_SPECS: CleanPlanSpec[] = [
+  {
+    code: "gratuit",
+    tier: "STD",
+    rank: 0,
+    name: "Initié",
+    subtitle: "Pour découvrir l'atelier sans engagement.",
+    monthlySku: "gratuit",
+    semesterSku: "gratuit",
+    staticFeatures: [
+      "5 QCM IA et 1 synthèse par jour",
+      "Import unitaire de cours",
+      "Constructeur manuel de QCM",
+      "Suivi de progression",
+    ],
+  },
+  {
+    code: "taoiste",
+    tier: "PRO",
+    rank: 1,
+    name: "Taoïste",
+    subtitle: "Tout le nécessaire pour réussir le semestre.",
+    monthlySku: "taoiste_monthly",
+    semesterSku: "taoiste_semester",
+    recommended: true,
+    staticFeatures: [
+      "QCM IA sur les 6 formats officiels",
+      "Flashcards FSRS, Examen, ECOS et Duels",
+      "Synthèses par objectifs et Professeur MOR",
+    ],
+  },
+  {
+    code: "napoleon",
+    tier: "MAJOR",
+    rank: 2,
+    name: "Napoléon",
+    subtitle: "Puissance maximale pour les concours et l'Internat.",
+    monthlySku: "napoleon_monthly",
+    semesterSku: "napoleon_semester",
+    staticFeatures: [
+      "Priorité moteur IA avancé et examens blancs",
+      "Audit d'annales intensif et OCR multi-pages",
+      "Toutes les capacités Taoïste incluses",
+    ],
+  },
+];
+
+const TIER_RANK: Record<PlanBadgeTier, number> = { STD: 0, PRO: 1, MAJOR: 2 };
+const STALE_PENDING_MS = 60 * 60 * 1000;
+
+function formatDateLong(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("fr-FR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function formatDateShort(iso?: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
@@ -91,70 +150,45 @@ function formatDateFr(iso?: string | null): string {
   });
 }
 
-function formatDateTimeFr(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("fr-FR", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function isStalePending(row: PaymentRecord): boolean {
+  if (row.status !== "pending") return false;
+  const ms = new Date(row.created_at).getTime();
+  return !Number.isNaN(ms) && Date.now() - ms > STALE_PENDING_MS;
 }
 
-function getPaymentStatusMeta(status: string): {
-  label: string;
-  className: string;
-} {
-  switch (status) {
-    case "completed":
-      return {
-        label: "Confirmé",
-        className:
-          "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
-      };
-    case "pending":
-      return {
-        label: "En attente",
-        className:
-          "border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300",
-      };
-    case "refunded":
-      return {
-        label: "Remboursé",
-        className:
-          "border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300",
-      };
-    case "cancelled":
-      return {
-        label: "Annulé",
-        className: "border-border bg-secondary text-muted-foreground",
-      };
-    default:
-      return {
-        label: "Échoué",
-        className:
-          "border-destructive/35 bg-destructive/10 text-destructive",
-      };
+function getStatusIndicator(row: PaymentRecord): { label: string; dotClass: string } {
+  if (isStalePending(row)) {
+    return { label: "Non finalisé", dotClass: "bg-muted-foreground/40" };
   }
-}
-
-function formatCycleLabel(cycle?: string | null): string {
-  if (cycle === "semester") return "Semestriel (180 j)";
-  if (cycle === "monthly") return "Mensuel (30 j)";
-  if (cycle === "yearly") return "Longue durée";
-  if (cycle === "one_time") return "Recharge ponctuelle";
-  return cycle || "—";
+  switch (row.status) {
+    case "completed":
+      return { label: "Payé", dotClass: "bg-emerald-500" };
+    case "pending":
+      return { label: "En cours", dotClass: "bg-amber-500" };
+    case "refunded":
+      return { label: "Remboursé", dotClass: "bg-sky-500" };
+    case "cancelled":
+      return { label: "Annulé", dotClass: "bg-muted-foreground/50" };
+    default:
+      return { label: "Échoué", dotClass: "bg-destructive" };
+  }
 }
 
 export default function Subscription() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const returnPath =
+    location.pathname === "/my-plan" ? "/my-plan" : "/subscription";
   const checkoutStateParam = searchParams.get("checkout");
   const checkoutRefParam = searchParams.get("ref");
+
+  const [activeTab, setActiveTab] = useState<"plans" | "billing">("plans");
+  const [billingCycle, setBillingCycle] = useState<"monthly" | "semester">(
+    "semester"
+  );
+  const [showStaleAttempts, setShowStaleAttempts] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
@@ -168,16 +202,12 @@ export default function Subscription() {
   });
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
 
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "semester">(
-    "semester"
-  );
   const [selectedSku, setSelectedSku] = useState<PaidSku | null>(null);
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
 
-  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
-  const [isCancelling, setIsCancelling] = useState(false);
+  const [downgradeDialogOpen, setDowngradeDialogOpen] = useState(false);
+  const [isDowngrading, setIsDowngrading] = useState(false);
 
-  // Suivi temps réel du retour Chariow (?checkout=success&ref=...)
   const [trackedPayment, setTrackedPayment] = useState<PaymentRecord | null>(
     null
   );
@@ -204,7 +234,6 @@ export default function Subscription() {
           displayName: "Étudiant DawJang",
         });
         setPayments([]);
-        setLoading(false);
         return;
       }
 
@@ -214,7 +243,9 @@ export default function Subscription() {
       const [{ data: profileRow }, { data: paymentRows }] = await Promise.all([
         supabase
           .from("profiles")
-          .select("plan, plan_expires_at, plan_updated_at, credits, first_name, name")
+          .select(
+            "plan, plan_expires_at, plan_updated_at, credits, first_name, name"
+          )
           .eq("id", user.id)
           .maybeSingle(),
         untypedTable("payments")
@@ -226,7 +257,7 @@ export default function Subscription() {
           .limit(30),
       ]);
 
-      const nextProfile: ServerProfileSubscription = {
+      setServerProfile({
         plan: profileRow?.plan || "gratuit",
         plan_expires_at: profileRow?.plan_expires_at ?? null,
         plan_updated_at: profileRow?.plan_updated_at ?? null,
@@ -236,20 +267,20 @@ export default function Subscription() {
           profileRow?.name ||
           user.email?.split("@")[0] ||
           "Étudiant DawJang",
-      };
+      });
 
-      setServerProfile(nextProfile);
       const list = Array.isArray(paymentRows)
         ? (paymentRows as PaymentRecord[])
         : [];
       setPayments(list);
 
       if (checkoutRefParam) {
-        const matched = list.find((p) => p.checkout_ref === checkoutRefParam) ?? null;
+        const matched =
+          list.find((p) => p.checkout_ref === checkoutRefParam) ?? null;
         if (matched) setTrackedPayment(matched);
       }
 
-      await syncUserProfileWithBackend();
+      void syncUserProfileWithBackend();
     } catch (err) {
       console.error("Erreur chargement souscription:", err);
     } finally {
@@ -261,7 +292,22 @@ export default function Subscription() {
     void loadSubscriptionData();
   }, [loadSubscriptionData]);
 
-  // Notification unique dès confirmation serveur d'un paiement suivi par ?checkout=success&ref=...
+  // Ouvre automatiquement le modal si retour depuis /auth?next=/subscription&sku=...
+  useEffect(() => {
+    if (loading || !userId) return;
+    const skuParam = searchParams.get("sku");
+    if (!skuParam || !isPaidSku(skuParam)) return;
+
+    if (skuParam.endsWith("_monthly")) setBillingCycle("monthly");
+    if (skuParam.endsWith("_semester")) setBillingCycle("semester");
+    setSelectedSku(skuParam);
+    setCheckoutModalOpen(true);
+
+    const next = new URLSearchParams(searchParams);
+    next.delete("sku");
+    setSearchParams(next, { replace: true });
+  }, [loading, userId, searchParams, setSearchParams]);
+
   const handleTrackedPaymentUpdate = useCallback(
     async (record: PaymentRecord) => {
       setTrackedPayment(record);
@@ -275,8 +321,8 @@ export default function Subscription() {
         await loadSubscriptionData();
         window.dispatchEvent(new CustomEvent("hippocampus_plan_updated"));
         notify.success(
-          "Paiement confirmé par Chariow",
-          `${formatPlanDisplayName(record.plan_code)} activé sur votre compte.`
+          "Paiement confirmé",
+          `${formatPlanDisplayName(record.plan_code)} est actif sur votre compte.`
         );
       } else if (
         record.status === "failed" ||
@@ -289,7 +335,7 @@ export default function Subscription() {
     [loadSubscriptionData]
   );
 
-  // Écoute Supabase Realtime + polling de secours toutes les 3s pendant 45s sur ?checkout=success&ref=...
+  // Realtime + polling de secours sur ?checkout=success&ref=...
   useEffect(() => {
     if (checkoutStateParam !== "success" || !checkoutRefParam || !userId) {
       return;
@@ -311,7 +357,11 @@ export default function Subscription() {
       if (cancelled || !data) return false;
       const row = data as PaymentRecord;
       await handleTrackedPaymentUpdate(row);
-      return row.status === "completed" || row.status === "failed" || row.status === "cancelled";
+      return (
+        row.status === "completed" ||
+        row.status === "failed" ||
+        row.status === "cancelled"
+      );
     };
 
     void fetchRefStatus();
@@ -328,9 +378,7 @@ export default function Subscription() {
         },
         (payload) => {
           const updated = payload.new as PaymentRecord;
-          if (updated) {
-            void handleTrackedPaymentUpdate(updated);
-          }
+          if (updated) void handleTrackedPaymentUpdate(updated);
         }
       )
       .subscribe();
@@ -357,7 +405,12 @@ export default function Subscription() {
       window.clearInterval(intervalId);
       void supabase.removeChannel(channel);
     };
-  }, [checkoutStateParam, checkoutRefParam, userId, handleTrackedPaymentUpdate]);
+  }, [
+    checkoutStateParam,
+    checkoutRefParam,
+    userId,
+    handleTrackedPaymentUpdate,
+  ]);
 
   const badge = useMemo(
     () =>
@@ -369,12 +422,15 @@ export default function Subscription() {
     [serverProfile.plan, serverProfile.plan_expires_at]
   );
 
+  const isPaidActive = badge.tier !== "STD";
+  const currentRank = TIER_RANK[badge.tier];
+
   const daysRemaining = useMemo(() => {
-    if (badge.tier === "STD" || !serverProfile.plan_expires_at) return 0;
+    if (!isPaidActive || !serverProfile.plan_expires_at) return 0;
     const diff =
       new Date(serverProfile.plan_expires_at).getTime() - Date.now();
     return diff > 0 ? Math.ceil(diff / 86_400_000) : 0;
-  }, [badge.tier, serverProfile.plan_expires_at]);
+  }, [isPaidActive, serverProfile.plan_expires_at]);
 
   const activePlanLabel = useMemo(() => {
     if (badge.tier === "MAJOR") return "Plan Napoléon";
@@ -382,204 +438,700 @@ export default function Subscription() {
     return "Plan Initié";
   }, [badge.tier]);
 
-  const isExpiredPaidPlan = useMemo(() => {
-    if (!serverProfile.plan_expires_at) return false;
-    const ms = new Date(serverProfile.plan_expires_at).getTime();
-    return !Number.isNaN(ms) && ms <= Date.now();
-  }, [serverProfile.plan_expires_at]);
+  // Seuls les essais pending expirés (> 60 min) sont masqués par défaut ; les annulations explicites restent visibles
+  const visibleDefaultPayments = useMemo(
+    () => payments.filter((p) => !isStalePending(p)),
+    [payments]
+  );
+
+  const hiddenStaleCount = payments.length - visibleDefaultPayments.length;
+  const displayedPayments = showStaleAttempts
+    ? payments
+    : visibleDefaultPayments;
 
   const handleOpenCheckout = (sku: PaidSku) => {
     if (!userId) {
-      navigate(`/auth?next=/subscription&sku=${encodeURIComponent(sku)}`);
+      navigate(
+        `/auth?next=${encodeURIComponent(returnPath)}&sku=${encodeURIComponent(sku)}`
+      );
       return;
     }
     setSelectedSku(sku);
     setCheckoutModalOpen(true);
   };
 
-  const handleConfirmCancelSubscription = async () => {
+  const handleConfirmDowngrade = async () => {
     if (!userId) return;
-    setIsCancelling(true);
+    setIsDowngrading(true);
     try {
       const { error } = await supabase.rpc("cancel_user_subscription" as never, {
         p_user_id: userId,
       } as never);
+      if (error) throw error;
 
-      if (error) {
-        throw error;
-      }
-
-      setCancelDialogOpen(false);
+      setDowngradeDialogOpen(false);
       await loadSubscriptionData();
       window.dispatchEvent(new CustomEvent("hippocampus_plan_updated"));
       notify.info(
-        "Abonnement résilié",
-        "Votre compte est repassé sur le Plan Initié (STD). Vos cours, synthèses et QCM restent intégralement conservés."
+        "Retour au Plan Initié",
+        "Vos cours, synthèses et QCM restent intégralement conservés."
       );
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Impossible de résilier l'abonnement pour le moment.";
-      notify.error("Erreur lors de la résiliation", message);
+      const msg =
+        err instanceof Error ? err.message : "Impossible de modifier le plan.";
+      notify.error("Action interrompue", msg);
     } finally {
-      setIsCancelling(false);
+      setIsDowngrading(false);
     }
   };
 
-  const handleDownloadOfficialReceipt = (payment: PaymentRecord) => {
-    if (payment.status !== "completed") return;
-
-    const amountPaid = payment.paid_amount_xof ?? payment.expected_amount_xof ?? payment.amount ?? 0;
-    const reference =
-      payment.provider_transaction_id || payment.checkout_ref || payment.id;
-
-    const lines = [
-      "==========================================================",
-      "              REÇU OFFICIEL — DAWJANG STUDIO              ",
-      "==========================================================",
-      `Statut vérifié serveur : CONFIRMÉ (PAYÉ)`,
-      `Référence Chariow      : ${payment.provider_transaction_id || "—"}`,
-      `Référence commande     : ${payment.checkout_ref || payment.id}`,
-      `Date de validation     : ${formatDateTimeFr(payment.completed_at || payment.created_at)}`,
-      `Titulaire              : ${serverProfile.displayName} (${userEmail || "—"})`,
-      `Formule                : ${formatPlanDisplayName(payment.plan_code)} (${formatCycleLabel(payment.billing_cycle)})`,
-      `Durée créditée         : ${payment.duration_days ? `${payment.duration_days} jours` : "Recharge ponctuelle"}`,
-      `Crédits IA attribués   : +${(payment.credits_granted ?? 0).toLocaleString("fr-FR")} crédits`,
-      `Montant réglé          : ${formatXof(amountPaid)}`,
-      `Passerelle             : Chariow (vérifié HMAC-SHA256 & API)`,
-      "==========================================================",
-    ].join("\n");
-
-    const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `recu-dawjang-${reference.replace(/[^a-zA-Z0-9_-]/g, "")}.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
-
+  const handleOpenReceipt = (payment: PaymentRecord) => {
+    const res = openOfficialReceipt(payment, {
+      displayName: serverProfile.displayName,
+      email: userEmail,
+    });
+    if (!res) return;
     notify.success(
-      "Reçu officiel téléchargé",
-      `Justificatif de la transaction ${reference} enregistré.`
-    ); }; const dismissCheckoutBanner = () => { const next = new URLSearchParams(searchParams); next.delete("checkout"); next.delete("ref"); setSearchParams(next, { replace: true }); setTrackedPayment(null); }; return ( <div className="max-w-6xl mx-auto space-y-9 pb-20 text-foreground"> {/* En-tête éditorial */} <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 border-b border-border dark:border-white/10 pb-6"> <div className="space-y-1.5"> <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.13em] text-primary"> <Sparkles className="h-3.5 w-3.5" /> <span>SOUSCRIPTION & FACTURATION VÉRIFIÉE SERVEUR</span> </div> <h1 className="font-serif text-3xl sm:text-4xl font-normal tracking-tight"> Mon abonnement DawJang </h1> <p className="text-[14px] text-muted-foreground max-w-2xl"> Statut synchronisé en temps réel avec Supabase et Chariow. Aucune donnée de carte bancaire n'est stockée sur DawJang. </p> </div> <div className="inline-flex items-center rounded-xl border dark:border-white/12 bg-card p-1 self-start lg:self-end"> <button type="button" onClick={() => setBillingCycle("monthly")} className={cn( "rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold transition-all", billingCycle === "monthly" ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground" )} > Mensuel (30 j) </button> <button type="button" onClick={() => setBillingCycle("semester")} className={cn( "rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold transition-all flex items-center gap-1.5", billingCycle === "semester" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground" )} > <span>Semestriel (180 j)</span> <span className="rounded bg-black/15 px-1.5 py-0.5 font-mono text-[10px] tabular-nums"> -{maxDiscount}% </span> </button> </div> </header> {/* Bannière de retour Chariow (?checkout=success&ref=... ou ?checkout=cancelled) */} {checkoutStateParam === "success" && checkoutRefParam && ( <section aria-live="polite" className={cn( "rounded-2xl border p-5 sm:p-6 transition-all", trackedPayment?.status === "completed" ? "border-emerald-500/40 bg-emerald-500/[0.06]" : trackedPayment?.status === "failed" || trackedPayment?.status === "cancelled" ? "border-destructive/35 bg-destructive/[0.06]" : "border-primary/35 bg-primary/[0.05]" )} > <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"> <div className="flex items-start gap-3.5"> {trackedPayment?.status === "completed" ? ( <CheckCircle2 className="h-6 w-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" /> ) : trackedPayment?.status === "failed" || trackedPayment?.status === "cancelled" ? ( <XCircle className="h-6 w-6 text-destructive shrink-0 mt-0.5" /> ) : ( <Loader2 className="h-6 w-6 text-primary animate-spin shrink-0 mt-0.5" /> )} <div className="space-y-1"> <div className="flex items-center gap-2 flex-wrap"> <h2 className="font-serif text-xl font-normal"> {trackedPayment?.status === "completed" ? "Paiement confirmé par Chariow" : trackedPayment?.status === "failed" || trackedPayment?.status === "cancelled" ? "Paiement non finalisé" : "Validation serveur en cours…"} </h2> <span className="font-mono text-[11px] rounded-md border bg-background/80 px-2 py-0.5"> {checkoutRefParam} </span> </div> <p className="text-[13px] text-muted-foreground leading-relaxed"> {trackedPayment?.status === "completed" ? `Votre formule ${formatPlanDisplayName(trackedPayment.plan_code)} est activée en base de données. Vous pouvez télécharger votre reçu officiel.`
-                    : trackedPayment?.status === "failed" || trackedPayment?.status === "cancelled" ? "Cette transaction n'a pas été confirmée par Chariow. Aucun abonnement n'a été activé." : pollTimedOut ? "La confirmation Chariow prend quelques secondes supplémentaires. Cliquez sur « Actualiser » dès réception de votre SMS/e-mail Chariow." : "Nous attendons la confirmation cryptographique du webhook Chariow avant d'activer vos droits et d'émettre votre reçu officiel."} </p> </div> </div> <div className="flex items-center gap-2 shrink-0"> {trackedPayment?.status === "completed" ? ( <Button type="button" size="sm" onClick={() => handleDownloadOfficialReceipt(trackedPayment)} className="rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground gap-1.5" > <Download className="h-3.5 w-3.5" /> <span>Télécharger le reçu</span> </Button> ) : ( <Button type="button" size="sm" variant="outline" disabled={isPollingRef && !pollTimedOut} onClick={() => void loadSubscriptionData()} className="rounded-xl gap-1.5" > <RefreshCw className="h-3.5 w-3.5" /> <span>Actualiser</span> </Button> )} <Button type="button" size="sm" variant="ghost" onClick={dismissCheckoutBanner} className="rounded-xl" > Fermer </Button> </div> </div> </section> )} {checkoutStateParam === "cancelled" && ( <section className="rounded-2xl border border-border dark:border-white/12 bg-card px-5 py-4 flex items-center justify-between gap-4"> <p className="text-[13px] text-muted-foreground"> Paiement annulé sur Chariow — aucun montant n'a été débité de votre compte. </p> <Button type="button" size="sm" variant="ghost" onClick={dismissCheckoutBanner} > Fermer </Button> </section> )} {/* Cockpit statut serveur actuel */} <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch"> <div className="lg:col-span-7 rounded-2xl border dark:border-white/12 p-6 flex flex-col justify-between space-y-6"> <div className="flex flex-wrap items-start justify-between gap-4 border-b dark:border-white/10 pb-5"> <div className="flex items-center gap-3.5"> <PlanTierIconBadge tier={badge.tier} size="lg" /> <div> <div className="flex items-center gap-2 flex-wrap"> <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-primary"> EMBLÈME ACTIF · {badge.tier} </span> <span className={cn( "rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase", badge.tier !== "STD" ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400" : isExpiredPaidPlan ? "border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300" : "border-border bg-secondary text-muted-foreground" )} > {badge.tier !== "STD" ? "Actif" : isExpiredPaidPlan ? "Expiré" : "Gratuit"} </span> </div> <h2 className="font-serif text-2xl sm:text-3xl font-normal mt-0.5"> {loading ? "Chargement…" : activePlanLabel} </h2> </div> </div> <Button type="button" variant="ghost" size="sm" onClick={() => void loadSubscriptionData()} className="rounded-xl text-[12px] gap-1.5 text-muted-foreground" > <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> <span>Synchroniser</span> </Button> </div> <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5"> <div className="rounded-xl border dark:border-white/10 bg-background dark:bg-white/[0.02] p-4 space-y-1"> <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground flex items-center gap-1.5"> <Calendar className="h-3.5 w-3.5 text-primary" /> Échéance serveur </span> <span className="font-mono text-[17px] font-semibold tabular-nums block"> {badge.tier !== "STD" && serverProfile.plan_expires_at ? formatDateFr(serverProfile.plan_expires_at) : "Aucune"} </span> <span className="text-[11.5px] block"> {badge.tier !== "STD" ? "Validé par Supabase" : "Plan découverte gratuit"} </span> </div> <div className="rounded-xl border dark:border-white/10 dark:bg-white/[0.02] p-4 space-y-1"> <span className="font-mono text-[10px] uppercase tracking-wider flex items-center gap-1.5"> <Clock className="h-3.5 w-3.5 text-primary" /> Validité restante </span> <span className="font-mono text-[17px] font-semibold tabular-nums block"> {daysRemaining} {daysRemaining > 1 ? "jours" : "jour"} </span> <span className="text-[11.5px] block"> Calculé depuis plan_expires_at </span> </div> <div className="rounded-xl border border-primary/30 bg-primary/[0.05] p-4 space-y-1"> <span className="font-mono text-[10px] uppercase tracking-wider text-primary font-semibold flex items-center gap-1.5"> <Zap className="h-3.5 w-3.5" /> Solde Crédits IA </span> <span className="font-mono text-[17px] font-semibold tabular-nums block"> {serverProfile.credits.toLocaleString("fr-FR")} crédits </span> <span className="text-[11.5px] block"> Solde réel en base </span> </div> </div> </div> {/* Panneau droit : Sécurité Chariow, Recharge rapide & Résiliation */} <div className="lg:col-span-5 rounded-2xl border dark:border-white/12 p-6 flex flex-col justify-between space-y-5"> <div className="space-y-3.5"> <div className="flex items-center gap-2.5"> <ShieldCheck className="h-5 w-5 text-primary" /> <h3 className="font-serif text-xl font-normal"> Passerelle Chariow & Contrôle </h3> </div> <p className="text-[13px] text-muted-foreground leading-relaxed"> Chaque souscription ou recharge est encaissée sur Chariow (Wave, Orange Money, Free Money, Carte) puis activée automatiquement par webhook signé. </p> <div className="rounded-xl border dark:border-white/10 dark:bg-white/[0.02] p-3.5 flex items-center justify-between gap-3"> <div> <span className="font-mono text-[10px] uppercase tracking-wider font-semibold block"> RECHARGE RAPIDE </span> <span className="text-[13px] font-semibold block"> {CREDIT_PACK_OFFER.name} </span> <span className="font-mono text-[11.5px] tabular-nums"> {formatXof(CREDIT_PACK_OFFER.amountXof)} · +{CREDIT_PACK_OFFER.creditsGranted} crédits </span> </div> <Button type="button" size="sm" variant="outline" onClick={() => handleOpenCheckout(CREDIT_PACK_OFFER.sku as PaidSku)} className="rounded-xl shrink-0" > Recharger </Button> </div> </div> <div className="pt-4 border-t dark:border-white/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5"> <Button type="button" variant="outline" size="sm" onClick={() => navigate("/tarifs")} className="rounded-xl text-[12.5px]" > Comparer sur /tarifs </Button> {badge.tier !== "STD" ? ( <Button type="button" variant="outline" size="sm" onClick={() => setCancelDialogOpen(true)} className="rounded-xl text-[12.5px] border-destructive/40 text-destructive hover:bg-destructive/10 gap-1.5" > <XCircle className="h-3.5 w-3.5" /> <span>Résilier mon abonnement</span> </Button> ) : ( <span className="font-mono text-[11px] text-right"> Aucun engagement actif </span> )} </div> </div> </section> {/* Choix / Prolongation des 3 plans depuis le catalogue unique */} <section className="space-y-4"> <div> <h2 className="font-serif text-2xl font-normal"> Souscrire, évoluer ou prolonger ma période </h2> <p className="text-[13px] text-muted-foreground"> Renouveler le même palier prolonge votre échéance actuelle. Passer au palier supérieur active immédiatement le nouveau forfait. </p> </div> <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch"> {PRICING_PLAN_CARDS.map((card) => { const sku = billingCycle === "monthly" ? card.monthlySku : card.semesterSku; const offer = PRICING_CATALOG[sku]; const isCurrent = badge.tier === (card.tier as PlanBadgeTier); const savings = card.planCode === "taoiste" || card.planCode === "napoleon" ? computeSemesterSavings(card.planCode) : null; return ( <div key={card.planCode} className={cn( "rounded-2xl border p-6 flex flex-col justify-between space-y-5", card.imperialDark ? "bg-[#141312] text-[#FAF8F5] border-white/15" : card.featured ? "bg-card border-primary" : "bg-card dark:border-white/10" )} > <div className="space-y-4"> <div className="flex items-start justify-between gap-2"> <div className="flex items-center gap-3"> <PlanTierIconBadge tier={card.tier} size="md" /> <div> <span className={cn( "font-mono text-[9.5px] font-semibold uppercase tracking-wider block", card.imperialDark ? "text-amber-300" : "text-primary" )} > {card.badgeTag} </span> <h3 className="font-serif text-2xl font-normal"> {card.name} </h3> </div> </div> {isCurrent && ( <span className={cn( "rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase", card.imperialDark ? "border-amber-300/40 bg-amber-300/15 text-amber-300" : "border-primary/35 bg-primary/12 text-primary" )} > Actuel </span> )} </div> <div className={cn( "pt-3 border-t space-y-1.5", card.imperialDark ? "border-white/10" : "border-border dark:border-white/10" )} > <div className="flex items-baseline gap-2"> <span className="font-mono text-2xl sm:text-3xl font-semibold tabular-nums"> {formatXof(offer.amountXof)} </span> <span className={cn( "font-mono text-[11px]", card.imperialDark ? "text-white/60" : "text-muted-foreground" )} > {offer.amountXof === 0 ? "· gratuit" : billingCycle === "monthly" ? "/ 30 j" : "/ 180 j"} </span> </div> {billingCycle === "semester" && savings ? ( <p className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 tabular-nums"> -{savings.discountPercent}% · Économie{" "} {formatXof(savings.savedXof)} · +{offer.creditsGranted.toLocaleString("fr-FR")} cr. </p> ) : ( <p className={cn( "font-mono text-[11px] tabular-nums", card.imperialDark ? "text-white/60" : "text-muted-foreground" )} > {offer.creditsGranted > 0 ? `+${offer.creditsGranted.toLocaleString("fr-FR")} crédits IA`
-                          : "Quotas découverte quotidiens"} </p> )} </div> <ul className={cn( "space-y-2 pt-3 border-t text-[12.5px]", card.imperialDark ? "border-white/10" : "border-border dark:border-white/10" )} > {card.perks.slice(0, 4).map((perk) => ( <li key={perk} className="flex items-start gap-2"> <Check className={cn( "h-3.5 w-3.5 shrink-0 mt-0.5", card.imperialDark ? "text-amber-300" : "text-primary" )} /> <span>{perk}</span> </li> ))} </ul> </div> {card.planCode === "gratuit" ? ( <Button type="button" variant="outline" disabled={isCurrent} onClick={() => setCancelDialogOpen(true)} className="w-full h-10 rounded-xl text-[13px] font-semibold" > {isCurrent ? "Formule actuelle (Gratuite)" : "Revenir au Plan Initié"} </Button> ) : ( <Button type="button" onClick={() => handleOpenCheckout(sku as PaidSku)} className={cn( "w-full h-10 rounded-xl text-[13px] font-semibold gap-2", card.imperialDark ? "bg-primary hover:bg-primary text-primary-foreground" : "bg-foreground text-background dark:bg-background dark:hover: text-primary-foreground" )} > <span> {isCurrent ? `Prolonger ${card.name}`
-                        : `Payer via Chariow`}
-                    </span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      res.mode === "print" ? "Reçu prêt" : "Reçu enregistré",
+      `Référence ${res.reference}`
+    );
+  };
 
-      {/* Historique réel des transactions public.payments */}
-      <section className="rounded-2xl border border-border dark:border-white/12 bg-card overflow-hidden">
-        <div className="p-5 sm:p-6 border-b border-border dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <Receipt className="h-4 w-4 text-primary" />
-            <h2 className="font-serif text-xl font-normal">
-              Historique réel des transactions
-            </h2>
+  const dismissCheckoutBanner = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("checkout");
+    next.delete("ref");
+    setSearchParams(next, { replace: true });
+    setTrackedPayment(null);
+  };
+
+  return (
+    <div className="max-w-[980px] mx-auto px-2 sm:px-4 pb-24 text-foreground">
+      {/* 1. LIGNE DE STATUT ARCHITECTURALE */}
+      <header className="pt-2 pb-7 border-b border-border flex flex-col gap-6">
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="font-display text-[26px] sm:text-[30px] font-semibold tracking-tight leading-none">
+            Abonnement
+          </h1>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Options de facturation"
+                className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52 rounded-lg p-1">
+              <DropdownMenuItem
+                onClick={() => void loadSubscriptionData()}
+                className="cursor-pointer rounded-md text-[13px]"
+              >
+                Actualiser le statut
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => navigate("/refund")}
+                className="cursor-pointer rounded-md text-[13px]"
+              >
+                Politique de remboursement
+              </DropdownMenuItem>
+              {isPaidActive && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setDowngradeDialogOpen(true)}
+                    className="cursor-pointer rounded-md text-[13px] text-destructive focus:text-destructive"
+                  >
+                    Revenir au Plan Initié
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-8">
+          <div className="space-y-1 min-w-0">
+            <span className="text-[11px] sm:text-[12px] text-muted-foreground block truncate">
+              Formule actuelle
+            </span>
+            {loading ? (
+              <div className="h-5 w-24 sm:w-36 rounded bg-secondary animate-pulse" />
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+                <span className="text-[13px] sm:text-[15px] font-semibold tracking-tight truncate">
+                  {activePlanLabel}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] sm:text-[12px] text-muted-foreground">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      isPaidActive ? "bg-emerald-500" : "bg-muted-foreground/40"
+                    )}
+                  />
+                  {isPaidActive ? "Actif" : "Gratuit"}
+                </span>
+              </div>
+            )}
           </div>
-          <span className="font-mono text-[11px] text-muted-foreground">
-            Les reçus officiels sont débloqués uniquement après confirmation
-            serveur (`completed`) </span> </div> {payments.length === 0 ? ( <div className="p-10 text-center space-y-2"> <p className="text-[14px] font-medium text-foreground"> Aucune transaction enregistrée pour ce compte. </p> <p className="text-[12.5px] text-muted-foreground"> Vos futurs paiements Chariow (confirmés ou en attente) apparaîtront ici automatiquement. </p> </div> ) : ( <div className="overflow-x-auto"> <table className="w-full text-left border-collapse text-[13px]"> <thead> <tr className="border-b border-border dark:border-white/10 bg-background dark:bg-white/[0.02] font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground"> <th className="py-3 px-5">Référence / Date</th> <th className="py-3 px-4">Formule</th> <th className="py-3 px-4">Droits</th> <th className="py-3 px-4">Montant</th> <th className="py-3 px-4">Statut</th> <th className="py-3 px-5 text-right">Reçu officiel</th> </tr> </thead> <tbody className="divide-y divide-border dark:divide-white/8"> {payments.map((row) => { const statusMeta = getPaymentStatusMeta(row.status); const displayedAmount = row.paid_amount_xof ?? row.expected_amount_xof ?? row.amount ?? 0; const refLabel = row.provider_transaction_id || row.checkout_ref || row.id.slice(0, 12); return ( <tr key={row.id} className="hover:bg-background/60 dark:hover:bg-white/[0.02] transition-colors" > <td className="py-3.5 px-5"> <span className="font-mono text-[12px] font-semibold block truncate max-w-[190px]"> {refLabel} </span> <span className="text-[11.5px] text-muted-foreground"> {formatDateTimeFr(row.completed_at || row.created_at)} </span> </td> <td className="py-3.5 px-4"> <span className="font-medium block"> {formatPlanDisplayName(row.plan_code)} </span> <span className="font-mono text-[11px] text-muted-foreground"> {formatCycleLabel(row.billing_cycle)} </span> </td> <td className="py-3.5 px-4 font-mono text-[12px] tabular-nums"> {row.duration_days ? `${row.duration_days} j` : "—"}
-                        {row.credits_granted
-                          ? ` · +${row.credits_granted.toLocaleString("fr-FR")} cr.`
-                          : ""}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono font-semibold tabular-nums">
-                        {formatXof(displayedAmount)}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold",
-                            statusMeta.className
-                          )}
-                        >
-                          {statusMeta.label}
+
+          <div className="space-y-1 min-w-0">
+            <span className="text-[11px] sm:text-[12px] text-muted-foreground block truncate">
+              Échéance
+            </span>
+            {loading ? (
+              <div className="h-5 w-24 sm:w-40 rounded bg-secondary animate-pulse" />
+            ) : (
+              <p className="text-[13px] sm:text-[15px] font-medium tabular-nums">
+                {isPaidActive ? (
+                  <>
+                    {formatDateLong(serverProfile.plan_expires_at)}{" "}
+                    <span className="text-[11.5px] sm:text-[12.5px] text-muted-foreground font-normal">
+                      ({daysRemaining} j)
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground font-normal">
+                    Illimité
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-[12px] text-muted-foreground block">
+              Crédits IA
+            </span>
+            {loading ? (
+              <div className="h-5 w-28 rounded bg-secondary animate-pulse" />
+            ) : (
+              <div className="flex items-baseline gap-3">
+                <span className="text-[15px] font-semibold font-mono tabular-nums">
+                  {serverProfile.credits.toLocaleString("fr-FR")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenCheckout(CREDIT_PACK_OFFER.sku as PaidSku)
+                  }
+                  className="text-[12.5px] font-medium text-primary hover:underline underline-offset-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                >
+                  Recharger
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* 2. BANNIÈRE DISCRÈTE DE RETOUR CHARIOW */}
+      {checkoutStateParam === "success" && checkoutRefParam && (
+        <div
+          aria-live="polite"
+          className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-border bg-secondary/40 px-4 py-3 text-[13px]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {trackedPayment?.status === "completed" ? (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0"
+              />
+            ) : trackedPayment?.status === "failed" ||
+              trackedPayment?.status === "cancelled" ? (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-destructive shrink-0"
+              />
+            ) : (
+              <Loader2
+                aria-hidden="true"
+                className="h-3.5 w-3.5 text-primary animate-spin shrink-0"
+              />
+            )}
+            <p className="text-foreground truncate">
+              {trackedPayment?.status === "completed"
+                ? `Paiement confirmé — ${formatPlanDisplayName(trackedPayment.plan_code)} activé.`
+                : trackedPayment?.status === "failed" ||
+                  trackedPayment?.status === "cancelled"
+                ? "Le règlement n'a pas été finalisé."
+                : pollTimedOut
+                ? "Confirmation en attente de l'opérateur — actualisez dans un instant."
+                : "Vérification de votre règlement auprès de Chariow…"}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {trackedPayment?.status === "completed" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => handleOpenReceipt(trackedPayment)}
+                className="h-9 sm:h-8 rounded-md px-3 text-[12px]"
+              >
+                Reçu PDF
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isPollingRef && !pollTimedOut}
+                onClick={() => void loadSubscriptionData()}
+                className="h-9 sm:h-8 rounded-md px-3 text-[12px]"
+              >
+                Actualiser
+              </Button>
+            )}
+            <button
+              type="button"
+              aria-label="Fermer"
+              onClick={dismissCheckoutBanner}
+              className="inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {checkoutStateParam === "cancelled" && (
+        <div className="mt-6 flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3 text-[13px] text-muted-foreground">
+          <span>Paiement annulé — aucun montant n'a été débité.</span>
+          <button
+            type="button"
+            onClick={dismissCheckoutBanner}
+            className="text-foreground hover:underline underline-offset-4 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+          >
+            Fermer
+          </button>
+        </div>
+      )}
+
+      {/* 3. ONGLETS SOULIGNÉS (FORMULES | FACTURATION) */}
+      <div className="mt-6 border-b border-border flex flex-wrap items-center justify-between gap-4">
+        <div
+          role="tablist"
+          aria-label="Sections abonnement"
+          className="flex items-center gap-6 -mb-px"
+        >
+          <button
+            id="tab-plans"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "plans"}
+            aria-controls="panel-plans"
+            onClick={() => setActiveTab("plans")}
+            className={cn(
+              "min-h-[44px] sm:min-h-0 pb-3 pt-1 text-[13.5px] font-medium border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeTab === "plans"
+                ? "border-foreground text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Formules
+          </button>
+          <button
+            id="tab-billing"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "billing"}
+            aria-controls="panel-billing"
+            onClick={() => setActiveTab("billing")}
+            className={cn(
+              "min-h-[44px] sm:min-h-0 pb-3 pt-1 text-[13.5px] font-medium border-b-2 transition-colors inline-flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              activeTab === "billing"
+                ? "border-foreground text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <span>Facturation</span>
+            {visibleDefaultPayments.length > 0 && (
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {visibleDefaultPayments.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {activeTab === "plans" && (
+          <div
+            role="tablist"
+            aria-label="Cycle de facturation"
+            className="inline-flex items-center rounded-md bg-secondary/70 p-0.5 mb-2 text-[12px]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingCycle === "monthly"}
+              onClick={() => setBillingCycle("monthly")}
+              className={cn(
+                "min-h-[36px] sm:min-h-0 rounded-[5px] px-3 py-1.5 sm:px-2.5 sm:py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                billingCycle === "monthly"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Mensuel
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingCycle === "semester"}
+              onClick={() => setBillingCycle("semester")}
+              className={cn(
+                "min-h-[36px] sm:min-h-0 rounded-[5px] px-3 py-1.5 sm:px-2.5 sm:py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                billingCycle === "semester"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Semestriel{" "}
+              <span className="text-primary font-mono text-[11px] ml-0.5">
+                -{maxDiscount}%
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 4A. ONGLET FORMULES — GRILLE ARCHITECTURALE UNIFIÉE */}
+      {activeTab === "plans" && (
+        <div
+          id="panel-plans"
+          role="tabpanel"
+          aria-labelledby="tab-plans"
+          className="pt-8 space-y-8"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-3 rounded-xl border border-border bg-card divide-y lg:divide-y-0 lg:divide-x divide-border overflow-hidden">
+            {PLAN_SPECS.map((plan) => {
+              const sku =
+                billingCycle === "monthly" ? plan.monthlySku : plan.semesterSku;
+              const offer = PRICING_CATALOG[sku];
+              const isFree = offer.amountXof === 0;
+              const isCurrent = Boolean(userId) && badge.tier === plan.tier;
+              const isIncludedInHigher =
+                Boolean(userId) && !isFree && currentRank > plan.rank;
+              const savings =
+                plan.code === "taoiste" || plan.code === "napoleon"
+                  ? computeSemesterSavings(plan.code)
+                  : null;
+
+              const dynamicCreditLine =
+                !isFree && offer.creditsGranted > 0
+                  ? `${offer.creditsGranted.toLocaleString("fr-FR")} crédits IA inclus (${
+                      billingCycle === "monthly" ? "mensuel" : "semestriel"
+                    })`
+                  : null;
+
+              const features = dynamicCreditLine
+                ? [dynamicCreditLine, ...plan.staticFeatures]
+                : plan.staticFeatures;
+
+              let ctaLabel = `Choisir ${plan.name}`;
+              if (isFree) {
+                ctaLabel = isCurrent ? "Formule actuelle" : "Inclus";
+              } else if (isCurrent) {
+                ctaLabel = `Prolonger (+${offer.durationDays} j)`;
+              } else if (isIncludedInHigher) {
+                ctaLabel = "Inclus dans Napoléon";
+              } else if (isPaidActive && plan.rank > currentRank) {
+                ctaLabel = `Passer à ${plan.name}`;
+              }
+
+              return (
+                <section
+                  key={plan.code}
+                  className={cn(
+                    "p-6 sm:p-7 flex flex-col",
+                    plan.recommended && "order-first lg:order-none bg-secondary/35"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-[17px] font-semibold tracking-tight">
+                      {plan.name}
+                    </h2>
+                    {isCurrent && (
+                      <span className="text-[11.5px] font-medium text-muted-foreground">
+                        Actuel
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-2 text-[13px] text-muted-foreground leading-relaxed min-h-[38px]">
+                    {plan.subtitle}
+                  </p>
+
+                  <div className="mt-5">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-[30px] font-semibold tracking-tight font-mono tabular-nums leading-none">
+                        {isFree ? "0" : offer.amountXof.toLocaleString("fr-FR")}
+                      </span>
+                      <span className="text-[13px] text-muted-foreground font-mono">
+                        FCFA
+                      </span>
+                      {!isFree && (
+                        <span className="text-[12.5px] text-muted-foreground ml-0.5">
+                          / {billingCycle === "monthly" ? "mois" : "6 mois"}
                         </span>
-                      </td>
-                      <td className="py-3.5 px-5 text-right">
+                      )}
+                    </div>
+
+                    <p className="mt-1.5 text-[12px] text-muted-foreground tabular-nums min-h-[18px]">
+                      {isFree
+                        ? "Gratuit sans carte bancaire"
+                        : billingCycle === "semester" && savings
+                        ? `Soit ${formatXof(savings.monthlyEquivalentXof)}/mois, économie de ${formatXof(savings.savedXof)}`
+                        : `Paiement unique pour ${offer.durationDays} jours`}
+                    </p>
+                  </div>
+
+                  <div className="mt-5">
+                    {isFree ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={Boolean(userId)}
+                        onClick={() => navigate("/auth")}
+                        className="w-full h-11 sm:h-10 rounded-lg text-[13px] font-medium"
+                      >
+                        {ctaLabel}
+                      </Button>
+                    ) : isIncludedInHigher ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled
+                        className="w-full h-11 sm:h-10 rounded-lg text-[13px] font-medium"
+                      >
+                        {ctaLabel}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant={plan.recommended ? "default" : "outline"}
+                        onClick={() => handleOpenCheckout(sku as PaidSku)}
+                        className={cn(
+                          "w-full h-11 sm:h-10 rounded-lg text-[13px] font-medium",
+                          plan.recommended
+                            ? "bg-foreground text-background hover:bg-foreground/90"
+                            : "hover:border-foreground/40"
+                        )}
+                      >
+                        {ctaLabel}
+                      </Button>
+                    )}
+                  </div>
+
+                  <ul className="mt-6 pt-5 border-t border-border space-y-2.5 text-[13px] text-foreground/85">
+                    {features.map((item) => (
+                      <li key={item} className="leading-snug">
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-5 border-y border-border">
+            <div className="space-y-0.5">
+              <p className="text-[14px] font-medium text-foreground">
+                Besoin de crédits supplémentaires ?
+              </p>
+              <p className="text-[13px] text-muted-foreground">
+                Recharge ponctuelle de +{CREDIT_PACK_OFFER.creditsGranted}{" "}
+                crédits IA pour {formatXof(CREDIT_PACK_OFFER.amountXof)}, sans
+                modifier votre formule ni son échéance.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                handleOpenCheckout(CREDIT_PACK_OFFER.sku as PaidSku)
+              }
+              className="rounded-lg h-11 sm:h-9 px-4 text-[13px] font-medium shrink-0 self-start sm:self-center"
+            >
+              Ajouter +{CREDIT_PACK_OFFER.creditsGranted} crédits
+            </Button>
+          </div>
+
+          <p className="text-[12px] text-muted-foreground flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Sans renouvellement automatique. Wave, Orange Money, Free Money,
+              Visa et Mastercard via Chariow.
+            </span>
+            <Link
+              to="/refund"
+              className="underline underline-offset-4 hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+            >
+              Remboursement
+            </Link>
+          </p>
+        </div>
+      )}
+
+      {/* 4B. ONGLET FACTURATION — GRAND LIVRE ÉPURÉ */}
+      {activeTab === "billing" && (
+        <div
+          id="panel-billing"
+          role="tabpanel"
+          aria-labelledby="tab-billing"
+          className="pt-6 space-y-4"
+        >
+          {displayedPayments.length === 0 ? (
+            <div className="py-16 text-center space-y-1.5">
+              <p className="text-[14px] font-medium text-foreground">
+                Aucune facture pour le moment
+              </p>
+              <p className="text-[13px] text-muted-foreground">
+                Vos paiements confirmés et reçus PDF apparaîtront ici.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-border border-b border-border">
+              {displayedPayments.map((row) => {
+                const status = getStatusIndicator(row);
+                const amount =
+                  row.paid_amount_xof ??
+                  row.expected_amount_xof ??
+                  row.amount ??
+                  0;
+                const refLabel =
+                  row.provider_transaction_id ||
+                  row.checkout_ref ||
+                  row.id.slice(0, 10);
+
+                return (
+                  <div
+                    key={row.id}
+                    className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[13.5px]"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-6 min-w-0">
+                      <span className="text-muted-foreground tabular-nums w-28 shrink-0 text-[13px]">
+                        {formatDateShort(row.completed_at || row.created_at)}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="font-medium text-foreground block truncate">
+                          {formatPlanDisplayName(row.plan_code)}
+                        </span>
+                        <span className="font-mono text-[11px] text-muted-foreground block truncate">
+                          {refLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-6 shrink-0">
+                      <span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            status.dotClass
+                          )}
+                        />
+                        {status.label}
+                      </span>
+
+                      <span className="font-mono font-medium tabular-nums w-auto sm:w-28 text-right">
+                        {formatXof(amount)}
+                      </span>
+
+                      <div className="w-16 text-right">
                         {row.status === "completed" ? (
                           <button
                             type="button"
-                            onClick={() => handleDownloadOfficialReceipt(row)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-border dark:border-white/15 bg-background hover:border-primary hover:text-primary px-2.5 py-1 text-[11.5px] font-semibold transition-colors"
+                            onClick={() => handleOpenReceipt(row)}
+                            className="min-h-[44px] sm:min-h-0 text-[12.5px] font-medium text-foreground underline underline-offset-4 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                           >
-                            <Download className="h-3 w-3" />
-                            <span>Reçu</span>
+                            Reçu
                           </button>
                         ) : (
-                          <span className="font-mono text-[11px] text-muted-foreground">
-                            —
-                          </span>
+                          <span className="text-muted-foreground/50">—</span>
                         )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-      {/* Modale de Checkout Chariow */}
+          {hiddenStaleCount > 0 && (
+            <div className="pt-1 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowStaleAttempts((prev) => !prev)}
+                className="min-h-[44px] sm:min-h-0 text-[12px] text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+              >
+                {showStaleAttempts
+                  ? "Masquer les essais expirés"
+                  : `Afficher ${hiddenStaleCount} essai${hiddenStaleCount > 1 ? "s" : ""} expiré${hiddenStaleCount > 1 ? "s" : ""}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modal Checkout deux faces */}
       <ChariowCheckoutModal
         open={checkoutModalOpen}
         onOpenChange={setCheckoutModalOpen}
         sku={selectedSku}
         userEmail={userEmail}
-        returnPath="/subscription"
+        returnPath={returnPath}
+        currentPlanCode={serverProfile.plan}
+        currentExpiresAt={serverProfile.plan_expires_at}
       />
 
-      {/* Dialogue de confirmation de résiliation (RPC cancel_user_subscription) */}
-      <Dialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
-        <DialogContent className="sm:max-w-[460px] rounded-2xl border-border dark:border-white/12 bg-background">
+      {/* Dialogue de confirmation honnête */}
+      <Dialog open={downgradeDialogOpen} onOpenChange={setDowngradeDialogOpen}>
+        <DialogContent className="sm:max-w-[440px] rounded-xl border-border bg-background">
           <DialogHeader className="space-y-2">
-            <DialogTitle className="flex items-center gap-2 font-serif text-2xl font-normal text-destructive">
-              <AlertTriangle className="h-5 w-5 shrink-0" />
-              <span>Résilier mon abonnement</span>
+            <DialogTitle className="font-display text-xl font-semibold tracking-tight">
+              Revenir au Plan Initié ?
             </DialogTitle>
-            <DialogDescription className="text-[13px] leading-relaxed">
-              Votre compte repassera immédiatement sur le{" "}
-              <strong>Plan Initié (STD · gratuit)</strong> et votre date
-              d'expiration serveur sera réinitialisée. Vos cours, synthèses, QCM
-              et flashcards restent intégralement conservés.
+            <DialogDescription className="text-[13px] leading-relaxed space-y-2">
+              <span className="block">
+                Votre accès est prépayé sans renouvellement automatique : vous
+                ne serez pas débité à son terme.
+              </span>
+              {daysRemaining > 0 && (
+                <span className="block text-foreground font-medium">
+                  Confirmer maintenant met fin immédiatement à vos{" "}
+                  {daysRemaining} {daysRemaining > 1 ? "jours" : "jour"}{" "}
+                  restants sur {activePlanLabel}.
+                </span>
+              )}
+              <span className="block">
+                Tous vos cours, QCM et synthèses restent conservés.
+              </span>
             </DialogDescription>
           </DialogHeader>
-
           <DialogFooter className="pt-2 gap-2">
             <Button
               type="button"
-              variant="ghost"
-              disabled={isCancelling}
-              onClick={() => setCancelDialogOpen(false)}
-              className="rounded-xl"
+              variant="outline"
+              disabled={isDowngrading}
+              onClick={() => setDowngradeDialogOpen(false)}
+              className="rounded-lg h-11 sm:h-9 text-[13px]"
             >
-              Conserver mon plan
+              Annuler
             </Button>
             <Button
               type="button"
               variant="destructive"
-              disabled={isCancelling}
-              onClick={() => void handleConfirmCancelSubscription()}
-              className="rounded-xl gap-2"
+              disabled={isDowngrading}
+              onClick={() => void handleConfirmDowngrade()}
+              className="rounded-lg h-11 sm:h-9 text-[13px]"
             >
-              {isCancelling ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Résiliation…</span>
-                </>
-              ) : (
-                <span>Confirmer la résiliation</span>
-              )}
+              {isDowngrading ? "Mise à jour…" : "Confirmer"}
             </Button>
           </DialogFooter>
         </DialogContent>

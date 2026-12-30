@@ -21,7 +21,7 @@ const LandingFooter = () => {
 
         <div className="mt-6 pt-6 border-t border-section-dark-foreground/10 text-center text-xs text-section-dark-foreground/40">
           <span className="flex items-center justify-center gap-1">
-            © 2024 Hippocampus — Fait avec <Heart className="h-3 w-3 text-heart fill-heart" /> pour les étudiants
+            © 2026 DawJang — Fait avec <Heart className="h-3 w-3 text-heart fill-heart" /> pour les étudiants
           </span>
         </div>
       </div>

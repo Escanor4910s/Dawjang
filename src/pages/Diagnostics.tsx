@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { RefreshCw, ChevronDown, ChevronRight, Activity, Swords } from "lucide-react";
+import { RefreshCw, ChevronDown, ChevronRight, Activity, Swords, Bug } from "lucide-react";
 
 interface DiagnosticRow {
   id: string;
@@ -40,6 +40,7 @@ const Diagnostics = () => {
   const [duels, setDuels] = useState<DuelRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [simulateCrash, setSimulateCrash] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
@@ -58,6 +59,9 @@ const Diagnostics = () => {
 
   if (roleLoading) return <div className="p-6 text-muted-foreground">Chargement...</div>;
   if (!isAdmin) return <Navigate to="/dashboard" replace />;
+  if (simulateCrash) {
+    throw new Error("Simulation manuelle de crash UI (/diagnostics)");
+  }
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -71,9 +75,19 @@ const Diagnostics = () => {
             </h1>
             <p className="text-sm text-muted-foreground">Logs des edge functions IA + état des duels (admin uniquement)</p>
           </div>
-          <Button onClick={fetchData} disabled={loading} variant="outline" size="sm">
-            <RefreshCw className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`} /> Rafraîchir
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={() => setSimulateCrash(true)}
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <Bug className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" /> Simuler un crash UI
+            </Button>
+            <Button onClick={fetchData} disabled={loading} variant="outline" size="sm">
+              <RefreshCw className={`h-4 w-4 mr-2 ${loading ? "animate-spin" : ""}`} /> Rafraîchir
+            </Button>
+          </div>
         </header>
 
         <Card>

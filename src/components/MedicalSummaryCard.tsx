@@ -32,6 +32,8 @@ export type { ObjectiveExamSummaryData } from "@/lib/objectiveExamEngine";
 import { useToast } from "@/hooks/use-toast";
 import { sanitizeAndFormatForDawJang } from "@/lib/coPilotSummaryEngine";
 import { cleanAndStructureMarkdown } from "@/utils/formatters";
+import { ObjectivesRenderer } from "@/components/synthesis/ObjectivesRenderer";
+import { repairInlineAsterisksOnLine } from "@/lib/summaryScopeAndSanitizer";
 const PdfExportStudioModal = lazy(() => import("@/components/pdf/PdfExportStudioModal").then((module) => ({
   default: module.PdfExportStudioModal,
 })));
@@ -286,7 +288,7 @@ function RichSectionRenderer({ content }: { content: string }) {
       nodes.push(
         <div
           key={`tbl-${keyIdx}`}
-          className="my-4 overflow-x-auto rounded-xl border border-stone-200 dark:border-stone-800 bg-white/70 dark:bg-stone-900/70 shadow-2xs"
+          className="my-4 overflow-x-auto rounded-xl border border-border bg-card shadow-sm"
         >
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -353,14 +355,14 @@ function RichSectionRenderer({ content }: { content: string }) {
       line.startsWith("- [V]") ||
       line.startsWith("[V]")
     ) {
-      const clean = line
-        .replace(/^[-*•]?\s*(?:[✔✓]|\[V\])\s*/i, "")
-        .replace(/([^\s*])\*{2,}(?=\s*$)/g, "$1");
+      const clean = repairInlineAsterisksOnLine(
+        line.replace(/^[-*•]?\s*(?:[✔✓]|\[V\])\s*/i, "")
+      );
 
       nodes.push(
         <div
           key={`gold-${idx}`}
-          className="my-3 p-3.5 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-950 dark:text-amber-100 flex items-start gap-2.5 text-xs sm:text-[13px] leading-relaxed shadow-2xs"
+          className="my-3 p-3.5 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-950 dark:text-amber-100 flex items-start gap-2.5 text-xs sm:text-[13px] leading-relaxed shadow-sm"
         >
           <CheckCircle2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <div className="flex-1">{renderInlineMedicalText(clean)}</div>
@@ -371,14 +373,14 @@ function RichSectionRenderer({ content }: { content: string }) {
 
     // Encadré Piège d'examen (⚠️)
     if (line.startsWith("- ⚠️") || line.startsWith("⚠️")) {
-      const clean = line
-        .replace(/^[-*•]?\s*⚠️\s*/, "")
-        .replace(/([^\s*])\*{2,}(?=\s*$)/g, "$1");
+      const clean = repairInlineAsterisksOnLine(
+        line.replace(/^[-*•]?\s*⚠️\s*/, "")
+      );
 
       nodes.push(
         <div
           key={`trap-${idx}`}
-          className="my-3 p-3.5 rounded-xl border border-rose-300/80 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-950 dark:text-rose-100 flex items-start gap-2.5 text-xs sm:text-[13px] leading-relaxed shadow-2xs"
+          className="my-3 p-3.5 rounded-xl border border-rose-300/80 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-950 dark:text-rose-100 flex items-start gap-2.5 text-xs sm:text-[13px] leading-relaxed shadow-sm"
         >
           <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
           <div className="flex-1">{renderInlineMedicalText(clean)}</div>
@@ -393,7 +395,7 @@ function RichSectionRenderer({ content }: { content: string }) {
       nodes.push(
         <h4
           key={`h3-${idx}`}
-          className="mt-4 mb-2 font-serif font-bold text-sm sm:text-base text-stone-900 dark:text-stone-100 flex items-center gap-2"
+          className="mt-4 mb-2 font-display font-semibold text-sm sm:text-base text-foreground flex items-center gap-2"
         >
           <span className="w-1.5 h-3.5 rounded-full bg-primary" />
           {renderInlineMedicalText(subTitle)}
@@ -467,7 +469,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
   const compiledCleanMarkdown = useMemo(() => {
     return cleanSections
       .map((s) => `## Objectif ${s.objectiveNumber} : ${s.title}\n\n${s.content}`)
-      .join("\n\n---\n\n");
+      .join("\n\n");
   }, [cleanSections]);
 
   const wordCount = useMemo(() => {
@@ -507,13 +509,13 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
       {/* ==================================================================
           1. BARRE DE COMMANDE SUPÉRIEURE VITRÉE (SINGLE-ROW COMMAND BAR)
       ================================================================== */}
-      <header className="sticky top-0 z-30 shrink-0 border-b border-stone-200/90 dark:border-stone-800 bg-background/90 dark:bg-background/90 backdrop-blur-md px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-border bg-background/95 backdrop-blur-md px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           {onBack && (
             <button
               onClick={onBack}
               aria-label="Retour à la liste"
-              className="p-1.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-white transition-colors"
+              className="p-1.5 rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -521,7 +523,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="font-serif font-bold text-sm sm:text-base text-stone-950 dark:text-white truncate">
+              <h1 className="font-display font-semibold text-sm sm:text-base text-foreground truncate">
                 {title || "Monographie Médicale"}
               </h1>
               <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-primary/15 text-primary border border-primary/30">
@@ -541,10 +543,10 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("reading")}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
                 viewMode === "reading"
-                  ? "bg-white dark:bg-stone-900 text-stone-950 dark:text-white shadow-2xs"
-                  : "text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-white"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
@@ -554,10 +556,10 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("split")}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
                 viewMode === "split"
-                  ? "bg-white dark:bg-stone-900 text-stone-950 dark:text-white shadow-2xs"
-                  : "text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-white"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               <Columns2 className="w-3.5 h-3.5" />
@@ -567,10 +569,10 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("markdown")}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
                 viewMode === "markdown"
-                  ? "bg-white dark:bg-stone-900 text-stone-950 dark:text-white shadow-2xs"
-                  : "text-stone-600 dark:text-stone-400 hover:text-stone-950 dark:hover:text-white"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
               }`}
             >
               <Code2 className="w-3.5 h-3.5" />
@@ -642,7 +644,7 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
                 setIsPdfStudioOpen(true);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:bg-primary text-primary-foreground shadow-xs transition-all active:scale-95"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm transition-transform active:scale-95"
             title="Ouvrir le PDF Studio DawJang"
           >
             <Download className="w-3.5 h-3.5" />
@@ -687,10 +689,10 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
                       const el = document.getElementById(sec.id);
                       if (el) el.scrollIntoView({ behavior: "smooth" });
                     }}
-                    className={`w-full text-left p-2.5 rounded-xl text-xs transition-all flex items-start gap-2.5 ${
+                    className={`w-full text-left p-2.5 rounded-xl text-xs transition-colors flex items-start gap-2.5 ${
                       isSelected
-                        ? "bg-white dark:bg-stone-800 text-stone-950 dark:text-white font-bold shadow-xs border border-primary/40"
-                        : "text-stone-600 dark:text-stone-400 hover:bg-stone-200/50 dark:hover:bg-stone-800/50 hover:text-stone-950 dark:hover:text-white"
+                        ? "bg-card text-foreground font-bold shadow-sm border border-primary/40"
+                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                     }`}
                   >
                     <span className="shrink-0 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold bg-primary/15 text-primary">
@@ -719,14 +721,14 @@ export const MedicalSummaryCard: React.FC<MedicalSummaryCardProps> = ({
                 <article
                   key={sec.id}
                   id={sec.id}
-                  className="p-5 sm:p-7 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800/80 shadow-2xs space-y-4 transition-all"
+                  className="p-5 sm:p-7 rounded-2xl bg-card border border-border shadow-sm space-y-4 transition-colors"
                 >
                   {/* En-tête de section avec badge officiel */}
-                  <div className="flex items-center gap-2.5 border-b border-stone-100 dark:border-stone-800/70 pb-3">
-                    <span className="px-2.5 py-0.5 rounded-md font-mono text-[10.5px] font-bold text-white bg-[#0F172A] dark:bg-stone-800">
+                  <div className="flex items-center gap-2.5 border-b border-border/70 pb-3">
+                    <span className="px-2.5 py-0.5 rounded-md font-mono text-[10.5px] font-bold text-background bg-foreground">
                       OBJECTIF {String(sec.objectiveNumber).padStart(2, "0")}
                     </span>
-                    <h2 className="font-serif font-bold text-base sm:text-lg text-stone-900 dark:text-stone-100">
+                    <h2 className="font-display font-semibold text-base sm:text-lg text-foreground">
                       {sec.title}
                     </h2>
                   </div>
@@ -842,7 +844,7 @@ export const ObjectiveExamSummaryView: React.FC<ObjectiveExamSummaryViewProps> =
   return (
     <div className="space-y-6">
       {/* Barre supérieure : Métadonnées du compartiment Drive + Barre d'actions sur une seule ligne */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 shadow-sm">
         <div className="flex items-center gap-2.5 flex-wrap">
           <Badge variant="default" className="px-3 py-1 text-xs font-semibold">
             {data.metadata.niveau_semestre}
@@ -919,9 +921,7 @@ export const ObjectiveExamSummaryView: React.FC<ObjectiveExamSummaryViewProps> =
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 pt-4">
-                <div className="prose prose-sm dark:prose-invert max-w-none whitespace-pre-line">
-                  {obj.contenu_structuré_markdown}
-                </div>
+                <ObjectivesRenderer markdown={obj.contenu_structuré_markdown} />
 
                 {obj.points_incontournables.length > 0 && (
                   <div className="rounded-lg bg-primary/5 p-3 border border-primary/15">

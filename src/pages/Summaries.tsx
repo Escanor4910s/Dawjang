@@ -4,7 +4,6 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
   Plus,
-  Search,
   BookOpen,
   Trash2,
   Target,
@@ -23,10 +22,9 @@ import {
   ArrowLeft,
   ArrowUpDown,
   CheckSquare,
-  ChevronDown,
-  ShieldCheck,
   FolderInput,
 } from "lucide-react";
+import { ExpandableSearch } from "@/components/ui/ExpandableSearch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -339,15 +337,6 @@ export default function Summaries() {
     }
   }, [availableSubjects, selectedSubject, openedFolder, subjectGroups]);
 
-  const totalReadingMinutes = useMemo(
-    () =>
-      summaries.reduce(
-        (sum, s) => sum + estimateReadingMinutes(s.wordCount),
-        0
-      ),
-    [summaries]
-  );
-
   const handleDeleteSummaries = async (ids: string[], customMessage?: string) => {
     if (ids.length === 0) return;
     const toDelete = new Set(ids);
@@ -385,6 +374,7 @@ export default function Summaries() {
     const cleanSubject = nextSubject.trim() || "Médecine";
     if (!cleanTitle) return;
 
+    const existingTarget = summaries.find((s) => s.id === summaryId);
     const updated = summaries.map((s) =>
       s.id === summaryId
         ? { ...s, title: cleanTitle, subject: cleanSubject, updatedAt: "Aujourd'hui" }
@@ -393,12 +383,33 @@ export default function Summaries() {
     setSummaries(updated);
     saveLocalSummaries(updated);
 
-    try {
-      await untypedTable("summaries")
-        .update({ title: cleanTitle })
-        .eq("id", summaryId);
-    } catch {
-      // Sauvegarde locale effectuée
+    const isUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(summaryId);
+    if (isUuid) {
+      try {
+        const { data: currentRow } = await untypedTable("summaries")
+          .select("metadata")
+          .eq("id", summaryId)
+          .maybeSingle();
+        const prevMeta =
+          currentRow && typeof currentRow === "object" && "metadata" in currentRow
+            ? ((currentRow as { metadata?: Record<string, unknown> }).metadata || {})
+            : {};
+        await untypedTable("summaries")
+          .update({
+            title: cleanTitle,
+            metadata: {
+              ...prevMeta,
+              subject: cleanSubject,
+              ...(existingTarget?.doctrineLabel
+                ? { doctrineLabel: existingTarget.doctrineLabel }
+                : {}),
+            },
+          })
+          .eq("id", summaryId);
+      } catch {
+        // Sauvegarde locale effectuée
+      }
     }
 
     notify.success("Synthèse mise à jour", `« ${cleanTitle} » (${cleanSubject}).`, {
@@ -420,6 +431,36 @@ export default function Summaries() {
     );
     setSummaries(updated);
     saveLocalSummaries(updated);
+
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const uuidIds = targetIds.filter((id) => uuidRegex.test(id));
+    if (uuidIds.length > 0) {
+      try {
+        const { data: rows } = await untypedTable("summaries")
+          .select("id, metadata")
+          .in("id", uuidIds);
+        const metaById = new Map<string, Record<string, unknown>>();
+        if (Array.isArray(rows)) {
+          for (const r of rows as Array<{ id: string; metadata?: Record<string, unknown> }>) {
+            metaById.set(String(r.id), r.metadata || {});
+          }
+        }
+        await Promise.all(
+          uuidIds.map((uid) =>
+            untypedTable("summaries")
+              .update({
+                metadata: {
+                  ...(metaById.get(uid) || {}),
+                  subject: cleanSubj,
+                },
+              })
+              .eq("id", uid)
+          )
+        );
+      } catch {
+        // Sauvegarde locale effectuée
+      }
+    }
 
     if (
       openedFolder &&
@@ -458,11 +499,17 @@ export default function Summaries() {
         [profile.studyLevel, resolvedSubject].filter(Boolean).join(" · ") ||
         "Étudiant en Médecine";
 
-      if (isAudit) {
+      if (isAudit || item.remDocument) {
         exportArgonSummaryToPDF({
           title: item.title,
           content: item.htmlContent,
-          summaryType: "objectives_audit",
+          remDocument: item.remDocument,
+          summaryType:
+            item.remDocument?.mode === "objectives_verbatim"
+              ? "objectives_only"
+              : isAudit
+              ? "objectives_audit"
+              : "objectives_only",
           subject: resolvedSubject,
           facultyName,
           authorName,
@@ -537,7 +584,7 @@ export default function Summaries() {
     } catch {
       // ignore
     }
-    navigate(`/quiz?courseId=${encodeURIComponent(payload.id)}`);
+    navigate(`/qcm?courseId=${encodeURIComponent(payload.id)}`);
   };
 
   const handleRecalibrateSummary = (item: EditorSummaryItem, e: React.MouseEvent) => {
@@ -594,147 +641,97 @@ export default function Summaries() {
     );
   }, [subjectGroups, searchQuery]);
 
-  const showingFoldersGrid = viewMode === "folders" && !openedFolder && !searchQuery.trim();
+  const showingFoldersGrid = viewMode === "folders" && !openedFolder;
   const effectiveItemView: "grid" | "list" = viewMode === "list" ? "list" : "grid";
 
   return (
     <div className="min-h-full w-full">
       {/* Conteneur optiquement centré quel que soit l'état de la sidebar */}
-      <div className="mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 py-7 sm:py-9 pb-28 space-y-7">
-        {/* EN-TÊTE SOBRE ET AUTORITAIRE */}
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-border/70">
-          <div className="space-y-1.5 min-w-0">
-            {openedFolder ? (
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setOpenedFolder(null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Toutes les matières</span>
-                </button>
-                <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight truncate">
-                  {openedFolder}
-                </h1>
-              </div>
-            ) : (
-              <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight">
-                Résumés
-              </h1>
-            )}
-            <p className="text-sm text-muted-foreground tabular-nums">
-              {openedFolder
-                ? `${filteredSummaries.length} synthèse${filteredSummaries.length > 1 ? "s" : ""} dans cette matière`
-                : `${summaries.length} synthèse${summaries.length > 1 ? "s" : ""} · ${
-                    subjectGroups.length
-                  } matière${subjectGroups.length > 1 ? "s" : ""} · ~${totalReadingMinutes} min de lecture`}
-            </p>
-          </div>
-
-          {/* CTA unique + choix de mode discret */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button
-              type="button"
-              onClick={() => navigate("/summaries/new?mode=objectives_verbatim")}
-              className="h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-4 text-xs font-semibold transition-colors active:scale-[0.98]"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Nouvelle synthèse</span>
-            </Button>
-
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Choisir le mode de création"
-                  className="h-10 w-10 rounded-xl border-border/80 bg-card text-muted-foreground hover:text-foreground"
-                >
-                  <ChevronDown className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60 rounded-xl p-1">
-                <DropdownMenuItem
-                  onClick={() => navigate("/summaries/new?mode=objectives_verbatim")}
-                  className="rounded-lg text-xs cursor-pointer gap-2.5 py-2.5"
-                >
-                  <Target className="h-4 w-4 text-primary shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium text-foreground">Fidèle aux objectifs</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Objectif par objectif depuis le cours
-                    </div>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => navigate("/summaries/new?mode=drive_objective_strategy")}
-                  className="rounded-lg text-xs cursor-pointer gap-2.5 py-2.5"
-                >
-                  <ShieldCheck className="h-4 w-4 text-primary shrink-0" />
-                  <div className="min-w-0">
-                    <div className="font-medium text-foreground">Audit d&apos;annales (Argon)</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Cours croisé avec vos sujets d&apos;examens
-                    </div>
-                  </div>
-                </DropdownMenuItem>
-                {libraryCoursesCount > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => navigate("/summaries/new?source=library")}
-                      className="rounded-lg text-xs cursor-pointer gap-2.5 py-2"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                      <span>Depuis mes cours ({libraryCoursesCount})</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </header>
-
-        {/* BARRE DE CONTRÔLE : RECHERCHE, TRI, VUE & MATIÈRES RÉELLES */}
+      <div className="mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-28 space-y-6">
+        {/* BARRE DE CONTRÔLE SOBRE (ZÉRO H1 REDONDANT, LOUPE EXTENSIBLE, CTA ÉPURÉ) */}
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Rechercher une synthèse, une notion, une matière…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-10 pl-10 pr-8 text-sm rounded-xl border-border/80 bg-card focus-visible:ring-primary/25"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Effacer la recherche"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border/70">
+            <div className="flex items-center gap-3 min-w-0">
+              {openedFolder ? (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setOpenedFolder(null)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border/80 bg-card px-3 text-xs font-medium text-foreground hover:bg-muted/60 transition-colors cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Matières</span>
+                  </button>
+                  <h1 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-foreground truncate">
+                    {openedFolder}
+                  </h1>
+                  <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                    {filteredSummaries.length}
+                  </span>
+                </div>
+              ) : (
+                <div
+                  role="tablist"
+                  aria-label="Mode d'affichage des résumés"
+                  className="inline-flex items-center rounded-xl border border-border/80 bg-muted/60 p-1"
                 >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  {[
+                    { id: "folders" as const, label: "Matières", icon: Folder },
+                    { id: "grid" as const, label: "Grille", icon: LayoutGrid },
+                    { id: "list" as const, label: "Liste", icon: ListIcon },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = viewMode === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setViewMode(tab.id);
+                          if (tab.id !== "folders") setOpenedFolder(null);
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                          active
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto">
+            <div className="flex items-center gap-2 shrink-0">
+              <ExpandableSearch
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder="Rechercher une synthèse, une notion…"
+                ariaLabel="Rechercher une synthèse"
+                align="right"
+              />
+
               {/* Tri */}
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-border/80 bg-card text-xs font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors cursor-pointer"
+                    aria-label="Trier les synthèses"
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border/80 bg-card text-xs font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors cursor-pointer"
                   >
                     <ArrowUpDown className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">
+                    <span className="hidden md:inline">
                       {sortMode === "recent"
                         ? "Récents"
                         : sortMode === "title"
                         ? "Titre A–Z"
-                        : "Temps de lecture"}
+                        : "Longueur"}
                     </span>
                   </button>
                 </DropdownMenuTrigger>
@@ -756,42 +753,14 @@ export default function Summaries() {
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {/* Sélecteur de vue : Matières / Grille / Liste */}
-              <div
-                role="tablist"
-                aria-label="Mode d'affichage des résumés"
-                className="inline-flex items-center rounded-xl border border-border/80 bg-muted/60 p-1"
+              <Button
+                type="button"
+                onClick={() => navigate("/summaries/new")}
+                className="h-9 gap-1.5 rounded-xl bg-primary text-primary-foreground hover:opacity-90 px-3.5 text-xs font-semibold transition-opacity active:scale-[0.98]"
               >
-                {[
-                  { id: "folders" as const, label: "Matières", icon: Folder },
-                  { id: "grid" as const, label: "Grille", icon: LayoutGrid },
-                  { id: "list" as const, label: "Liste", icon: ListIcon },
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const active = viewMode === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setViewMode(tab.id);
-                        if (tab.id !== "folders") setOpenedFolder(null);
-                      }}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                        active
-                          ? "bg-card text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="hidden md:inline">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Nouvelle synthèse</span>
+              </Button>
             </div>
           </div>
 
@@ -844,7 +813,7 @@ export default function Summaries() {
               <BookOpen className="h-5 w-5" />
             </div>
             <div className="space-y-1 max-w-md mx-auto">
-              <h2 className="font-serif text-xl font-semibold text-foreground">
+              <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
                 Aucune synthèse enregistrée
               </h2>
               <p className="text-sm text-muted-foreground leading-relaxed">
@@ -874,7 +843,23 @@ export default function Summaries() {
             </div>
           </div>
         ) : showingFoldersGrid ? (
-          /* VUE DOSSIERS PAR MATIÈRE / UE */
+          filteredFolders.length === 0 ? (
+            <div className="rounded-2xl border border-border/80 bg-card px-6 py-14 text-center space-y-3">
+              <p className="text-sm font-semibold text-foreground">
+                Aucune matière ne correspond à « {searchQuery} »
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSearchQuery("")}
+                className="rounded-xl text-xs"
+              >
+                Effacer la recherche
+              </Button>
+            </div>
+          ) : (
+          /* VUE DOSSIERS ÉDITORIAUX PAR MATIÈRE / UE (identité cahier de synthèse distincte) */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredFolders.map((folder) => {
               const totalObjectives = folder.items.reduce(
@@ -894,12 +879,22 @@ export default function Summaries() {
                       setOpenedFolder(folder.name);
                     }
                   }}
-                  className="group rounded-2xl border border-border/80 bg-card p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,transform] duration-200 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="group relative overflow-hidden rounded-2xl border border-border/80 bg-card pl-6 pr-5 py-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-y-0 left-0 w-1.5 bg-primary/25 transition-colors group-hover:bg-primary"
+                  />
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted/80 text-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
-                        <FolderOpen className="h-5 w-5" />
+                      <div className="min-w-0">
+                        <h2 className="font-display text-[17px] font-semibold tracking-tight text-foreground group-hover:text-primary transition-colors truncate">
+                          {folder.name}
+                        </h2>
+                        <p className="text-xs text-muted-foreground mt-1 tabular-nums">
+                          {folder.items.length} fiche{folder.items.length > 1 ? "s" : ""} ·{" "}
+                          {totalObjectives} objectif{totalObjectives > 1 ? "s" : ""}
+                        </p>
                       </div>
 
                       <DropdownMenu modal={false}>
@@ -908,7 +903,7 @@ export default function Summaries() {
                             type="button"
                             onClick={(e) => e.stopPropagation()}
                             aria-label={`Options pour ${folder.name}`}
-                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
                           >
                             <MoreHorizontal className="h-4 w-4" />
                           </button>
@@ -949,24 +944,30 @@ export default function Summaries() {
                       </DropdownMenu>
                     </div>
 
-                    <div>
-                      <h2 className="font-serif text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                        {folder.name}
-                      </h2>
-                      <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
-                        {folder.items.length} synthèse{folder.items.length > 1 ? "s" : ""} · ~{folder.readingMinutes} min de lecture
-                      </p>
-                    </div>
+                    {/* Aperçu des 2 dernières fiches du classeur */}
+                    <ul className="space-y-1.5 text-xs text-muted-foreground">
+                      {folder.items.slice(0, 2).map((s) => (
+                        <li key={s.id} className="truncate">
+                          · {s.title}
+                        </li>
+                      ))}
+                      {folder.items.length > 2 && (
+                        <li className="text-[11px] text-muted-foreground/75 tabular-nums">
+                          + {folder.items.length - 2} autre{folder.items.length - 2 > 1 ? "s" : ""}
+                        </li>
+                      )}
+                    </ul>
                   </div>
 
                   <div className="pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground tabular-nums">
-                    <span>{totalObjectives} objectifs traités</span>
+                    <span>~{folder.readingMinutes} min de lecture</span>
                     <span className="text-primary font-medium">Ouvrir</span>
                   </div>
                 </div>
               );
             })}
           </div>
+          )
         ) : filteredSummaries.length === 0 ? (
           <div className="rounded-2xl border border-border/80 bg-card px-6 py-14 text-center space-y-3">
             <p className="text-sm font-semibold text-foreground">
@@ -1007,7 +1008,7 @@ export default function Summaries() {
                   key={item.id}
                   onClick={() => navigate(`/summary/${item.id}`)}
                   className={cn(
-                    "group relative rounded-2xl border bg-card p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,background-color] duration-200",
+                    "group relative rounded-2xl border bg-card p-4 sm:p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,background-color] duration-200",
                     isSelected
                       ? "border-primary ring-2 ring-primary/20 bg-primary/[0.03]"
                       : "border-border/80 hover:border-primary/45 hover:shadow-md"
@@ -1066,11 +1067,11 @@ export default function Summaries() {
 
                     {/* Titre éditorial + extrait propre */}
                     <div className="space-y-1.5">
-                      <h3 className="font-serif text-[17px] font-semibold text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
+                      <h3 className="font-display text-[16px] font-semibold tracking-tight text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
                         {item.title}
                       </h3>
                       {previewText && (
-                        <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                        <p className="hidden sm:block text-xs text-muted-foreground line-clamp-2 leading-relaxed">
                           {previewText}
                         </p>
                       )}
@@ -1196,10 +1197,13 @@ export default function Summaries() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-xl"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-wrap w-[calc(100vw-1.5rem)] sm:w-auto sm:flex-nowrap items-center justify-between sm:justify-center gap-1.5 sm:gap-2 rounded-2xl border border-border bg-card/95 backdrop-blur-md px-3 sm:px-4 py-2.5 shadow-xl"
           >
             <span className="text-xs font-semibold text-foreground tabular-nums pr-1">
-              {selectedSummaryIds.length} sélectionnée{selectedSummaryIds.length > 1 ? "s" : ""}
+              {selectedSummaryIds.length}
+              <span className="hidden sm:inline">
+                {" "}sélectionnée{selectedSummaryIds.length > 1 ? "s" : ""}
+              </span>
             </span>
             <Button
               type="button"
@@ -1263,7 +1267,7 @@ export default function Summaries() {
       >
         <DialogContent className="sm:max-w-[440px] rounded-2xl border border-border bg-card">
           <DialogHeader>
-            <DialogTitle className="font-serif text-lg font-semibold">
+            <DialogTitle className="font-display text-lg font-semibold tracking-tight">
               Modifier la synthèse
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -1272,16 +1276,30 @@ export default function Summaries() {
           </DialogHeader>
           <div className="space-y-3.5 py-2">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">Titre</label>
+              <label
+                htmlFor="edit-summary-title"
+                className="text-xs font-medium text-foreground"
+              >
+                Titre
+              </label>
               <Input
+                id="edit-summary-title"
+                name="editSummaryTitle"
                 value={editTitleDraft}
                 onChange={(e) => setEditTitleDraft(e.target.value)}
                 className="h-10 text-sm rounded-xl"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">Matière / UE</label>
+              <label
+                htmlFor="edit-summary-subject"
+                className="text-xs font-medium text-foreground"
+              >
+                Matière / UE
+              </label>
               <Input
+                id="edit-summary-subject"
+                name="editSummarySubject"
                 value={editSubjectDraft}
                 onChange={(e) => setEditSubjectDraft(e.target.value)}
                 list="dawjang-summaries-subjects-datalist"
@@ -1322,7 +1340,7 @@ export default function Summaries() {
           {folderModalState?.kind === "delete_folder" ? (
             <>
               <DialogHeader>
-                <DialogTitle className="font-serif text-lg font-semibold">
+                <DialogTitle className="font-display text-lg font-semibold tracking-tight">
                   Supprimer le dossier « {folderModalState.folderName} » ?
                 </DialogTitle>
                 <DialogDescription className="text-xs">
@@ -1358,7 +1376,7 @@ export default function Summaries() {
           ) : folderModalState ? (
             <>
               <DialogHeader>
-                <DialogTitle className="font-serif text-lg font-semibold">
+                <DialogTitle className="font-display text-lg font-semibold tracking-tight">
                   {folderModalState.kind === "rename"
                     ? "Renommer la matière"
                     : `Classer ${folderModalState.ids.length} synthèse${
@@ -1373,6 +1391,9 @@ export default function Summaries() {
               </DialogHeader>
               <div className="py-2">
                 <Input
+                  id="summary-folder-name"
+                  name="summaryFolderName"
+                  aria-label="Nom de la matière ou du dossier"
                   value={folderModalState.draft}
                   onChange={(e) =>
                     setFolderModalState({ ...folderModalState, draft: e.target.value })

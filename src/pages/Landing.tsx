@@ -121,15 +121,24 @@ export default function Landing() {
     }));
 
     let rafId = 0;
-    let currentH = 0;
+    let currentH = -1;
 
     const tick = () => {
+      rafId = 0;
+      let needsAnotherFrame = false;
+
       // 1. Header detachment
       const targetH = Math.min(1, Math.max(0, window.scrollY / 140));
-      currentH = reducedMotion
-        ? targetH
-        : currentH + (targetH - currentH) * 0.16;
-      if (Math.abs(targetH - currentH) < 0.002) currentH = targetH;
+      if (currentH < 0 || reducedMotion) {
+        currentH = targetH;
+      } else {
+        currentH += (targetH - currentH) * 0.16;
+        if (Math.abs(targetH - currentH) < 0.002) {
+          currentH = targetH;
+        } else {
+          needsAnotherFrame = true;
+        }
+      }
       bar.style.setProperty("--h", currentH.toFixed(4));
 
       // 2. Wispr Flow scroll-scrubbed [data-corners] unrounding/rounding
@@ -150,6 +159,10 @@ export default function Landing() {
         } else {
           s.t += (targetTop - s.t) * 0.16;
           s.b += (targetBot - s.b) * 0.16;
+          if (Math.abs(targetTop - s.t) < 0.05) s.t = targetTop;
+          else needsAnotherFrame = true;
+          if (Math.abs(targetBot - s.b) < 0.05) s.b = targetBot;
+          else needsAnotherFrame = true;
         }
         s.el.style.borderTopLeftRadius = `${s.t.toFixed(1)}px`;
         s.el.style.borderTopRightRadius = `${s.t.toFixed(1)}px`;
@@ -157,11 +170,25 @@ export default function Landing() {
         s.el.style.borderBottomRightRadius = `${s.b.toFixed(1)}px`;
       }
 
-      rafId = requestAnimationFrame(tick);
+      if (needsAnotherFrame) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const scheduleTick = () => {
+      if (!rafId) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    scheduleTick();
+    window.addEventListener("scroll", scheduleTick, { passive: true });
+    window.addEventListener("resize", scheduleTick, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", scheduleTick);
+      window.removeEventListener("resize", scheduleTick);
+    };
   }, []);
 
   useEffect(() => {

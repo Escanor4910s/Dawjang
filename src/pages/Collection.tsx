@@ -94,7 +94,7 @@ const HolographicCard = ({ card }: { card: Card }) => {
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
         style={{ rotateX, rotateY, transformStyle: "preserve-3d" }}
-        className={`w-full h-full relative rounded-3xl border-4 ${rarityStyle.border} ${rarityStyle.shadow} overflow-hidden bg-black transition-all duration-300`}
+        className={`w-full h-full relative rounded-3xl border-4 ${rarityStyle.border} ${rarityStyle.shadow} overflow-hidden bg-black transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300`}
       >
         {/* Background Image */}
         <div 
@@ -200,13 +200,13 @@ export default function Collection() {
       <div className="flex gap-4 border-b border-black/5 dark:border-white/5 pb-4 px-2">
         <button 
           onClick={() => setActiveTab("toutes")}
-          className={`px-6 py-2.5 rounded-full text-xs font-black uppercase tracking-widest transition-all ${activeTab === "toutes" ? 'bg-[#111111] text-white dark:bg-white dark:text-[#111111] shadow-lg' : 'text-[#888888] hover:bg-black/5 dark:hover:bg-white/5'}`}
+          className={`px-6 py-2.5 rounded-full text-xs font-black uppercase tracking-widest transition-[color,background-color,border-color,box-shadow,transform,opacity] ${activeTab === "toutes" ? 'bg-[#111111] text-white dark:bg-white dark:text-[#111111] shadow-lg' : 'text-[#888888] hover:bg-black/5 dark:hover:bg-white/5'}`}
         >
           Toutes les cartes
         </button>
         <button 
           onClick={() => setActiveTab("legendaire")}
-          className={`px-6 py-2.5 rounded-full text-xs font-black uppercase tracking-widest transition-all ${activeTab === "legendaire" ? 'bg-amber-500 text-white shadow-[0_0_20px_rgba(245,158,11,0.4)]' : 'text-[#888888] hover:bg-amber-500/10 hover:text-amber-500'}`}
+          className={`px-6 py-2.5 rounded-full text-xs font-black uppercase tracking-widest transition-[color,background-color,border-color,box-shadow,transform,opacity] ${activeTab === "legendaire" ? 'bg-amber-500 text-white shadow-[0_0_20px_rgba(245,158,11,0.4)]' : 'text-[#888888] hover:bg-amber-500/10 hover:text-amber-500'}`}
         >
           Légendaires
         </button>

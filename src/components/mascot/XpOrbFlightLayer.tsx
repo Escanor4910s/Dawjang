@@ -75,14 +75,20 @@ interface ActiveOrb {
   tone: "emerald" | "gold";
 }
 
-function findXpTargetCenter(): { x: number; y: number } {
+export function findXpTargetCenter(): { x: number; y: number } {
   if (typeof document === "undefined" || typeof window === "undefined") {
     return { x: 60, y: 80 };
   }
-  const candidates = Array.from(
+  const heroCandidates = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[data-dragon-xp-target="true"][data-dragon-xp-priority="hero"]'
+    )
+  );
+  const fallbackCandidates = Array.from(
     document.querySelectorAll<HTMLElement>('[data-dragon-xp-target="true"]')
   );
-  for (const el of candidates) {
+  const ordered = [...heroCandidates, ...fallbackCandidates];
+  for (const el of ordered) {
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0) {
       return {

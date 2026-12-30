@@ -1,9 +1,11 @@
 import type {
   CognitiveErrorCause,
   CourseChapterBlock,
+  CourseDocumentUnit,
   OptionLetter,
   QuizQuestion,
   QuizSeriesSession,
+  SourceAnchor,
 } from "@/types/quiz";
 
 // ============================================================================
@@ -368,55 +370,49 @@ export function computeQrmDiscordanceScore(
 }
 
 // ============================================================================
-// 3. DÉCOUPAGE SÉMANTIQUE DU COURS EN CHAPITRES (MODE ENTRAÎNEMENT + PLAFOND FACTUEL)
+// 3. DÉCOUPAGE STRUCTUREL UNIVERSEL & ÉQUILIBRÉ (FALLBACK SYNCHRONE AGNOSTIQUE)
 // ============================================================================
 
-const ALWAYS_EXCLUDED_HEADINGS =
-  /^(?:en\s+conclusion|conclusion(?:s)?(?:\s+g[ée]n[ée]rale)?|r[ée]sum[ée]\s+final|bibliographie|r[ée]f[ée]rences?|remerciements?|fin\s+du\s+cours)\b/i;
+const ALWAYS_EXCLUDED_CHAPTER_RE =
+  /^(?:en\s+conclusion|conclusion(?:s)?(?:\s+g[ée]n[ée]rale)?|r[ée]sum[ée]\s+final|bibliographie|r[ée]f[ée]rences?|webographie|remerciements?|merci(?:\s+de\s+votre\s+attention)?|fin\s+du\s+cours)\b/i;
 
-const EXCLUDED_CHAPTER_HEADINGS =
-  /^(?:plan(?:\s+du\s+cours)?|sommaire|table\s+des\s+mati[èe]res|objectifs?(?:\s+p[ée]dagogiques?)?|en\s+conclusion|conclusion(?:s)?(?:\s+g[ée]n[ée]rale)?|r[ée]sum[ée]\s+final|bibliographie|r[ée]f[ée]rences?|remerciements?|fin\s+du\s+cours)\b/i;
+const NON_EVALUABLE_CHAPTER_RE =
+  /^(?:plan(?:\s+du\s+cours)?|sommaire|table\s+des\s+mati[èe]res|objectifs?(?:\s+p[ée]dagogiques?)?|en\s+conclusion|conclusion(?:s)?(?:\s+g[ée]n[ée]rale)?|r[ée]sum[ée]\s+final|bibliographie|r[ée]f[ée]rences?|remerciements?|merci(?:\s+de\s+votre\s+attention)?|fin\s+du\s+cours)\b/i;
 
-// Uniquement de vrais titres de parties/chapitres (jamais des puces numérotées 1..9 ni des acronymes isolés type HEMOGRAMME/ECG)
-const MAJOR_HEADING_KEYWORDS =
-  /(?:introduction|d[ée]finition|g[ée]n[ée]ralit[ée]s|[ée]pid[ée]miologie|physiopathologie|[ée]tiopathog[ée]nie|[ée]tiologies?|anatomie|histologie|rappel|clinique|s[ée]miologie|signes?\s+(?:cliniques?|fonctionnels?|physiques?|g[ée]n[ée]raux)|formes?\s+cliniques?|diagnostic|examens?\s+compl[ée]mentaires?|paraclinique|biologie|[ée]volution|complications?|pronostic|traitement|prise\s+en\s+charge|th[ée]rapeutique|pr[ée]vention|surveillance|plan(?:\s+du\s+cours)?|sommaire|objectifs?|conclusion|bibliographie)/i;
+const SLIDE_PAGE_LINE_RE =
+  /^(?:[-=]{2,}\s*)?\[?(?:diapositive|diapo|slide|page|feuille)\s*(?:n[°o]?\s*)?(\d{1,4})(?:\s*\/\s*\d{1,4})?\]?\s*(?:[-=:—]\s*(.*))?$/i;
 
-function isGenuineChapterHeading(rawLine: string): boolean {
-  const trimmed = rawLine.trim();
-  if (!trimmed || trimmed.length > 92 || trimmed.endsWith(".")) return false;
-  // Rejeter les lignes d'en-tête/pied de diapo (ex: "Diapositive 12", "Prof. Diop", "UCAD 2025")
-  if (/^(?:diapo(?:sitive)?|slide|page|fig(?:ure)?|tableau|prof(?:esseur)?\.?|dr\.?|pr\.?)\b/i.test(trimmed)) {
-    return false;
+function isUniversalHeadingLine(rawLine: string, prevWasBlank: boolean): boolean {
+  const t = rawLine.trim();
+  if (!t || t.length < 3 || t.length > 98) return false;
+  if (/^(?:fig(?:ure)?|tableau|prof(?:esseur)?\.?|dr\.?|pr\.?)\b/i.test(t)) return false;
+  if (/[.!?]$/.test(t) && !/^(?:[IVX]{1,4}|[0-9]{1,2})\.\s+/.test(t)) return false;
+
+  if (/^#{1,3}\s+\S/.test(t)) return true;
+  if (/^(?:chapitre|partie|section|module|titre|axe|th[èe]me)\s+[0-9IVX]+(?:[\s:.\-—]|$)/i.test(t)) {
+    return true;
   }
-  // Markdown headings (# ou ##)
-  if (/^#{1,2}\s+\S/.test(trimmed)) return true;
-  // Mot-clé explicite Chapitre / Partie / Section / Module
-  if (/^(?:chapitre|partie|section|module)\s+[0-9IVX]+[\s:.\-—]/i.test(trimmed)) return true;
-  // Chiffres romains stricts en MAJUSCULES (I., II., III., IV., V., VI.) suivis d'un titre
-  if (/^(?:I{1,3}|IV|V|VI{1,3}|IX|X)[.)\-—]\s+[A-ZÀ-Ÿ]/.test(trimmed)) return true;
-  // Numéro + mot-clé médical majeur (évite de découper "1. Fièvre prolongée" en chapitre !)
-  if (/^[1-9][0-9]?[.)\-—]\s+/.test(trimmed) && MAJOR_HEADING_KEYWORDS.test(trimmed)) return true;
-  // Titre court en début de ligne correspondant directement à une grande rubrique académique
-  if (trimmed.length <= 58 && new RegExp(`^${MAJOR_HEADING_KEYWORDS.source}\\b`, "i").test(trimmed)) {
+  if (/^(?:I{1,3}|IV|V|VI{1,3}|IX|X|XI|XII)\s*[.)\-—]\s+[A-ZÀ-Ÿ0-9]/.test(t)) return true;
+  if (
+    prevWasBlank &&
+    /^(?:[1-9][0-9]?(?:\.[1-9])?)\s*[.)\-—]\s+[A-ZÀ-Ÿ]/.test(t) &&
+    t.length <= 78 &&
+    !/,\s+/.test(t)
+  ) {
+    return true;
+  }
+  if (
+    prevWasBlank &&
+    t.length >= 6 &&
+    t.length <= 64 &&
+    /[A-ZÀ-Ÿ]{4}/.test(t) &&
+    t === t.toUpperCase() &&
+    !/[a-zà-ÿ]/.test(t) &&
+    t.split(/\s+/).length <= 9
+  ) {
     return true;
   }
   return false;
-}
-
-function estimateFactDensity(text: string): number {
-  const sentences = text
-    .split(/(?<=[.!?;])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter(
-      (s) =>
-        s.length >= 34 &&
-        !EXCLUDED_CHAPTER_HEADINGS.test(s) &&
-        !/^(?:diapo(?:sitive)?|slide|page|prof\.?|pr\.?|facult[ée]|universit[ée]|ucad)\b/i.test(s)
-    );
-  const numericHits = (
-    text.match(/\b\d+(?:[.,]\d+)?\s*(?:%|mg|g\/dl|g\/l|mmol|µmol|mm3|fl|pg|ui|ans|jours?|mois|heures?|mmhg)\b/gi) || []
-  ).length;
-  return Math.max(4, sentences.length + Math.floor(numericHits * 0.4));
 }
 
 function normalizeTitleToken(t: string): string {
@@ -428,13 +424,9 @@ function normalizeTitleToken(t: string): string {
     .trim();
 }
 
-/**
- * Fusionne deux titres de sections sans JAMAIS dupliquer les titres répétés
- * (corrige le bug « Hémophilie & Hémophilie & Hémophilie » sur les diaporamas PowerPoint !).
- */
 export function sanitizeChapterTitleDisplay(rawTitle: string): string {
   const parts = (rawTitle || "")
-    .split(/\s*&\s*/)
+    .split(/\s*(?:&|·)\s*/)
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length <= 1) return (rawTitle || "").trim();
@@ -447,44 +439,251 @@ export function sanitizeChapterTitleDisplay(rawTitle: string): string {
     seen.add(norm);
     unique.push(part);
   }
-  const joined = unique.slice(0, 2).join(" & ");
+  const joined = unique.slice(0, 2).join(" · ");
   return joined.length > 74 ? `${joined.slice(0, 71).trim()}…` : joined;
 }
 
-function mergeChapterTitles(titleA: string, titleB: string): string {
-  const cleanA = sanitizeChapterTitleDisplay(titleA);
-  const cleanB = sanitizeChapterTitleDisplay(titleB);
-  const normA = normalizeTitleToken(cleanA);
-  const normB = normalizeTitleToken(cleanB);
-  if (!normB || normA === normB || normA.includes(normB)) return cleanA;
-  if (!normA || normB.includes(normA)) return cleanB;
-  if (cleanA.length >= 44) return cleanA;
-  return sanitizeChapterTitleDisplay(`${cleanA} & ${cleanB}`);
+function estimateUniversalFactDensity(text: string): number {
+  const sentences = text
+    .split(/(?<=[.!?;])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 30 && !NON_EVALUABLE_CHAPTER_RE.test(s));
+  const numericHits = (text.match(/\b\d+(?:[.,]\d+)?\s*(?:%|[a-zA-Zµ/]{1,6})\b/g) || []).length;
+  return Math.max(6, sentences.length + Math.floor(numericHits * 0.35));
 }
 
-function extractDistinctSubtitleFromBody(content: string, parentTitle: string): string | null {
-  const parentNorm = normalizeTitleToken(parentTitle);
-  const lines = (content || "")
-    .split(/\n+/)
-    .map((l) =>
-      l
-        .replace(/^[-•▪◦*·\d.)\s]+/, "")
-        .replace(/^#{1,4}\s+/, "")
-        .replace(/[:;]+$/, "")
-        .trim()
-    )
-    .filter((l) => l.length >= 6 && l.length <= 72);
+export function formatSourceRangeLabel(range?: {
+  kind: "slide" | "page" | "section";
+  startUnit: number;
+  endUnit: number;
+}): string {
+  if (!range || !Number.isFinite(range.startUnit)) return "";
+  const start = Math.max(1, Math.floor(range.startUnit));
+  const end = Math.max(start, Math.floor(range.endUnit || start));
+  const singular =
+    range.kind === "slide" ? "Diapo" : range.kind === "page" ? "Page" : "Section";
+  const plural =
+    range.kind === "slide" ? "Diapos" : range.kind === "page" ? "Pages" : "Sections";
+  return start === end ? `${singular} ${start}` : `${plural} ${start}–${end}`;
+}
 
+export function parseCourseContentIntoUnits(rawContent: string): CourseDocumentUnit[] {
+  const text = (rawContent || "").replace(/\r\n/g, "\n").trim();
+  if (!text) return [];
+
+  const lines = text.split("\n");
+  let slideHits = 0;
+  let pageHits = 0;
   for (const line of lines) {
-    const norm = normalizeTitleToken(line);
-    if (!norm || norm === parentNorm || norm.startsWith(parentNorm) && norm.length - parentNorm.length < 4) {
+    if (SLIDE_PAGE_LINE_RE.test(line.trim())) {
+      if (/diapo|slide/i.test(line)) slideHits++;
+      else pageHits++;
+    }
+  }
+
+  if (slideHits >= 2 || pageHits >= 2) {
+    const kind: "slide" | "page" = slideHits >= pageHits ? "slide" : "page";
+    const units: CourseDocumentUnit[] = [];
+    let currentIdx = 1;
+    let currentHeading = "";
+    let buf: string[] = [];
+
+    const flush = () => {
+      const body = buf.join("\n").trim();
+      if (body.length >= 12 || currentHeading.length >= 3) {
+        const inferredHeading =
+          currentHeading ||
+          body
+            .split("\n")
+            .map((l) => l.trim())
+            .find((l) => l.length >= 3 && l.length <= 90) ||
+          "";
+        units.push({
+          unitIndex: currentIdx,
+          kind,
+          label: `${kind === "slide" ? "Diapositive" : "Page"} ${currentIdx}`,
+          heading: inferredHeading.replace(/^#{1,4}\s+/, "").trim() || undefined,
+          text: body,
+          wordCount: Math.max(1, body.split(/\s+/).filter(Boolean).length),
+        });
+      }
+      buf = [];
+    };
+
+    for (const rawLine of lines) {
+      const m = rawLine.trim().match(SLIDE_PAGE_LINE_RE);
+      if (m) {
+        if (buf.length > 0 || units.length > 0) flush();
+        currentIdx = Number(m[1]) || units.length + 1;
+        currentHeading = (m[2] || "").replace(/[-=]+\s*$/, "").trim();
+      } else {
+        buf.push(rawLine);
+      }
+    }
+    flush();
+    if (units.length >= 2) return units;
+  }
+
+  // Sinon découpage par titres hiérarchiques universels
+  const sections: CourseDocumentUnit[] = [];
+  let currentHeading = "Introduction & Fondamentaux";
+  let buf: string[] = [];
+  let prevBlank = true;
+
+  const flushSec = () => {
+    const body = buf.join("\n").trim();
+    if (body.length >= 25) {
+      const idx = sections.length + 1;
+      sections.push({
+        unitIndex: idx,
+        kind: "section",
+        label: `Section ${idx}`,
+        heading: currentHeading,
+        text: body,
+        wordCount: Math.max(1, body.split(/\s+/).filter(Boolean).length),
+      });
+    }
+    buf = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      buf.push("");
+      prevBlank = true;
       continue;
     }
-    if (/^(?:diapo|slide|page|fig|tableau|prof|dr|pr)\b/i.test(line)) continue;
-    const clipped = line.length > 46 ? `${line.slice(0, 44).trim()}…` : line;
-    return clipped.charAt(0).toUpperCase() + clipped.slice(1);
+    if (isUniversalHeadingLine(trimmed, prevBlank)) {
+      flushSec();
+      currentHeading =
+        trimmed
+          .replace(/^#{1,3}\s+/, "")
+          .replace(/^(?:chapitre|partie|section|module|titre|axe|th[èe]me)\s+[0-9IVX]+[\s:.\-—]*/i, "")
+          .replace(/^(?:I{1,3}|IV|V|VI{1,3}|IX|X|XI|XII|[1-9][0-9]?(?:\.[1-9])?)\s*[.)\-—]+\s+/, "")
+          .replace(/[:\s]+$/, "")
+          .trim() || `Section ${sections.length + 1}`;
+    } else {
+      buf.push(rawLine);
+    }
+    prevBlank = false;
   }
-  return null;
+  flushSec();
+
+  if (sections.length >= 2) return sections;
+
+  // Fallback par blocs de paragraphes équilibrés
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 28);
+  if (paragraphs.length >= 4) {
+    const chunked: CourseDocumentUnit[] = [];
+    let acc: string[] = [];
+    let accWords = 0;
+    for (const para of paragraphs) {
+      const wc = para.split(/\s+/).filter(Boolean).length;
+      acc.push(para);
+      accWords += wc;
+      if (accWords >= 220) {
+        const idx = chunked.length + 1;
+        chunked.push({
+          unitIndex: idx,
+          kind: "section",
+          label: `Section ${idx}`,
+          text: acc.join("\n\n"),
+          wordCount: accWords,
+        });
+        acc = [];
+        accWords = 0;
+      }
+    }
+    if (acc.length > 0) {
+      const idx = chunked.length + 1;
+      chunked.push({
+        unitIndex: idx,
+        kind: "section",
+        label: `Section ${idx}`,
+        text: acc.join("\n\n"),
+        wordCount: Math.max(1, accWords),
+      });
+    }
+    if (chunked.length >= 2) return chunked;
+  }
+
+  return [
+    {
+      unitIndex: 1,
+      kind: "section",
+      label: "Section 1",
+      heading: "Support complet",
+      text,
+      wordCount: Math.max(1, text.split(/\s+/).filter(Boolean).length),
+    },
+  ];
+}
+
+export function resolveSourceAnchorUnit(
+  units: CourseDocumentUnit[],
+  anchor?: SourceAnchor | null,
+  fallbackChapter?: CourseChapterBlock | null
+): number | null {
+  if (!units || units.length === 0) return null;
+
+  const hasUnit = (idx: number) => units.some((u) => u.unitIndex === idx);
+
+  // 1. Index numérique explicite v2
+  if (typeof anchor?.unitIndex === "number" && Number.isFinite(anchor.unitIndex)) {
+    const rounded = Math.floor(anchor.unitIndex);
+    if (hasUnit(rounded)) return rounded;
+  }
+
+  // 2. Extraction depuis pageOrSlide (ex: "Diapositive 4", "Page 12", "Unité 3")
+  if (anchor?.pageOrSlide) {
+    const m = anchor.pageOrSlide.match(/(\d{1,4})/);
+    if (m) {
+      const parsed = Number(m[1]);
+      if (hasUnit(parsed)) return parsed;
+    }
+  }
+
+  // 3. Correspondance par citation exacte / recouvrement lexical dans les unités
+  const quote = (anchor?.exactQuote || "").trim();
+  if (quote.length >= 10) {
+    const normQuote = normalizeTitleToken(quote);
+    const shortNeedle = normQuote.slice(0, Math.min(48, normQuote.length));
+    const exactMatch = units.find((u) =>
+      normalizeTitleToken(`${u.heading || ""} ${u.text}`).includes(shortNeedle)
+    );
+    if (exactMatch) return exactMatch.unitIndex;
+
+    const quoteTokens = Array.from(
+      new Set(normQuote.split(" ").filter((tok) => tok.length >= 4))
+    );
+    if (quoteTokens.length >= 2) {
+      let bestUnit: CourseDocumentUnit | null = null;
+      let bestScore = 0;
+      for (const u of units) {
+        const hay = normalizeTitleToken(`${u.heading || ""} ${u.text}`);
+        let hits = 0;
+        for (const tok of quoteTokens) {
+          if (hay.includes(tok)) hits++;
+        }
+        const ratio = hits / quoteTokens.length;
+        if (ratio > bestScore && hits >= 2) {
+          bestScore = ratio;
+          bestUnit = u;
+        }
+      }
+      if (bestUnit && bestScore >= 0.35) return bestUnit.unitIndex;
+    }
+  }
+
+  // 4. Fallback sur la plage de la partie en cours
+  if (fallbackChapter?.sourceRange && hasUnit(fallbackChapter.sourceRange.startUnit)) {
+    return fallbackChapter.sourceRange.startUnit;
+  }
+
+  return units[0].unitIndex;
 }
 
 export function segmentCourseIntoChapters(
@@ -495,139 +694,226 @@ export function segmentCourseIntoChapters(
   if (!text) return [];
 
   const lines = text.split("\n");
-  const rawSections: { title: string; lines: string[] }[] = [];
-  let currentTitle = "Introduction & Bases";
-  let currentLines: string[] = [];
+  const rawUnits: Array<{
+    unitIndex: number;
+    kind: "slide" | "page" | "section";
+    heading: string;
+    content: string;
+    wordCount: number;
+  }> = [];
 
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      currentLines.push("");
-      continue;
-    }
-    const cleanHeading = trimmed.replace(/^#{1,3}\s+/, "").replace(/[:\s]+$/, "").trim();
-    const looksLikeHeading = isGenuineChapterHeading(trimmed);
-
-    if (looksLikeHeading) {
-      if (currentLines.join(" ").trim().length > 0) {
-        rawSections.push({ title: currentTitle, lines: currentLines });
-        currentLines = [];
-      }
-      currentTitle = cleanHeading;
-    } else {
-      currentLines.push(rawLine);
+  // 1. Détecter d'abord si le document contient des marqueurs explicites de diapositives ou pages
+  let slideOrPageCount = 0;
+  let detectedKind: "slide" | "page" = "page";
+  for (const l of lines) {
+    if (SLIDE_PAGE_LINE_RE.test(l.trim())) {
+      slideOrPageCount++;
+      if (/diapo|slide/i.test(l)) detectedKind = "slide";
     }
   }
-  if (currentLines.join(" ").trim().length > 0) {
-    rawSections.push({ title: currentTitle, lines: currentLines });
-  }
 
-  // Filtrer Plan / Sommaire / Objectifs / Conclusion / Bibliographie (Conclusion toujours exclue sauf si unique section)
-  const cleanedRaw = rawSections
-    .map((s) => ({
-      title:
-        s.title
-          .replace(/^(?:chapitre|partie|section|module)\s+[0-9IVX]+[\s:.\-—]+/i, "")
-          .replace(/^(?:[IVX]{1,4}|[1-9][0-9]?)[.)\-—]+\s+/, "")
-          .trim() || s.title,
-      content: s.lines.join("\n").trim(),
-    }))
-    .filter((s) => s.content.length >= 60);
-
-  const meaningful = cleanedRaw.filter(
-    (s) =>
-      !(ALWAYS_EXCLUDED_HEADINGS.test(s.title) && cleanedRaw.length > 1) &&
-      !(EXCLUDED_CHAPTER_HEADINGS.test(s.title) && s.content.length < 1200)
-  );
-
-  // Si aucun titre exploitable n'a été trouvé, découper en 1 à 5 blocs neutres équilibrés (jamais de faux titres cliniques !)
-  let mergedBlocks: { title: string; content: string }[] = [];
-  if (meaningful.length <= 1) {
-    const paragraphs = text
-      .split(/\n{2,}|(?<=\.)\s+(?=[A-ZÀ-Ÿ])/)
-      .map((p) => p.trim())
-      .filter((p) => p.length > 24 && !EXCLUDED_CHAPTER_HEADINGS.test(p));
-    const targetCount = text.length < 2400 ? 1 : text.length < 6500 ? 3 : text.length < 15000 ? 4 : 5;
-    const perChunk = Math.max(1, Math.ceil(paragraphs.length / targetCount));
-    for (let i = 0; i < targetCount; i++) {
-      const slice = paragraphs.slice(i * perChunk, (i + 1) * perChunk).join("\n\n").trim();
-      if (slice.length >= 40) {
-        mergedBlocks.push({
-          title:
-            targetCount === 1
-              ? courseTitle || "Cours complet"
-              : `Partie ${i + 1} — ${courseTitle || "Support de cours"}`,
-          content: slice,
+  if (slideOrPageCount >= 2) {
+    let currIdx = 1;
+    let currHeading = "";
+    let buf: string[] = [];
+    const flushUnit = () => {
+      const body = buf.join("\n").trim();
+      const wc = body.split(/\s+/).filter(Boolean).length;
+      if (wc >= 10) {
+        const autoHeading =
+          currHeading ||
+          body
+            .split("\n")
+            .map((l) => l.trim())
+            .find((l) => l.length >= 4 && l.length <= 78) ||
+          `${detectedKind === "slide" ? "Diapositive" : "Page"} ${currIdx}`;
+        rawUnits.push({
+          unitIndex: currIdx,
+          kind: detectedKind,
+          heading: autoHeading.replace(/^#{1,4}\s+/, "").trim(),
+          content: body,
+          wordCount: wc,
         });
       }
-    }
-  } else {
-    // 1. Fusionner les micro-sections (< 100 car.) avec leur voisin sans jamais dupliquer le titre
-    for (const sec of meaningful) {
-      const last = mergedBlocks[mergedBlocks.length - 1];
-      if (last && (last.content.length < 100 || sec.content.length < 100)) {
-        last.title = mergeChapterTitles(last.title, sec.title);
-        last.content = `${last.content}\n\n${sec.title}\n${sec.content}`;
+      buf = [];
+    };
+
+    for (const rawLine of lines) {
+      const m = rawLine.trim().match(SLIDE_PAGE_LINE_RE);
+      if (m) {
+        if (buf.length > 0) flushUnit();
+        currIdx = Number(m[1]) || rawUnits.length + 1;
+        currHeading = (m[2] || "").replace(/[-=]+\s*$/, "").trim();
       } else {
-        mergedBlocks.push({ ...sec, title: sanitizeChapterTitleDisplay(sec.title) });
+        buf.push(rawLine);
       }
     }
-    // 2. Si > 8 chapitres, fusionner de manière ÉQUILIBRÉE la paire adjacente la plus courte (fini le Chapitre 6 poubelle !)
-    while (mergedBlocks.length > 8) {
-      let bestIdx = 0;
-      let bestCombinedLen = Infinity;
-      for (let i = 0; i < mergedBlocks.length - 1; i++) {
-        const combined = mergedBlocks[i].content.length + mergedBlocks[i + 1].content.length;
-        if (combined < bestCombinedLen) {
-          bestCombinedLen = combined;
-          bestIdx = i;
-        }
+    flushUnit();
+  }
+
+  // 2. Sinon découpage par vrais titres hiérarchiques universels
+  if (rawUnits.length < 2) {
+    rawUnits.length = 0;
+    let currentTitle = "Fondamentaux & Définitions";
+    let buf: string[] = [];
+    let prevBlank = true;
+
+    const flushSec = () => {
+      const body = buf.join("\n").trim();
+      const wc = body.split(/\s+/).filter(Boolean).length;
+      if (wc >= 12) {
+        rawUnits.push({
+          unitIndex: rawUnits.length + 1,
+          kind: "section",
+          heading: currentTitle,
+          content: body,
+          wordCount: wc,
+        });
       }
-      const a = mergedBlocks[bestIdx];
-      const b = mergedBlocks[bestIdx + 1];
-      mergedBlocks.splice(bestIdx, 2, {
-        title: mergeChapterTitles(a.title, b.title),
-        content: `${a.content}\n\n${b.title}\n${b.content}`,
+      buf = [];
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        buf.push("");
+        prevBlank = true;
+        continue;
+      }
+      if (isUniversalHeadingLine(trimmed, prevBlank)) {
+        flushSec();
+        currentTitle =
+          trimmed
+            .replace(/^#{1,3}\s+/, "")
+            .replace(/^(?:chapitre|partie|section|module|titre|axe|th[èe]me)\s+[0-9IVX]+[\s:.\-—]*/i, "")
+            .replace(/^(?:I{1,3}|IV|V|VI{1,3}|IX|X|XI|XII|[1-9][0-9]?(?:\.[1-9])?)\s*[.)\-—]+\s+/, "")
+            .replace(/[:\s]+$/, "")
+            .trim() || `Section ${rawUnits.length + 1}`;
+      } else {
+        buf.push(rawLine);
+      }
+      prevBlank = false;
+    }
+    flushSec();
+  }
+
+  // 3. Filtrer les blocs purement administratifs (Conclusion/Bibliographie toujours exclus si > 1 section ; Plan/Objectifs si courts)
+  const evaluable = rawUnits.filter(
+    (u) =>
+      !(rawUnits.length > 1 && ALWAYS_EXCLUDED_CHAPTER_RE.test(u.heading)) &&
+      !(rawUnits.length > 2 && NON_EVALUABLE_CHAPTER_RE.test(u.heading) && u.wordCount < 220)
+  );
+  const activeUnits = evaluable.length > 0 ? evaluable : rawUnits;
+
+  // 4. Fallback paragraphes équilibrés si le document n'a aucune structure exploitable
+  if (activeUnits.length <= 1) {
+    const paragraphs = text
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 28 && !NON_EVALUABLE_CHAPTER_RE.test(p));
+    const totalWords = Math.max(1, text.split(/\s+/).filter(Boolean).length);
+    const targetCount = totalWords < 500 ? 1 : totalWords < 1400 ? 3 : totalWords < 3500 ? 4 : 5;
+    const perChunk = Math.max(1, Math.ceil(paragraphs.length / targetCount));
+    const blocks: CourseChapterBlock[] = [];
+    for (let i = 0; i < targetCount; i++) {
+      const slice = paragraphs.slice(i * perChunk, (i + 1) * perChunk).join("\n\n").trim();
+      if (slice.length < 40) continue;
+      const wc = Math.max(1, slice.split(/\s+/).filter(Boolean).length);
+      blocks.push({
+        id: `chap_${blocks.length + 1}`,
+        index: blocks.length,
+        title:
+          targetCount === 1
+            ? courseTitle || "Cours complet"
+            : `Partie ${blocks.length + 1} · ${courseTitle || "Support de cours"}`,
+        content: slice,
+        wordCount: wc,
+        factDensity: estimateUniversalFactDensity(slice),
+        maxQuestions: 200,
+        recommendedInitialCount: wc < 350 ? 5 : wc < 750 ? 7 : 10,
       });
     }
+    return blocks.length > 0
+      ? blocks
+      : [
+          {
+            id: "chap_1",
+            index: 0,
+            title: courseTitle || "Support de cours",
+            content: text,
+            wordCount: totalWords,
+            factDensity: estimateUniversalFactDensity(text),
+            maxQuestions: 200,
+            recommendedInitialCount: 10,
+          },
+        ];
   }
 
-  if (mergedBlocks.length === 0) {
-    mergedBlocks = [{ title: courseTitle || "Support de cours", content: text }];
-  }
+  // 5. Si le cours a déjà 2 à 7 sections structurelles explicites (I., II., Partie 1...), les préserver telles quelles !
+  //    Sinon (diaporama multi-slides ou > 7 sections), partitionner en 2 à 6 parties contiguës équilibrées.
+  let groups: Array<typeof activeUnits> = [];
+  if (activeUnits[0].kind === "section" && activeUnits.length >= 2 && activeUnits.length <= 7) {
+    groups = activeUnits.map((u) => [u]);
+  } else {
+    const totalWords = activeUnits.reduce((acc, u) => acc + u.wordCount, 0);
+    const desiredCount =
+      totalWords < 450
+        ? Math.min(2, activeUnits.length)
+        : totalWords < 1100
+        ? Math.min(2, activeUnits.length)
+        : totalWords < 2200
+        ? Math.min(3, activeUnits.length)
+        : totalWords < 4200
+        ? Math.min(4, activeUnits.length)
+        : totalWords < 7500
+        ? Math.min(5, activeUnits.length)
+        : Math.min(6, activeUnits.length);
 
-  // 3. Déduplication sémantique entre parties sœurs portant le même en-tête de diapositive (ex: 3x « Hémophilie »)
-  const titleCounts = new Map<string, number>();
-  for (const b of mergedBlocks) {
-    const clean = sanitizeChapterTitleDisplay(b.title);
-    b.title = clean;
-    const key = normalizeTitleToken(clean);
-    titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
-  }
-  const seenDuplicates = new Map<string, number>();
-  for (const b of mergedBlocks) {
-    const key = normalizeTitleToken(b.title);
-    if ((titleCounts.get(key) || 0) > 1) {
-      const seq = (seenDuplicates.get(key) || 0) + 1;
-      seenDuplicates.set(key, seq);
-      const sub = extractDistinctSubtitleFromBody(b.content, b.title);
-      b.title = sub ? `${b.title} · ${sub}` : `${b.title} (Volet ${seq})`;
+    const targetPerPart = totalWords / Math.max(1, desiredCount);
+    let cur: typeof activeUnits = [];
+    let curWords = 0;
+
+    for (let i = 0; i < activeUnits.length; i++) {
+      const u = activeUnits[i];
+      const remainingUnits = activeUnits.length - i;
+      const remainingSlots = desiredCount - groups.length;
+      const shouldBreak =
+        cur.length > 0 &&
+        groups.length < desiredCount - 1 &&
+        (remainingUnits <= remainingSlots ||
+          (curWords >= targetPerPart * 0.78 &&
+            Math.abs(curWords + u.wordCount - targetPerPart) > Math.abs(curWords - targetPerPart)));
+      if (shouldBreak) {
+        groups.push(cur);
+        cur = [u];
+        curWords = u.wordCount;
+      } else {
+        cur.push(u);
+        curWords += u.wordCount;
+      }
     }
+    if (cur.length > 0) groups.push(cur);
   }
 
-  return mergedBlocks.map((b, idx) => {
-    const wordCount = Math.max(1, b.content.split(/\s+/).filter(Boolean).length);
-    const factDensity = estimateFactDensity(b.content);
-    // Plafond honnête anti-redondance : ~0.85 QCM par fait distinct (évite d'étirer 10 faits en 20 paraphrases)
-    const maxQuestions = Math.max(5, Math.min(25, Math.round(factDensity * 0.85)));
+  return groups.map((grp, idx) => {
+    const content = grp.map((u) => `${u.heading}\n${u.content}`).join("\n\n").trim();
+    const wc = grp.reduce((acc, u) => acc + u.wordCount, 0);
+    const title =
+      sanitizeChapterTitleDisplay(grp.map((u) => u.heading).join(" · ")) || `Partie ${idx + 1}`;
     return {
       id: `chap_${idx + 1}`,
       index: idx,
-      title: b.title.charAt(0).toUpperCase() + b.title.slice(1),
-      content: b.content,
-      wordCount,
-      factDensity,
-      maxQuestions,
+      title: title.charAt(0).toUpperCase() + title.slice(1),
+      content,
+      wordCount: wc,
+      factDensity: estimateUniversalFactDensity(content),
+      maxQuestions: 200,
+      sourceRange: {
+        kind: grp[0].kind,
+        startUnit: grp[0].unitIndex,
+        endUnit: grp[grp.length - 1].unitIndex,
+      },
+      recommendedInitialCount: wc < 350 ? 5 : wc < 750 ? 7 : 10,
     };
   });
 }

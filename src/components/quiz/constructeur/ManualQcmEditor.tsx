@@ -298,7 +298,7 @@ export const ManualQcmEditor: React.FC<ManualQcmEditorProps> = ({
     <div className="mx-auto max-w-[760px] pb-28">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-serif text-[26px] font-semibold tracking-tight text-foreground">
+          <h1 className="font-display text-[24px] font-semibold tracking-[-0.02em] text-foreground">
             Rédiger des QCM
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -512,6 +512,8 @@ export const ManualQcmEditor: React.FC<ManualQcmEditorProps> = ({
                           </button>
 
                           <input
+                            id={`manual-qcm-${draft.id}-opt-${letter}`}
+                            name={`option-${draft.id}-${letter}`}
                             type="text"
                             value={draft.options[oi]}
                             aria-label={`Texte de la proposition ${letter}`}
@@ -537,6 +539,8 @@ export const ManualQcmEditor: React.FC<ManualQcmEditorProps> = ({
                         {draft.showPerItemRationales && (
                           <div className="pl-[52px]">
                             <input
+                              id={`manual-qcm-${draft.id}-rat-${letter}`}
+                              name={`rationale-${draft.id}-${letter}`}
                               type="text"
                               value={draft.optionRationales[oi]}
                               aria-label={`Justification de la proposition ${letter}`}

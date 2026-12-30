@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { normalizeDuelQuestions } from "@/lib/duelQuestion";
 
 export interface DuelQuestion {
@@ -53,9 +53,8 @@ export function useDuel(duelId?: string) {
   const [userId, setUserId] = useState<string | null>(null);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      setUserId(user?.id ?? null);
-      console.log("[useDuel] userId initialisé:", user?.id ?? "non connecté");
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUserId(session?.user?.id ?? null);
     });
   }, []);
 
@@ -96,41 +95,30 @@ export function useDuel(duelId?: string) {
   const createDuel = useCallback(async (
     questionCount: number, questions: DuelQuestion[], sourceType: string, qcmSessionId?: string
   ): Promise<string | null> => {
-    console.log("[createDuel] === DÉBUT DE CRÉATION ===");
-    console.log("[createDuel] questionCount:", questionCount);
-    console.log("[createDuel] questions count:", questions?.length);
-    console.log("[createDuel] sourceType:", sourceType);
-    console.log("[createDuel] qcmSessionId:", qcmSessionId);
-    console.log("[createDuel] userId courant:", userId);
-
     let currentUserId = userId;
     if (!currentUserId) {
-      console.log("[createDuel] userId est null, tentative getUser()...");
       try {
         const { data: { user }, error: authError } = await supabase.auth.getUser();
         if (authError) {
-          console.error("[createDuel] Erreur auth.getUser():", authError);
+          console.error("[useDuel] Erreur auth.getUser():", authError);
           toast.error("Erreur d'authentification. Reconnectez-vous.");
           return null;
         }
         if (user) {
           currentUserId = user.id;
           setUserId(user.id);
-          console.log("[createDuel] userId récupéré via getUser():", user.id);
         } else {
-          console.error("[createDuel] Pas d'utilisateur connecté");
           toast.error("Vous n'êtes pas authentifié. Reconnectez-vous.");
           return null;
         }
       } catch (e) {
-        console.error("[createDuel] Exception dans getUser():", e);
+        console.error("[useDuel] Exception dans getUser():", e);
         toast.error("Erreur d'authentification inattendue.");
         return null;
       }
     }
 
     const inviteCode = generateInviteCode();
-    console.log("[createDuel] inviteCode généré:", inviteCode);
 
     // Extraire le sourceType propre (sans le timeLimit qui y était collé)
     const cleanSourceType = sourceType.includes("|") ? sourceType.split("|")[0] : sourceType;
@@ -143,8 +131,6 @@ export function useDuel(duelId?: string) {
       source_type: cleanSourceType,
       qcm_session_id: qcmSessionId || null,
     };
-
-    console.log("[createDuel] Payload d'insertion:", JSON.stringify(payload, null, 2).substring(0, 500));
 
     setLoading(true);
     try {
@@ -173,7 +159,6 @@ export function useDuel(duelId?: string) {
         return null;
       }
 
-      console.log("[createDuel] ✅ Duel créé avec succès! ID:", data.id);
       toast.success("Arène créée avec succès !");
       return data.id as string;
     } catch (e) {

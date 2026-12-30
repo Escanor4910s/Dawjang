@@ -107,6 +107,12 @@ function isRouteActive(pathname: string, item: NavItem): boolean {
 const EASE_OUT_SNAP = [0.23, 1, 0.32, 1] as const;
 
 export function AppSidebar() {
+  const { isMobile } = useSidebar();
+  if (isMobile) return null;
+  return <DesktopAppSidebar />;
+}
+
+function DesktopAppSidebar() {
   const { state, toggleSidebar, isMobile, setOpenMobile } = useSidebar();
   const { studioTheme, setStudioTheme, resolvedMode } = useTheme();
   const collapsed = state === "collapsed" && !isMobile;
@@ -578,7 +584,7 @@ export function AppSidebar() {
                   open={collapsedFichesOpen}
                   onOpenChange={setCollapsedFichesOpen}
                 >
-                  <Tooltip open={collapsedFichesOpen ? false : undefined}>
+                  <Tooltip>
                     <TooltipTrigger asChild>
                       <PopoverTrigger asChild>
                         <button
@@ -599,13 +605,15 @@ export function AppSidebar() {
                         </button>
                       </PopoverTrigger>
                     </TooltipTrigger>
-                    <TooltipContent
-                      side="right"
-                      sideOffset={12}
-                      className={SIDEBAR_TOOLTIP_CLASS}
-                    >
-                      Fiches
-                    </TooltipContent>
+                    {!collapsedFichesOpen && (
+                      <TooltipContent
+                        side="right"
+                        sideOffset={12}
+                        className={SIDEBAR_TOOLTIP_CLASS}
+                      >
+                        Fiches
+                      </TooltipContent>
+                    )}
                   </Tooltip>
 
                   <PopoverContent
@@ -655,7 +663,7 @@ export function AppSidebar() {
                   open={collapsedMoreOpen}
                   onOpenChange={setCollapsedMoreOpen}
                 >
-                  <Tooltip open={collapsedMoreOpen ? false : undefined}>
+                  <Tooltip>
                     <TooltipTrigger asChild>
                       <PopoverTrigger asChild>
                         <button
@@ -676,13 +684,15 @@ export function AppSidebar() {
                         </button>
                       </PopoverTrigger>
                     </TooltipTrigger>
-                    <TooltipContent
-                      side="right"
-                      sideOffset={12}
-                      className={SIDEBAR_TOOLTIP_CLASS}
-                    >
-                      Plus d'outils
-                    </TooltipContent>
+                    {!collapsedMoreOpen && (
+                      <TooltipContent
+                        side="right"
+                        sideOffset={12}
+                        className={SIDEBAR_TOOLTIP_CLASS}
+                      >
+                        Plus d'outils
+                      </TooltipContent>
+                    )}
                   </Tooltip>
 
                   <PopoverContent
@@ -985,7 +995,7 @@ export function AppSidebar() {
                       open={collapsedPaletteOpen}
                       onOpenChange={setCollapsedPaletteOpen}
                     >
-                      <Tooltip open={collapsedPaletteOpen ? false : undefined}>
+                      <Tooltip>
                         <TooltipTrigger asChild>
                           <PopoverTrigger asChild>
                             <button
@@ -1001,13 +1011,15 @@ export function AppSidebar() {
                             </button>
                           </PopoverTrigger>
                         </TooltipTrigger>
-                        <TooltipContent
-                          side="right"
-                          sideOffset={12}
-                          className={SIDEBAR_TOOLTIP_CLASS}
-                        >
-                          Thème de couleur
-                        </TooltipContent>
+                        {!collapsedPaletteOpen && (
+                          <TooltipContent
+                            side="right"
+                            sideOffset={12}
+                            className={SIDEBAR_TOOLTIP_CLASS}
+                          >
+                            Thème de couleur
+                          </TooltipContent>
+                        )}
                       </Tooltip>
 
                       <PopoverContent
@@ -1111,7 +1123,7 @@ export function AppSidebar() {
               </Tooltip>
 
               {/* Déclencheur circulaire de la banderole vers le haut */}
-              <Tooltip open={utilityRibbonOpen ? false : undefined}>
+              <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
@@ -1138,13 +1150,15 @@ export function AppSidebar() {
                     )}
                   </button>
                 </TooltipTrigger>
-                <TooltipContent
-                  side="right"
-                  sideOffset={12}
-                  className={SIDEBAR_TOOLTIP_CLASS}
-                >
-                  Notifications · Thème · Paramètres
-                </TooltipContent>
+                {!utilityRibbonOpen && (
+                  <TooltipContent
+                    side="right"
+                    sideOffset={12}
+                    className={SIDEBAR_TOOLTIP_CLASS}
+                  >
+                    Notifications · Thème · Paramètres
+                  </TooltipContent>
+                )}
               </Tooltip>
 
               <UserAvatar collapsed={true} hideNotifications={true} />

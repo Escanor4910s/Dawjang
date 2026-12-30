@@ -4,7 +4,36 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const Dialog = DialogPrimitive.Root;
+const Dialog = ({
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Root>) => {
+  // Évacue tout focus en arrière-plan (ex. bouton du dock mobile) avant que Radix
+  // ne pose aria-hidden="true" sur les ancêtres hors-modale (modes contrôlé & non contrôlé).
+  const evictBackgroundFocus = React.useCallback(() => {
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('[role="dialog"]')) {
+      active.blur();
+    }
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!props.open) return;
+    evictBackgroundFocus();
+  }, [props.open, evictBackgroundFocus]);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) evictBackgroundFocus();
+      onOpenChange?.(nextOpen);
+    },
+    [evictBackgroundFocus, onOpenChange]
+  );
+
+  return <DialogPrimitive.Root {...props} onOpenChange={handleOpenChange} />;
+};
+Dialog.displayName = "Dialog";
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogPortal = DialogPrimitive.Portal;
 const DialogClose = DialogPrimitive.Close;

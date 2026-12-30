@@ -398,7 +398,7 @@ export const QuizLibrary = () => {
                       key={tab.id}
                       type="button"
                       onClick={() => setSelectedTypeFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] whitespace-nowrap ${
                         selectedTypeFilter === tab.id
                           ? "bg-foreground text-background shadow-sm"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -414,7 +414,7 @@ export const QuizLibrary = () => {
                   <button
                     type="button"
                     onClick={() => setViewLayout("grid")}
-                    className={`p-1.5 rounded-md transition-all ${
+                    className={`p-1.5 rounded-md transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                       viewLayout === "grid"
                         ? "bg-foreground text-background shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
@@ -426,7 +426,7 @@ export const QuizLibrary = () => {
                   <button
                     type="button"
                     onClick={() => setViewLayout("list")}
-                    className={`p-1.5 rounded-md transition-all ${
+                    className={`p-1.5 rounded-md transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                       viewLayout === "list"
                         ? "bg-foreground text-background shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
@@ -677,7 +677,7 @@ export const QuizLibrary = () => {
               return (
                 <Card
                   key={session.id}
-                  className="bg-gradient-card shadow-sm border border-border/80 hover:border-foreground/30 transition-all p-3.5 sm:px-5 animate-fade-in"
+                  className="bg-gradient-card shadow-sm border border-border/80 hover:border-foreground/30 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-3.5 sm:px-5 animate-fade-in"
                   style={{ animationDelay: `${Math.min(index * 0.03, 0.3)}s` }}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

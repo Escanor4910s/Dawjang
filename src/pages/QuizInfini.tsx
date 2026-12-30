@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { Infinity as InfinityIcon, CheckCircle2, XCircle, Loader2, StopCircle, Sparkles } from "lucide-react";
 import { generateQuizWithLovable } from "@/lib/lovableAiService";

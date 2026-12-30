@@ -574,15 +574,15 @@ export default function Infini() {
             <Card className="p-6 space-y-6">
               {/* 1. SOURCE DU COURS À TRANSFORMER EN QCM */}
               <div className="space-y-3">
-                <label className="text-sm font-semibold">
+                <p className="text-sm font-semibold">
                   1. Source du cours à transformer en QCM
-                </label>
+                </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
                     onClick={() => setSourceMode("file")}
-                    className={`p-3.5 rounded-xl border text-left transition-all ${
+                    className={`p-3.5 rounded-xl border text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                       sourceMode === "file"
                         ? "border-primary bg-primary/5 ring-1 ring-primary"
                         : "border-border hover:border-primary/40"
@@ -600,7 +600,7 @@ export default function Infini() {
                   <button
                     type="button"
                     onClick={() => setSourceMode("text")}
-                    className={`p-3.5 rounded-xl border text-left transition-all ${
+                    className={`p-3.5 rounded-xl border text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                       sourceMode === "text"
                         ? "border-primary bg-primary/5 ring-1 ring-primary"
                         : "border-border hover:border-primary/40"
@@ -622,8 +622,10 @@ export default function Infini() {
                     value={courseTitle}
                     onChange={(e) => setCourseTitle(e.target.value)}
                   />
-                  <label className="cursor-pointer shrink-0">
+                  <label htmlFor="infini-course-upload" className="cursor-pointer shrink-0">
                     <input
+                      id="infini-course-upload"
+                      name="infiniCourseFiles"
                       type="file"
                       multiple
                       accept=".pdf,.txt,.md,.docx"
@@ -681,9 +683,9 @@ export default function Infini() {
               {/* 2. TYPES DE QCM À PRODUIRE (GRILLE DE CARTES MULTI-SÉLECTION) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-semibold">
+                  <p className="text-sm font-semibold">
                     2. Type(s) de QCM à produire (vous pouvez en choisir 1 seul, 2 ou plusieurs)
-                  </label>
+                  </p>
                   <span className="text-xs text-primary font-semibold">
                     {selectedFormats.length} mode(s) sélectionné(s)
                   </span>
@@ -697,7 +699,7 @@ export default function Infini() {
                         key={fmt.id}
                         type="button"
                         onClick={() => toggleFormat(fmt.id)}
-                        className={`p-3 rounded-xl border text-left transition-all flex items-start justify-between gap-2 ${
+                        className={`p-3 rounded-xl border text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start justify-between gap-2 ${
                           active
                             ? "border-primary bg-primary/[0.06] ring-1 ring-primary shadow-sm"
                             : "border-border bg-background hover:border-primary/40 opacity-75"
@@ -729,9 +731,9 @@ export default function Infini() {
               {/* 3. MOTEUR D'ÉVALUATION DOCIMOLOGIQUE : DAWIA 1 vs DAWIA 2 */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-semibold">
+                  <p className="text-sm font-semibold">
                     3. Moteur d'évaluation docimologique
-                  </label>
+                  </p>
                   <Badge variant="outline" className="text-[11px] text-primary border-primary/30">
                     Haute Précision
                   </Badge>
@@ -741,7 +743,7 @@ export default function Infini() {
                   <button
                     type="button"
                     onClick={() => setWritingSignature("UCAD_AMPHI")}
-                    className={`p-4 rounded-xl border text-left transition-all space-y-1.5 ${
+                    className={`p-4 rounded-xl border text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] space-y-1.5 ${
                       writingSignature === "UCAD_AMPHI"
                         ? "border-primary bg-primary/[0.06] ring-1 ring-primary"
                         : "border-border hover:border-primary/40"
@@ -765,7 +767,7 @@ export default function Infini() {
                   <button
                     type="button"
                     onClick={() => setWritingSignature("HARVARD_OXFORD_UCAD")}
-                    className={`p-4 rounded-xl border text-left transition-all space-y-1.5 ${
+                    className={`p-4 rounded-xl border text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] space-y-1.5 ${
                       writingSignature === "HARVARD_OXFORD_UCAD"
                         ? "border-primary bg-primary/[0.06] ring-1 ring-primary"
                         : "border-border hover:border-primary/40"

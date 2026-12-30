@@ -4,6 +4,7 @@ import OpenAI from "https://esm.sh/openai@4.68.0";
 import { requireAuth } from "../_shared/auth-guard.ts";
 import { validateMedicalSummaryInputs } from "../_shared/medical-input-guard.ts";
 import { consumeDailyQuota, getUserPlanInfo } from "../_shared/plan-utils.ts";
+import { resolveDefaultAiModel } from "../_shared/llm.ts";
 
 // 1. Définition stricte du JSON Schema (10 sections identiques à RemNote)
 export const medicalSummaryJsonSchema = {
@@ -366,7 +367,7 @@ serve(async (req) => {
 
     const modelName = openAiKey
       ? "gpt-4o-2024-08-06"
-      : "google/gemini-3.7-flash";
+      : resolveDefaultAiModel();
 
     // Construction du message multimodal (Texte + Images des diapos si disponibles)
     // B — customSystemExtra injecté dans USER uniquement (jamais dans SYSTEM) pour prévenir l'injection

@@ -162,7 +162,8 @@ export default {
 				'marquee': 'marquee 25s linear infinite'
 			},
 			fontFamily: {
-				sans: ['Plus Jakarta Sans', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+				sans: ['Plus Jakarta Sans', 'Instrument Sans', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+				display: ['Instrument Sans', 'Plus Jakarta Sans', 'ui-sans-serif', 'system-ui', 'sans-serif'],
 				serif: ['Instrument Serif', 'Playfair Display', 'ui-serif', 'Georgia', 'Cambria', 'serif'],
 				mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
 			}

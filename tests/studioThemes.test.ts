@@ -101,14 +101,14 @@ describe("DawJang Studio Color Theme System (7 curated themes + strict Landing i
     expect(settingsSrc).toContain("Palette de couleur du Studio");
   });
 
-  it("exposes 1-click Studio theme switchers in AppSidebar and DashboardHeroBanner", () => {
+  it("exposes 1-click Studio theme switchers in AppSidebar and Dashboard", () => {
     const sidebarSrc = readProjectFile("src/components/AppSidebar.tsx");
     expect(sidebarSrc).toContain("STUDIO_THEMES");
     expect(sidebarSrc).toContain("setStudioTheme");
 
-    const bannerSrc = readProjectFile("src/components/dashboard/DashboardHeroBanner.tsx");
-    expect(bannerSrc).toContain("STUDIO_THEME_MAP");
-    expect(bannerSrc).toContain("setStudioTheme");
+    const dashboardSrc = readProjectFile("src/pages/Dashboard.tsx");
+    expect(dashboardSrc).toContain("STUDIO_THEME_MAP");
+    expect(dashboardSrc).toContain("setStudioTheme");
   });
 
   it("contains zero hardcoded warm beige/brown shell surface leaks in core Studio chrome", () => {
@@ -117,6 +117,8 @@ describe("DawJang Studio Color Theme System (7 curated themes + strict Landing i
       "src/components/ui/sidebar.tsx",
       "src/components/AppSidebar.tsx",
       "src/pages/Dashboard.tsx",
+      "src/components/dashboard/SessionFocusCard.tsx",
+      "src/components/dashboard/MomentumCompanionCard.tsx",
       "src/components/quiz/ConstructeurQCM.tsx",
       "src/components/generation/LiveGenerationOrb.tsx",
       "src/components/ui/toaster.tsx",

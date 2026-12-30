@@ -94,6 +94,9 @@ export default function SyntheseGenerator({
               <h2 className="font-bold text-lg text-foreground">Générateur Modulaire de Synthèse</h2>
             </div>
             <select
+              id="synthese-generator-doctrine"
+              name="doctrine"
+              aria-label="Méthode de synthèse"
               value={doctrine}
               onChange={(e) => setDoctrine(e.target.value as Doctrine)}
               className="px-3 py-1.5 rounded-xl border border-border bg-background text-foreground text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary"
@@ -108,6 +111,9 @@ export default function SyntheseGenerator({
 
           <div className="space-y-3">
             <input
+              id="synthese-generator-title"
+              name="syntheseTitle"
+              aria-label="Titre de la synthèse"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -127,7 +133,7 @@ export default function SyntheseGenerator({
                   key={preset}
                   type="button"
                   onClick={() => setWordLimit(preset)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                     wordLimit === preset
                       ? "bg-primary text-primary-foreground shadow-xs"
                       : "bg-muted text-muted-foreground hover:text-foreground"

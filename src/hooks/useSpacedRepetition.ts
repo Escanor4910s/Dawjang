@@ -1,20 +1,16 @@
-/**
- * useSpacedRepetition.ts
- * ────────────────────────────────────────────────────────────
- * SM-2 Algorithm for Spaced Repetition (SuperMemo 2)
- * 
- * Quality rating (0-5):
- *   0 - Complete blackout
- *   1 - Incorrect; correct answer remembered upon seeing it
- *   2 - Incorrect; but correct answer seemed easy to recall
- *   3 - Correct; but with significant difficulty
- *   4 - Correct; after hesitation
- *   5 - Perfect response
- * ────────────────────────────────────────────────────────────
- */
+// src/hooks/useSpacedRepetition.ts
+// Hook FSRS-6 unifié (Supabase + IndexedDB offline) pour le tableau de bord, l'agenda et les prévisions 7 jours.
 
 import { useState, useEffect, useCallback } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { scheduleReview, type SrsRating } from "@/lib/flashcards/fsrs";
+import {
+  loadLocalFlashcards,
+  subscribeFlashcardsUpdated,
+  syncFlashcardsWithCloud,
+  upsertFlashcards,
+} from "@/lib/flashcards/store";
+import { getSavedStudentProfile } from "@/lib/studentProfile";
+import type { RemFlashcardV3 } from "@/lib/flashcards/types";
 
 export interface ReviewCard {
   id: string;
@@ -22,17 +18,20 @@ export interface ReviewCard {
   answer: string;
   course_id: string;
   courseName: string;
-  ease_factor: number;
+  remPath: string[];
+  stability: number;
+  difficulty: number;
   interval: number;
   repetitions: number;
   next_review: string;
+  card: RemFlashcardV3;
 }
 
 export interface ReviewStats {
   dueToday: number;
   dueTomorrow: number;
   totalCards: number;
-  masteredCards: number;  // cards with interval > 21 days
+  masteredCards: number;
   streakDays: number;
 }
 
@@ -42,41 +41,43 @@ export interface DailyForecast {
   count: number;
 }
 
-function computeSM2(
-  quality: number,
-  oldEase: number,
-  oldInterval: number,
-  oldReps: number
-): { easeFactor: number; interval: number; repetitions: number } {
-  // Clamp quality
-  const q = Math.max(0, Math.min(5, quality));
+export interface ScheduledReviewItem {
+  id: string;
+  question: string;
+  courseName: string;
+  interval: number;
+  repetitions: number;
+  next_review: string;
+}
 
-  let easeFactor = oldEase + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
-  if (easeFactor < 1.3) easeFactor = 1.3;
+function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
-  let interval: number;
-  let repetitions: number;
-
-  if (q < 3) {
-    // Failed — reset
-    repetitions = 0;
-    interval = 1;
-  } else {
-    repetitions = oldReps + 1;
-    if (repetitions === 1) {
-      interval = 1;
-    } else if (repetitions === 2) {
-      interval = 6;
-    } else {
-      interval = Math.round(oldInterval * easeFactor);
-    }
-  }
-
-  return { easeFactor, interval, repetitions };
+function toReviewCard(c: RemFlashcardV3): ReviewCard {
+  return {
+    id: c.id,
+    question: c.content.front,
+    answer: c.content.backSummary,
+    course_id: c.courseId,
+    courseName: c.lessonTitle,
+    remPath: c.anchor.remPath,
+    stability: c.fsrs.stability,
+    difficulty: c.fsrs.difficulty,
+    interval: c.intervalDays,
+    repetitions: c.repetitionCount,
+    next_review: new Date(c.fsrs.dueAt).toISOString(),
+    card: c,
+  };
 }
 
 export function useSpacedRepetition() {
+  const [allCards, setAllCards] = useState<RemFlashcardV3[]>([]);
   const [dueCards, setDueCards] = useState<ReviewCard[]>([]);
+  const [allScheduledCards, setAllScheduledCards] = useState<ScheduledReviewItem[]>([]);
   const [stats, setStats] = useState<ReviewStats>({
     dueToday: 0,
     dueTomorrow: 0,
@@ -87,138 +88,139 @@ export function useSpacedRepetition() {
   const [forecast, setForecast] = useState<DailyForecast[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchDueCards = useCallback(async () => {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+  const computeFromCards = useCallback((cards: RemFlashcardV3[]) => {
+    const active = cards.filter((c) => !c.deletedAt);
+    setAllCards(active);
 
-      const now = new Date().toISOString();
+    const now = Date.now();
+    const due = active
+      .filter((c) => c.fsrs.phase !== "new" && c.fsrs.dueAt <= now)
+      .sort((a, b) => a.fsrs.dueAt - b.fsrs.dueAt);
 
-      // Fetch cards due for review (next_review <= now)
-      const { data: dueData, error: dueError } = await supabase
-        .from("flashcards")
-        .select("id, question, answer, course_id, ease_factor, interval, repetitions, next_review, courses(title)")
-        .eq("user_id", user.id)
-        .lte("next_review", now)
-        .order("next_review", { ascending: true });
+    setDueCards(due.map(toReviewCard));
 
-      if (dueError) throw dueError;
+    const scheduled: ScheduledReviewItem[] = active.map((c) => ({
+      id: c.id,
+      question: c.content.front,
+      courseName: c.lessonTitle,
+      interval: c.intervalDays,
+      repetitions: c.repetitionCount,
+      next_review: new Date(c.fsrs.dueAt).toISOString(),
+    }));
+    setAllScheduledCards(scheduled);
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const cards: ReviewCard[] = (dueData || []).map((c: any) => ({
-        id: c.id,
-        question: c.question,
-        answer: c.answer,
-        course_id: c.course_id,
-        courseName: c.courses?.title || "Sans cours",
-        ease_factor: c.ease_factor ?? 2.5,
-        interval: c.interval ?? 0,
-        repetitions: c.repetitions ?? 0,
-        next_review: c.next_review,
-      }));
+    const tomorrowStart = new Date();
+    tomorrowStart.setDate(tomorrowStart.getDate() + 1);
+    tomorrowStart.setHours(0, 0, 0, 0);
+    const tomorrowEnd = new Date(tomorrowStart);
+    tomorrowEnd.setHours(23, 59, 59, 999);
 
-      setDueCards(cards);
+    const dueTomorrow = active.filter(
+      (c) =>
+        c.fsrs.phase !== "new" &&
+        c.fsrs.dueAt >= tomorrowStart.getTime() &&
+        c.fsrs.dueAt <= tomorrowEnd.getTime()
+    ).length;
 
-      // Fetch all cards for stats
-      const { data: allData } = await supabase
-        .from("flashcards")
-        .select("id, interval, next_review")
-        .eq("user_id", user.id);
+    setStats({
+      dueToday: due.length,
+      dueTomorrow,
+      totalCards: active.length,
+      masteredCards: active.filter((c) => c.status === "mastered").length,
+      streakDays: 0,
+    });
 
-      const allCards = allData || [];
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(23, 59, 59, 999);
+    const forecastData: DailyForecast[] = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() + i);
+      const dayStart = new Date(d);
+      dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(d);
+      dayEnd.setHours(23, 59, 59, 999);
 
-      const dueTomorrow = allCards.filter(c => {
-        const nr = new Date(c.next_review);
-        return nr > new Date() && nr <= tomorrow;
+      const count = active.filter((c) => {
+        if (c.fsrs.phase === "new") return false;
+        const ts = c.fsrs.dueAt;
+        return i === 0 ? ts <= dayEnd.getTime() : ts >= dayStart.getTime() && ts <= dayEnd.getTime();
       }).length;
 
-      setStats({
-        dueToday: cards.length,
-        dueTomorrow,
-        totalCards: allCards.length,
-        masteredCards: allCards.filter(c => c.interval > 21).length,
-        streakDays: 0, // Could be computed from a separate streak table
+      forecastData.push({
+        date: toLocalDateKey(d),
+        label:
+          i === 0
+            ? "Aujourd'hui"
+            : i === 1
+            ? "Demain"
+            : d.toLocaleDateString("fr-FR", { weekday: "short" }),
+        count,
       });
-
-      // Build 7-day forecast
-      const forecastData: DailyForecast[] = [];
-      for (let i = 0; i < 7; i++) {
-        const d = new Date();
-        d.setDate(d.getDate() + i);
-        const dayStart = new Date(d); dayStart.setHours(0, 0, 0, 0);
-        const dayEnd = new Date(d); dayEnd.setHours(23, 59, 59, 999);
-
-        const count = allCards.filter(c => {
-          const nr = new Date(c.next_review);
-          return nr >= dayStart && nr <= dayEnd;
-        }).length;
-
-        const label = i === 0 ? "Aujourd'hui" : i === 1 ? "Demain" :
-          d.toLocaleDateString("fr-FR", { weekday: "short" });
-
-        forecastData.push({
-          date: d.toISOString().split("T")[0],
-          label,
-          count,
-        });
-      }
-      setForecast(forecastData);
-    } catch (err) {
-      console.error("Error fetching due cards:", err);
-    } finally {
-      setLoading(false);
     }
+    setForecast(forecastData);
   }, []);
 
-  useEffect(() => {
-    fetchDueCards();
-  }, [fetchDueCards]);
+  const refreshCards = useCallback(async () => {
+    try {
+      const local = await loadLocalFlashcards();
+      computeFromCards(local);
+      setLoading(false);
 
-  const reviewCard = useCallback(async (cardId: string, quality: number) => {
-    const card = dueCards.find(c => c.id === cardId);
-    if (!card) return;
-
-    const { easeFactor, interval, repetitions } = computeSM2(
-      quality,
-      card.ease_factor,
-      card.interval,
-      card.repetitions
-    );
-
-    const nextReview = new Date();
-    nextReview.setDate(nextReview.getDate() + interval);
-
-    const { error } = await supabase
-      .from("flashcards")
-      .update({
-        ease_factor: easeFactor,
-        interval,
-        repetitions,
-        next_review: nextReview.toISOString(),
-      })
-      .eq("id", cardId);
-
-    if (!error) {
-      // Remove from current due list
-      setDueCards(prev => prev.filter(c => c.id !== cardId));
-      setStats(prev => ({
-        ...prev,
-        dueToday: prev.dueToday - 1,
-      }));
+      const synced = await syncFlashcardsWithCloud();
+      computeFromCards(synced);
+    } catch (err) {
+      console.error("[useSpacedRepetition] refresh error:", err);
+      setLoading(false);
     }
+  }, [computeFromCards]);
 
-    return !error;
-  }, [dueCards]);
+  useEffect(() => {
+    refreshCards();
+    return subscribeFlashcardsUpdated(() => {
+      loadLocalFlashcards().then(computeFromCards).catch(() => {});
+    });
+  }, [refreshCards, computeFromCards]);
+
+  const reviewCard = useCallback(
+    async (cardId: string, ratingOrSm2Quality: number) => {
+      const target = allCards.find((c) => c.id === cardId);
+      if (!target) return false;
+
+      const fsrsRating: SrsRating =
+        ratingOrSm2Quality <= 1
+          ? 1
+          : ratingOrSm2Quality === 2
+          ? 2
+          : ratingOrSm2Quality === 3
+          ? 3
+          : 4;
+
+      const profile = getSavedStudentProfile();
+      const retention = Math.min(0.97, Math.max(0.7, (profile.targetRetention || 90) / 100));
+
+      const updated: RemFlashcardV3 = {
+        ...target,
+        fsrs: scheduleReview(target.fsrs, fsrsRating, {
+          now: Date.now(),
+          retention,
+          enableFuzz: true,
+        }),
+      };
+
+      const nextAll = await upsertFlashcards([updated], allCards);
+      computeFromCards(nextAll);
+      return true;
+    },
+    [allCards, computeFromCards]
+  );
 
   return {
+    allCards,
     dueCards,
+    allScheduledCards,
     stats,
     forecast,
     loading,
     reviewCard,
-    refreshCards: fetchDueCards,
+    refreshCards,
   };
 }

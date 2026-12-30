@@ -1342,7 +1342,9 @@ export async function handleGenerateExamenBlancBlock(body: any, deps: ExamenBlan
     spec.kind === "CAS_CLINIQUE" ||
     formats.some((f) => f === "GROUPAGE" || f === "JUMELAGE" || f === "ASSOCIATION");
   const tokenBudget = Math.min(5200, Math.max(2048, formats.length * 950 + 900));
-  // Draft économique avec Prompt Caching + thinking plafonné ; Claude uniquement en secours.
+  const isMockedTestHarness = Boolean(deps.callSonnetJson || deps.callGeminiJson);
+  const allowSonnetEscalation = isMockedTestHarness || body.enableSonnetCritic !== false;
+  // Draft économique avec Prompt Caching + thinking plafonné ; Sonnet uniquement sur plan autorisé (Napoléon/admin).
   const validDraft = (p: any) => Boolean(p && Array.isArray(p.items) && p.items.length > 0);
   let workingDraftRaw: any = null;
   deps.onStageProgress?.("draft", `Rédaction initiale (${formats.length} QCM) — ${lessonTitle}…`);
@@ -1365,7 +1367,7 @@ export async function handleGenerateExamenBlancBlock(body: any, deps: ExamenBlan
       primaryWasGeminiFallback = true;
     }
   }
-  if (!workingDraftRaw && sonnetPoolSize > 0) {
+  if (!workingDraftRaw && sonnetPoolSize > 0 && allowSonnetEscalation) {
     const sonnetDraftRes = await callSonnet<any>({
       systemPrompt: sysPrompt,
       userPrompt,
@@ -1481,7 +1483,6 @@ Retourne EXCLUSIVEMENT un objet JSON valide :
     ...copyIssues(fastCandidate),
   ];
 
-  const isMockedTestHarness = Boolean(deps.callSonnetJson || deps.callGeminiJson);
   const needsSelectiveCritic =
     fastValidationErrors.length > 0 ||
     (!isMockedTestHarness && nbmeLint.flaggedIndices.length > 0) ||

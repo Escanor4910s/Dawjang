@@ -4,7 +4,7 @@ import {
   Sparkles, X, Minimize2, Maximize2, Send, 
   Brain, FileText, Activity, ChevronRight, CornerDownLeft
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { askMorWithLovable } from "@/lib/lovableAiService";
 
@@ -223,6 +223,9 @@ export const AgentMor = ({ forceState, contextMessage, onClose, courseId }: Agen
             <div className="p-4 bg-white dark:bg-[#161614] border-t border-black/5 dark:border-white/5">
               <form onSubmit={handleSubmit} className="relative flex items-center">
                 <input
+                  id="agent-mor-question-desktop"
+                  name="morQuestion"
+                  aria-label="Posez votre question clinique"
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -314,6 +317,9 @@ export const AgentMor = ({ forceState, contextMessage, onClose, courseId }: Agen
               <div className="p-6 bg-white dark:bg-[#161614] border-t border-black/5 dark:border-white/5 shrink-0">
                 <form onSubmit={handleSubmit} className="relative">
                   <input
+                    id="agent-mor-question-compact"
+                    name="morJustification"
+                    aria-label="Demander une justification"
                     type="text"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}

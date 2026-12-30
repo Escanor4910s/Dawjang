@@ -1,6 +1,12 @@
-import { untypedTable } from "@/lib/untypedDb";
+import { untypedRpc, untypedTable } from "@/lib/untypedDb";
 // src/lib/syncEngine.ts
 import { supabase } from "@/integrations/supabase/client";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function escapeIlikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 export type SyncEntityKind = "quiz" | "flashcard" | "course" | "summary";
 
@@ -221,14 +227,19 @@ export async function permanentlyDeleteEntity(
   // 2. Suppression dans la table Supabase correspondante
   const tableName = SUPABASE_TABLE_MAP[kind];
   try {
+    if (kind === "flashcard") {
+      if (id && UUID_RE.test(id)) {
+        await untypedRpc("soft_delete_flashcards_scope", { p_card_ids: [id] });
+      }
+      return;
+    }
     if (id && !id.startsWith("node:") && !id.startsWith("lesson:")) {
       await untypedTable(tableName).delete().eq("id", id);
     }
     if (title && title.trim()) {
-      const column = kind === "flashcard" ? "question" : "title";
       await untypedTable(tableName)
         .delete()
-        .ilike(column, title.trim());
+        .ilike("title", escapeIlikePattern(title.trim()));
     }
   } catch {
     // Le registre Tombstone garantit que l'élément reste supprimé même hors-ligne
@@ -255,12 +266,10 @@ export async function permanentlyDeleteFlashcardNode(
   addTombstone("flashcard", `node:${cleanNode.toLowerCase()}`, undefined, extraTokens);
 
   try {
-    await untypedTable("flashcards")
-      .delete()
-      .ilike("category", cleanNode);
-    const ids = cardsInNode.map((c) => c.id).filter(Boolean);
+    await untypedRpc("soft_delete_flashcards_scope", { p_node_name: cleanNode });
+    const ids = cardsInNode.map((c) => c.id).filter((id) => UUID_RE.test(id));
     if (ids.length > 0) {
-      await untypedTable("flashcards").delete().in("id", ids);
+      await untypedRpc("soft_delete_flashcards_scope", { p_card_ids: ids });
     }
   } catch {
     // Verrouillé localement par tombstone
@@ -295,12 +304,10 @@ export async function permanentlyDeleteFlashcardLesson(
   addTombstone("flashcard", `lesson:${cleanLesson.toLowerCase()}`, undefined, extraTokens);
 
   try {
-    await untypedTable("flashcards")
-      .delete()
-      .ilike("deck", cleanLesson);
-    const ids = cardsInLesson.map((c) => c.id).filter(Boolean);
+    await untypedRpc("soft_delete_flashcards_scope", { p_lesson_title: cleanLesson });
+    const ids = cardsInLesson.map((c) => c.id).filter((id) => UUID_RE.test(id));
     if (ids.length > 0) {
-      await untypedTable("flashcards").delete().in("id", ids);
+      await untypedRpc("soft_delete_flashcards_scope", { p_card_ids: ids });
     }
   } catch {
     // Verrouillé localement par tombstone

@@ -4,11 +4,165 @@ import { serve } from "https://deno.land/std@0.181.0/http/server.ts";
 import { requireAuth } from "../_shared/auth-guard.ts";
 
 interface GeneratePdfRequest {
-  markdown: string;
+  markdown?: string;
+  rawHtml?: string;
   title?: string;
+  fileName?: string;
+  format?: string;
+  preferCSSPageSize?: boolean;
   date?: string;
   reference?: string;
   ref?: string;
+}
+
+const ALLOWED_PDF_FORMATS = new Set(["A4", "Letter", "Legal"]);
+
+const ALLOWED_PDF_TAGS = new Set([
+  "html",
+  "head",
+  "title",
+  "meta",
+  "style",
+  "body",
+  "header",
+  "main",
+  "section",
+  "article",
+  "aside",
+  "footer",
+  "div",
+  "span",
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "ul",
+  "ol",
+  "li",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "code",
+  "mark",
+  "br",
+  "sup",
+  "sub",
+]);
+
+const FORBIDDEN_PAIRED_TAGS =
+  /<\s*(script|iframe|object|embed|applet|svg|math|form|textarea|select|audio|video|noscript)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
+
+function sanitizeCssForPdf(css: string): string {
+  return css
+    .replace(/@import\b[^;]*;?/gi, "")
+    .replace(/url\s*\([^)]*\)/gi, "")
+    .replace(/expression\s*\([^)]*\)/gi, "")
+    .replace(/-moz-binding\s*:[^;]*;?/gi, "")
+    .replace(/behavior\s*:[^;]*;?/gi, "");
+}
+
+function sanitizeSafeAttributes(tagName: string, rawAttrs: string): string {
+  if (!rawAttrs || !rawAttrs.trim()) return "";
+  const kept: string[] = [];
+
+  if (tagName === "html") {
+    const langMatch = rawAttrs.match(/\blang\s*=\s*(?:"([a-zA-Z-]{2,16})"|'([a-zA-Z-]{2,16})')/i);
+    const lang = langMatch?.[1] || langMatch?.[2];
+    if (lang) kept.push(`lang="${lang}"`);
+  }
+
+  if (tagName === "meta") {
+    const csMatch = rawAttrs.match(/\bcharset\s*=\s*(?:"(utf-8)"|'(utf-8)')/i);
+    if (csMatch) kept.push(`charset="utf-8"`);
+    else return "__DROP_TAG__";
+  }
+
+  const classMatch = rawAttrs.match(/\bclass\s*=\s*(?:"([a-zA-Z0-9_\-\s]{1,120})"|'([a-zA-Z0-9_\-\s]{1,120})')/i);
+  const cls = (classMatch?.[1] || classMatch?.[2] || "").trim();
+  if (cls) kept.push(`class="${cls}"`);
+
+  if (tagName === "td" || tagName === "th") {
+    const colMatch = rawAttrs.match(/\bcolspan\s*=\s*(?:"(\d{1,2})"|'(\d{1,2})')/i);
+    const col = colMatch?.[1] || colMatch?.[2];
+    if (col) kept.push(`colspan="${col}"`);
+    const rowMatch = rawAttrs.match(/\browspan\s*=\s*(?:"(\d{1,2})"|'(\d{1,2})')/i);
+    const row = rowMatch?.[1] || rowMatch?.[2];
+    if (row) kept.push(`rowspan="${row}"`);
+  }
+
+  return kept.length > 0 ? ` ${kept.join(" ")}` : "";
+}
+
+/**
+ * Défense en profondeur par allowlist stricte :
+ * bloque toute exécution JS (balises imbriquées, attributs slash, entités)
+ * et tout SSRF / accès local dans Chromium (iframe/img/link/base/meta refresh/@import/url()).
+ */
+function sanitizeEditorialHtmlForPdf(rawHtml: string): string {
+  let out = String(rawHtml || "");
+  // 1. Retrait en boucle jusqu'à point fixe des balises dangereuses appariées
+  let prev = "";
+  while (out !== prev) {
+    prev = out;
+    out = out.replace(FORBIDDEN_PAIRED_TAGS, "");
+  }
+
+  // 2. Neutralisation des blocs <style> (bloque @import et url(...) SSRF)
+  const stylePlaceholders: string[] = [];
+  out = out.replace(/<\s*style\b[^>]*>([\s\S]*?)<\s*\/\s*style\s*>/gi, (_m, cssBody) => {
+    const idx = stylePlaceholders.push(`<style>${sanitizeCssForPdf(String(cssBody || ""))}</style>`) - 1;
+    return `<!--__SAFE_STYLE_${idx}__-->`;
+  });
+
+  // 3. Filtrage strict balise par balise selon ALLOWED_PDF_TAGS et attributs sûrs uniquement
+  out = out.replace(/<(!doctype\s+html)|<(\/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)([\s\S]*?)>/gi, (full, doctype, slash, rawTag, attrs) => {
+    if (doctype) return "<!DOCTYPE html>";
+    const tag = String(rawTag || "").toLowerCase();
+    if (!ALLOWED_PDF_TAGS.has(tag)) return "";
+    if (slash === "/") return `</${tag}>`;
+    const safeAttrs = sanitizeSafeAttributes(tag, String(attrs || ""));
+    if (safeAttrs === "__DROP_TAG__") return "";
+    const selfClose = tag === "br" || tag === "meta" ? " /" : "";
+    return `<${tag}${safeAttrs}${selfClose}>`;
+  });
+
+  // 4. Restauration des blocs <style> assainis
+  out = out.replace(/<!--__SAFE_STYLE_(\d+)__-->/g, (_m, idx) => stylePlaceholders[Number(idx)] || "");
+  return out;
+}
+
+function sanitizePdfBaseName(raw: string): string {
+  const normalized = String(raw || "")
+    .replace(/\.pdf$/i, "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  return normalized || "Synthese_DawJang";
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 20_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -298,7 +452,7 @@ function buildDawjangTemplate(title: string, date: string, reference: string, sy
   <section class="title">${title}</section>
   <article>${synthesisHtml}</article>
   <footer>
-    <span>Hippocampus • DawJang Press</span>
+    <span>DawJang Press</span>
     <span>Synthèse Médicale • Page <span class="page-number"></span></span>
   </footer>
 </body>
@@ -312,70 +466,112 @@ serve(async (req) => {
 
   try {
     const payload = (await req.json()) as GeneratePdfRequest;
-    const { markdown, title } = payload;
-    const docTitle = title || "Synthèse Médicale";
+    const { markdown, rawHtml, title } = payload;
+    const docTitle = title || "Synthèse Universitaire";
     const docDate = payload.date || new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
     const docRef = payload.reference || payload.ref || `DWJ-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const isDirectEditorialHtml = typeof rawHtml === "string" && rawHtml.trim().length > 50;
 
-    if (!markdown || !markdown.trim()) {
+    if (!isDirectEditorialHtml && (!markdown || !markdown.trim())) {
       return new Response(
-        JSON.stringify({ error: "Le champ 'markdown' est obligatoire." }),
+        JSON.stringify({ error: "Le champ 'markdown' ou 'rawHtml' est obligatoire." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const synthesisHtml = await markdownToHtml(markdown);
-    const fullHtml = buildDawjangTemplate(docTitle, docDate, docRef, synthesisHtml);
+    const htmlToRender = isDirectEditorialHtml
+      ? sanitizeEditorialHtmlForPdf(rawHtml!)
+      : buildDawjangTemplate(docTitle, docDate, docRef, await markdownToHtml(markdown!));
+
+    const safeFileName = sanitizePdfBaseName(payload.fileName || docTitle);
+    const safeFormat =
+      typeof payload.format === "string" && ALLOWED_PDF_FORMATS.has(payload.format)
+        ? payload.format
+        : "A4";
+    const useCssPageSize = Boolean(isDirectEditorialHtml || payload.preferCSSPageSize);
 
     // 1. Connexion Browserless.io si la clé API est fournie
     const browserlessKey = Deno.env.get("BROWSERLESS_API_KEY");
     if (browserlessKey) {
-      const browserlessRes = await fetch(`https://chrome.browserless.io/pdf?token=${browserlessKey}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          html: fullHtml,
-          options: {
-            format: "A4",
-            printBackground: true,
-            margin: { top: "3.5cm", bottom: "3cm", left: "2.5cm", right: "2.5cm" },
+      try {
+        const browserlessRes = await fetchWithTimeout(
+          `https://chrome.browserless.io/pdf?token=${browserlessKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              html: htmlToRender,
+              options: useCssPageSize
+                ? {
+                    format: safeFormat,
+                    printBackground: true,
+                    preferCSSPageSize: true,
+                  }
+                : {
+                    format: "A4",
+                    printBackground: true,
+                    margin: { top: "3.5cm", bottom: "3cm", left: "2.5cm", right: "2.5cm" },
+                  },
+            }),
           },
-        }),
-      });
+          20_000
+        );
 
-      if (browserlessRes.ok) {
-        const pdfBytes = await browserlessRes.arrayBuffer();
-        const safeTitle = docTitle.replace(/\s+/g, "_");
-        return new Response(pdfBytes, {
-          status: 200,
-          headers: {
-            ...corsHeaders,
-            "Content-Type": "application/pdf",
-            "Content-Disposition": `attachment; filename="${encodeURIComponent(safeTitle)}.pdf"`,
-          },
-        });
+        if (browserlessRes.ok) {
+          const pdfBytes = await browserlessRes.arrayBuffer();
+          return new Response(pdfBytes, {
+            status: 200,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/pdf",
+              "Content-Disposition": `attachment; filename="${encodeURIComponent(safeFileName)}.pdf"`,
+            },
+          });
+        }
+        console.warn("[generate-pdf] Browserless non-OK:", browserlessRes.status);
+      } catch (err) {
+        console.warn("[generate-pdf] Browserless error:", err);
       }
     }
 
     // 2. Relais vers microservice local ou conteneur Node.js dédié si configuré
     const pdfServiceUrl = Deno.env.get("PDF_SERVICE_URL");
     if (pdfServiceUrl) {
-      const relayRes = await fetch(`${pdfServiceUrl}/api/generate-pdf`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ markdown, title: docTitle, date: docDate, ref: docRef }),
-      });
-
-      if (relayRes.ok) {
-        const pdfBytes = await relayRes.arrayBuffer();
-        return new Response(pdfBytes, {
-          status: 200,
-          headers: {
-            ...corsHeaders,
-            "Content-Type": "application/pdf",
-            "Content-Disposition": `attachment; filename="${encodeURIComponent(docTitle.replace(/\s+/g, "_"))}.pdf"`,
+      try {
+        const relayRes = await fetchWithTimeout(
+          `${pdfServiceUrl}/api/generate-pdf`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              isDirectEditorialHtml
+                ? {
+                    rawHtml: htmlToRender,
+                    title: docTitle,
+                    fileName: `${safeFileName}.pdf`,
+                    format: safeFormat,
+                    preferCSSPageSize: true,
+                  }
+                : { markdown, title: docTitle, date: docDate, ref: docRef }
+            ),
           },
-        });
+          20_000
+        );
+
+        if (relayRes.ok) {
+          const pdfBytes = await relayRes.arrayBuffer();
+          return new Response(pdfBytes, {
+            status: 200,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/pdf",
+              "Content-Disposition": `attachment; filename="${encodeURIComponent(safeFileName)}.pdf"`,
+            },
+          });
+        }
+        console.warn("[generate-pdf] PDF relay non-OK:", relayRes.status);
+      } catch (err) {
+        console.warn("[generate-pdf] PDF relay error:", err);
       }
     }
 
@@ -383,7 +579,7 @@ serve(async (req) => {
     return new Response(
       JSON.stringify({
         success: true,
-        html: fullHtml,
+        html: htmlToRender,
         title: docTitle,
         reference: docRef,
         message: "HTML DawJang A4 généré. Prêt pour affichage vectoriel.",

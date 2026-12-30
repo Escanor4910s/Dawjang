@@ -11,8 +11,6 @@ export async function generateSummaryWithLovable(
   title?: string, 
   template: string = "standard"
 ): Promise<string> {
-  console.log(`[Lovable AI] Generating summary of type: ${type}`);
-  
   const { data, error } = await invokeWithRetry<{ summary?: string; content?: string }>("generate-summary", {
     body: { content, type, title, template },
     retries: 1,
@@ -96,8 +94,6 @@ export async function generateQuizWithLovable(
   difficulty: string = "facile"
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any[]> {
-  console.log(`[Lovable AI] Generating ${nbQuestions} questions (${type}, ${difficulty})`);
-  
   const { data, error } = await supabase.functions.invoke('generate-quiz-openai', {
     body: { content, nbQuestions, type, difficulty }
   });
@@ -132,8 +128,6 @@ export async function generateEcosCaseWithLovable(
   mode: string = "uploaded"
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): Promise<any> {
-  console.log(`[Lovable AI] Generating ECOS Case for course ${courseId} (${difficulty}, ${mode})`);
-  
   const { data, error } = await supabase.functions.invoke('generate-ecos-case', {
     body: { courseId, difficulty, mode }
   });
@@ -174,8 +168,6 @@ export async function askMorWithLovable(
     questionContext = `Contexte de la question en cours: "${contextMessage}"\n\nMa question: ${lastUserMessage}`;
   }
 
-  console.log(`[Lovable AI] Calling AskMor for course: ${courseId}`);
-  
   const { data, error } = await supabase.functions.invoke('ask-mor', {
     body: { 
       question: questionContext,

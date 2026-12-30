@@ -63,7 +63,7 @@ export function QcmBank({
             type="button"
             onClick={() => setViewMode("mosaic")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
               viewMode === "mosaic"
                 ? "bg-card text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground"
@@ -77,7 +77,7 @@ export function QcmBank({
             type="button"
             onClick={() => setViewMode("list")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
               viewMode === "list"
                 ? "bg-card text-foreground shadow-xs"
                 : "text-muted-foreground hover:text-foreground"
@@ -118,7 +118,7 @@ export function QcmBank({
                 tabIndex={0}
                 role="button"
                 aria-label={`Ouvrir ${item.title}`}
-                className="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 hover:border-primary/50 hover:shadow-md transition-all cursor-pointer shadow-2xs focus:outline-none focus:ring-2 focus:ring-primary/40"
+                className="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 hover:border-primary/50 hover:shadow-md transition-[color,background-color,border-color,box-shadow,transform,opacity] cursor-pointer shadow-2xs focus:outline-none focus:ring-2 focus:ring-primary/40"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">

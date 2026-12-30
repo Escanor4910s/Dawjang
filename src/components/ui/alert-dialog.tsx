@@ -4,7 +4,34 @@ import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
 
-const AlertDialog = AlertDialogPrimitive.Root
+const AlertDialog = ({
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof AlertDialogPrimitive.Root>) => {
+  const evictBackgroundFocus = React.useCallback(() => {
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('[role="alertdialog"]')) {
+      active.blur();
+    }
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!props.open) return;
+    evictBackgroundFocus();
+  }, [props.open, evictBackgroundFocus]);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) evictBackgroundFocus();
+      onOpenChange?.(nextOpen);
+    },
+    [evictBackgroundFocus, onOpenChange]
+  );
+
+  return <AlertDialogPrimitive.Root {...props} onOpenChange={handleOpenChange} />;
+};
+AlertDialog.displayName = "AlertDialog"
 
 const AlertDialogTrigger = AlertDialogPrimitive.Trigger
 

@@ -1,66 +1,16 @@
 // src/components/SplashScreen.tsx
-import { motion, AnimatePresence } from "framer-motion";
-import { useEffect, useState } from "react";
-import {
-  DawJangDragonIcon,
-  DawJangWordmark,
-} from "@/components/landing/HippocampusLogo";
+// Précharge supprimée : l'application web s'affiche immédiatement sans écran d'attente artificiel.
+import { useEffect } from "react";
 
 interface SplashScreenProps {
-  onFinish: () => void;
+  onFinish?: () => void;
 }
 
 export const SplashScreen = ({ onFinish }: SplashScreenProps) => {
-  const [isVisible, setIsVisible] = useState(true);
-
   useEffect(() => {
-    let finishTimer: ReturnType<typeof setTimeout> | null = null;
-    const timer = setTimeout(() => {
-      setIsVisible(false);
-      finishTimer = setTimeout(onFinish, 650);
-    }, 1500);
-    return () => {
-      clearTimeout(timer);
-      if (finishTimer) clearTimeout(finishTimer);
-    };
+    onFinish?.();
   }, [onFinish]);
-
-  return (
-    <AnimatePresence>
-      {isVisible && (
-        <motion.div
-          key="splash"
-          initial={{ opacity: 1 }}
-          exit={{ opacity: 0, y: -16 }}
-          transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-background overflow-hidden"
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 flex flex-col items-center gap-5"
-          >
-            <div className="relative flex items-center justify-center w-20 h-20 rounded-2xl border border-border bg-card shadow-[0_20px_50px_-20px_rgba(20,20,19,0.22)]">
-              <DawJangDragonIcon className="w-12 h-12 text-foreground" />
-            </div>
-
-            <div className="flex flex-col items-center gap-2.5">
-              <DawJangWordmark size="lg" />
-              <div className="h-[2px] w-28 overflow-hidden rounded-full bg-border">
-                <motion.div
-                  initial={{ x: "-100%" }}
-                  animate={{ x: "0%" }}
-                  transition={{ duration: 1.35, ease: [0.22, 1, 0.36, 1] }}
-                  className="h-full w-full bg-primary"
-                />
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
+  return null;
 };
 
 export default SplashScreen;

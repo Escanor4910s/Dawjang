@@ -1,4 +1,6 @@
 // tests/chariowBilling.test.ts
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   PRICING_CATALOG,
@@ -6,6 +8,11 @@ import {
   getPaidCatalogOffers,
   type PaidSku,
 } from "@/config/pricingCatalog";
+import {
+  buildOfficialReceiptHtml,
+  escapeHtml,
+} from "@/components/subscription/receiptGenerator";
+import { computeCheckoutTransitionInfo } from "@/components/checkout/ChariowCheckoutModal";
 import { SERVER_PRICING_CATALOG } from "../supabase/functions/_shared/pricing-catalog";
 import {
   computeChariowSignature,
@@ -175,13 +182,18 @@ describe("2. Vérification fail-closed de la signature chariow-webhook (pulse-se
     expect(tamperedResult.status).toBe(401);
   });
 
-  test("valide strictement les domaines HTTPS Chariow et filtre l'événement successful.sale", () => {
+  test("valide strictement les domaines HTTPS Chariow (dont checkout.orqex.com) et filtre l'événement successful.sale", () => {
     expect(isTrustedChariowUrl("https://payment.chariow.com/checkout/abc")).toBe(true);
     expect(isTrustedChariowUrl("https://dawjang.mychariow.com/prd_1/checkout")).toBe(true);
     expect(isTrustedChariowUrl("https://yausknmu.mychariow.online/checkout")).toBe(true);
+    expect(
+      isTrustedChariowUrl("https://checkout.orqex.com/cs_p62asafrz2mo?country=SN&phone=768219139")
+    ).toBe(true);
 
     expect(isTrustedChariowUrl("http://payment.chariow.com/checkout/abc")).toBe(false);
+    expect(isTrustedChariowUrl("http://checkout.orqex.com/cs_p62asafrz2mo")).toBe(false);
     expect(isTrustedChariowUrl("https://chariow.com.evil.example/checkout")).toBe(false);
+    expect(isTrustedChariowUrl("https://orqex.com.evil.example/checkout")).toBe(false);
     expect(isTrustedChariowUrl("https://evil.example/chariow.com")).toBe(false);
     expect(isTrustedChariowUrl("javascript:alert(1)")).toBe(false);
 
@@ -252,5 +264,156 @@ describe("3. Vérité serveur & mapping resolveUserPlanBadge / DEFAULT_USER_STAT
     expect(activePlan("taoiste", futureDate)).toBe("premium");
     expect(activePlan("napoleon", futureDate)).toBe("pro");
     expect(activePlan("napoleon", pastDate)).toBe("gratuit");
+  });
+});
+
+describe("4. Refonte prépayée Chariow : Reçu PDF XSS-safe, calculs d'échéance & contrats UI/Backend", () => {
+  const ROOT = path.resolve(__dirname, "..");
+  const readFile = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+
+  test("escapeHtml et buildOfficialReceiptHtml refusent les paiements non confirmés et neutralisent les payloads XSS", () => {
+    expect(escapeHtml(`<script>alert("x")</script>'&`)).toBe(
+      "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;"
+    );
+
+    const pendingReceipt = buildOfficialReceiptHtml(
+      {
+        id: "pay-1",
+        provider_transaction_id: null,
+        checkout_ref: "dj_chk_pending",
+        plan_code: "taoiste",
+        billing_cycle: "monthly",
+        expected_amount_xof: 3500,
+        paid_amount_xof: null,
+        credits_granted: 600,
+        duration_days: 30,
+        status: "pending",
+        created_at: "2026-12-26T00:00:00Z",
+        completed_at: null,
+      },
+      { displayName: "Awa Diop", email: "awa@example.com" }
+    );
+    expect(pendingReceipt).toBeNull();
+
+    const completedReceipt = buildOfficialReceiptHtml(
+      {
+        id: "pay-2",
+        provider_transaction_id: `sal_<img src=x onerror=alert(1)>`,
+        checkout_ref: "dj_chk_ok",
+        plan_code: "taoiste",
+        billing_cycle: "semester",
+        expected_amount_xof: 16500,
+        paid_amount_xof: 16500,
+        credits_granted: 4000,
+        duration_days: 180,
+        status: "completed",
+        created_at: "2026-12-26T00:00:00Z",
+        completed_at: "2026-12-26T00:05:00Z",
+      },
+      { displayName: `<b>Moussa</b>`, email: "moussa@example.com" }
+    );
+    expect(completedReceipt).not.toBeNull();
+    expect(completedReceipt!.html).not.toContain("<img src=x");
+    expect(completedReceipt!.html).not.toContain("<b>Moussa</b>");
+    expect(completedReceipt!.html).toContain("&lt;b&gt;Moussa&lt;/b&gt;");
+    expect(completedReceipt!.html).toContain("Sans renouvellement automatique");
+    expect(completedReceipt!.html).toContain("16 500 FCFA");
+  });
+
+  test("computeCheckoutTransitionInfo prolonge sur le même palier, réinitialise sur upgrade et préserve l'échéance sur les crédits", () => {
+    const nowMs = Date.UTC(2026, 0, 1, 12, 0, 0);
+    const futureExpIso = new Date(nowMs + 20 * 86_400_000).toISOString();
+
+    // Prolongation Taoïste (+30 j) sur un compte Taoïste qui expire dans 20 j => +50 j total
+    const renew = computeCheckoutTransitionInfo(
+      PRICING_CATALOG.taoiste_monthly,
+      "taoiste",
+      futureExpIso,
+      nowMs
+    );
+    expect(renew.targetMs).toBe(nowMs + 50 * 86_400_000);
+    expect(renew.note).toContain("Prolongation");
+
+    // Upgrade Taoïste -> Napoléon (+30 j) => démarre aujourd'hui (+30 j), pas +50 j
+    const upgrade = computeCheckoutTransitionInfo(
+      PRICING_CATALOG.napoleon_monthly,
+      "taoiste",
+      futureExpIso,
+      nowMs
+    );
+    expect(upgrade.targetMs).toBe(nowMs + 30 * 86_400_000);
+    expect(upgrade.note).toContain("Passage immédiat");
+
+    // Pack +500 crédits => ne modifie jamais l'échéance
+    const credits = computeCheckoutTransitionInfo(
+      PRICING_CATALOG.credits_500,
+      "taoiste",
+      futureExpIso,
+      nowMs
+    );
+    expect(credits.targetMs).toBeNull();
+    expect(credits.note).toBeNull();
+  });
+
+  test("contrats UI/UX prépayés, PlanGuard/UpgradePrompt, CORS sécurisé et nettoyage des fichiers obsolètes", () => {
+    const subSrc = readFile("src/pages/Subscription.tsx");
+    expect(subSrc).not.toContain("Résilier mon abonnement");
+    expect(subSrc).toContain("Sans renouvellement automatique");
+    expect(subSrc).toContain("openOfficialReceipt");
+    expect(subSrc).not.toContain("PlanTierIconBadge");
+    expect(subSrc).not.toContain("DawJang Studio");
+    expect(subSrc).toContain('role="tablist"');
+    expect(subSrc).toContain('id="panel-plans"');
+    expect(subSrc).toContain('id="panel-billing"');
+
+    const auditedBillingFiles = [
+      "src/pages/Subscription.tsx",
+      "src/components/subscription/BillingCycleToggle.tsx",
+      "src/components/subscription/PlanPricingGrid.tsx",
+      "src/components/checkout/ChariowCheckoutModal.tsx",
+      "src/components/PlanGuard.tsx",
+      "src/components/UpgradePrompt.tsx",
+      "src/pages/Refund.tsx",
+    ];
+    for (const rel of auditedBillingFiles) {
+      const src = readFile(rel);
+      expect(src, `${rel} ne doit pas utiliser font-serif`).not.toMatch(/\bfont-serif\b/);
+      expect(src, `${rel} ne doit pas utiliser transition-all`).not.toMatch(/\btransition-all\b/);
+      expect(src, `${rel} ne doit pas utiliser h-4.5 ou h-9.5`).not.toMatch(/\bh-(?:4\.5|9\.5)\b/);
+    }
+
+    const guardSrc = readFile("src/components/PlanGuard.tsx");
+    expect(guardSrc).toContain("ChariowCheckoutModal");
+    expect(guardSrc).toContain("Plan Taoïste");
+    expect(guardSrc).toContain("Plan Napoléon");
+
+    const upgradeSrc = readFile("src/components/UpgradePrompt.tsx");
+    expect(upgradeSrc).toContain("Plan Taoïste");
+    expect(upgradeSrc).toContain("Plan Napoléon");
+
+    const avatarSrc = readFile("src/components/UserAvatar.tsx");
+    expect(avatarSrc).toContain('"/refund"');
+    expect(avatarSrc).toContain("hippocampus_plan_updated");
+    expect(avatarSrc).not.toContain("Ma Souscription & Crédits ({stats.daysRemaining}j)");
+
+    const checkoutFnSrc = readFile("supabase/functions/create-chariow-checkout/index.ts");
+    expect(checkoutFnSrc).toContain('from "../_shared/auth-guard.ts"');
+    expect(checkoutFnSrc).not.toContain('"Access-Control-Allow-Origin": "*"');
+
+    const checkoutModalSrc = readFile("src/components/checkout/ChariowCheckoutModal.tsx");
+    expect(checkoutModalSrc).toContain("!flex flex-col");
+    expect(checkoutModalSrc).toContain("max-h-[90dvh]");
+    expect(checkoutModalSrc).toContain("flex-1 min-h-0 overflow-y-auto overscroll-contain");
+    expect(checkoutModalSrc).toContain("md:grid-cols-12");
+    expect(checkoutModalSrc).toContain('role="switch"');
+    expect(checkoutModalSrc).not.toContain("DawJang Studio");
+    expect(checkoutModalSrc).not.toContain("PlanTierIconBadge");
+    expect(checkoutModalSrc).not.toMatch(/bg-\[#[0-9a-fA-F]{3,6}\]/);
+
+    const receiptSrc = readFile("src/components/subscription/receiptGenerator.ts");
+    expect(receiptSrc).not.toContain("DawJang Studio");
+
+    expect(fs.existsSync(path.join(ROOT, "src/pages/Pricing.tsx"))).toBe(false);
+    expect(fs.existsSync(path.join(ROOT, "src/config/pricing.ts"))).toBe(false);
   });
 });

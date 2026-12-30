@@ -3,10 +3,10 @@
 // grâce à l'analyse lexicale du cours et des questions) et suit les erreurs
 // réellement commises par l'étudiant.
 import type { QuizDeck, QuizQuestion } from "@/pages/Quiz";
-import type { CalibratedFlashcard } from "./types";
+import type { FlashcardSourceCourse, RemFlashcardV3 } from "./types";
 import { createNewSrsState } from "./fsrs";
-import { formatLessonTitle, type FlashcardSourceCourse } from "./localGenerator";
-import { contentWords, makeContentKey, normalizeForKey } from "./text";
+import { computeContentHash, formatLessonTitle } from "./remParser";
+import { contentWords, normalizeForKey } from "./text";
 
 export const QCM_ERRORS_STORAGE_KEY = "hippocampus_qcm_errors_v1";
 
@@ -301,12 +301,12 @@ export function getCourseQcmErrorStatus(
 export function buildCourseFailedQcmFlashcards(
   course: FlashcardSourceCourse,
   failedItems: CourseQcmErrorStatus["failedQuestions"],
-  customNode: string
-): CalibratedFlashcard[] {
+  nodeName: string
+): RemFlashcardV3[] {
   const now = Date.now();
   const lesson = formatLessonTitle(course.title);
 
-  return failedItems.map((item, idx) => {
+  return failedItems.map((item) => {
     const q = item.question;
     const isJumelage = q.options.length === 2;
     const correctProps = q.options.filter((o) => o.isCorrect);
@@ -315,33 +315,54 @@ export function buildCourseFailedQcmFlashcards(
       (correctProps.length > 0
         ? `Réponse exacte : ${correctProps.map((o) => `${o.label}. ${o.text}`).join(" ; ")}`
         : "Consultez la correction détaillée ci-dessous.");
+    const remPath = [lesson, "Erreurs QCM"];
 
     return {
-      id: `fc-qcm-err-${course.id}-${idx}-${now}`,
+      id: crypto.randomUUID(),
       courseId: course.id,
       lessonTitle: lesson,
       subject: course.subject || item.subject || "QCM",
-      customNode: customNode || "Erreurs QCM",
+      nodeName: nodeName || "Erreurs QCM",
+      kind: "qcm_error",
       originMode: "qcm_error",
-      qcmType: isJumelage ? "jumelage" : "multiple",
-      question: q.question,
-      answerSummary: summary,
-      answerDetails: correctProps.map((o) => `${o.label}. ${o.text}`),
-      qcmPropositions: q.options.map((o) => ({
-        label: o.label,
-        text: o.text,
-        isCorrect: o.isCorrect,
-      })),
-      qcmExplanation: q.explanation,
-      format: "qcm",
-      generator: "qcm",
+      direction: "forward",
       importance: 5,
-      contentKey: makeContentKey(q.question, summary),
+      anchor: {
+        remPath,
+        sectionId: "qcm-errors",
+        sectionTitle: "Erreurs QCM",
+        sourceQuote: summary,
+        groundingScore: 1,
+      },
+      content: {
+        front: q.question,
+        backSummary: summary,
+        backItems: correctProps.map((o, idx) => ({
+          id: `item-${idx + 1}`,
+          text: `${o.label}. ${o.text}`,
+        })),
+        qcm: {
+          deckId: item.deckId,
+          questionId: q.id,
+          qcmType: isJumelage ? "jumelage" : "multiple",
+          propositions: q.options.map((o) => ({
+            label: o.label,
+            text: o.text,
+            isCorrect: o.isCorrect,
+          })),
+          explanation: q.explanation || summary,
+        },
+      },
+      fsrs: createNewSrsState(now),
+      contentHash: computeContentHash(remPath, q.question, summary),
+      generator: "qcm",
+      schemaVersion: 3,
       createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
       intervalDays: 0,
       repetitionCount: 0,
       status: "new",
-      srs: createNewSrsState(now),
     };
   });
 }

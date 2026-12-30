@@ -5,7 +5,7 @@
  */
 
 import { saveAs } from "file-saver";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { generateDawjangHtml } from "./dawjangPdfTemplate";
 import { exportSummaryToWord } from "./wordEngine";

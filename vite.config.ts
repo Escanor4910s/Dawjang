@@ -1,8 +1,16 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import https from "node:https";
 import { componentTagger } from "lovable-tagger";
 import { VitePWA } from "vite-plugin-pwa";
+
+// Désactive keepAlive sur le proxy dev vers Supabase/Cloudflare pour éviter
+// les resets TCP (ERR_CONNECTION_RESET / ECONNRESET) sur sockets réutilisés lors des uploads PDF.
+const supabaseProxyAgent = new https.Agent({
+  keepAlive: false,
+  maxSockets: 32,
+});
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -15,11 +23,18 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
         secure: true,
         ws: true,
-        timeout: 120000,
-        proxyTimeout: 120000,
+        agent: supabaseProxyAgent,
+        timeout: 300000,
+        proxyTimeout: 300000,
         rewrite: (p) => p.replace(/^\/supabase-proxy/, ""),
         configure: (proxy) => {
-          proxy.on("proxyReq", (proxyReq) => {
+          proxy.on("proxyReq", (proxyReq, req) => {
+            proxyReq.removeHeader("cookie");
+            if (!req.headers.upgrade) {
+              proxyReq.setHeader("connection", "close");
+            }
+          });
+          proxy.on("proxyReqWs", (proxyReq) => {
             proxyReq.removeHeader("cookie");
           });
           proxy.on("error", (err, _req, res) => {
@@ -97,9 +112,19 @@ export default defineConfig(({ mode }) => ({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        globIgnores: ['**/ocr/**'],
+        globIgnores: ['**/ocr/**', '**/draco/**', '**/models/**', '**/office-viewer-vendor*.js'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MB limit
         runtimeCaching: [
+          {
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin && url.pathname.startsWith('/fonts/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'static-pdf-fonts-v1',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [200] }
+            }
+          },
           {
             urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/ocr/'),
             handler: 'CacheFirst',
@@ -112,10 +137,25 @@ export default defineConfig(({ mode }) => ({
           {
             urlPattern: ({ url, sameOrigin }) =>
               sameOrigin &&
-              (url.pathname.startsWith('/rive/') || url.pathname.endsWith('.wasm')),
+              (url.pathname.startsWith('/models/') ||
+                url.pathname.startsWith('/draco/') ||
+                url.pathname.endsWith('.glb') ||
+                url.pathname.endsWith('.gltf')),
             handler: 'CacheFirst',
             options: {
-              cacheName: 'static-rive-v1',
+              cacheName: 'static-3d-v1',
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [200] }
+            }
+          },
+          {
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin &&
+              !url.pathname.startsWith('/draco/') &&
+              (url.pathname.startsWith('/lottie/') || url.pathname.endsWith('.wasm') || url.pathname.endsWith('.lottie')),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'static-lottie-v1',
               expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 365 },
               cacheableResponse: { statuses: [200] }
             }
@@ -151,8 +191,29 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      "sonner": path.resolve(__dirname, "./src/lib/sonnerAdapter.ts"),
     },
+  },
+  // Pré-optimise les dépendances importées dans les routes React.lazy afin d'éviter
+  // les invalidations de cache à chaud (504 Outdated Optimize Dep) en dev.
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-router-dom",
+      "@tanstack/react-query",
+      "framer-motion",
+      "lucide-react",
+      "react-resizable-panels",
+      "vaul",
+      "recharts",
+      "date-fns",
+      "react-markdown",
+      "remark-gfm",
+      "canvas-confetti",
+      "docx-preview",
+      "pptx-preview",
+      "jszip",
+    ],
   },
   build: {
     // Never ship source maps to production
@@ -163,6 +224,7 @@ export default defineConfig(({ mode }) => ({
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
           'ui-vendor': ['framer-motion', 'lucide-react'],
           'pdf-vendor': ['@react-pdf/renderer'],
+          'office-viewer-vendor': ['docx-preview', 'pptx-preview'],
         }
       }
     }

@@ -56,7 +56,7 @@ export const MesQcmList: React.FC<MesQcmListProps> = ({
         return (
           <li
             key={s.id}
-            className="group flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl border border-border/80 bg-card hover:border-primary/50 transition-all gap-3 cursor-pointer shadow-2xs"
+            className="group flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl border border-border/80 bg-card hover:border-primary/50 transition-[color,background-color,border-color,box-shadow,transform,opacity] gap-3 cursor-pointer shadow-2xs"
             onClick={() => onOpen(s)}
           >
             <div className="min-w-0 flex-1 space-y-1">

@@ -1,7 +1,7 @@
 {
-  "name": "Hippocampus",
-  "short_name": "Hippocampus",
-  "description": "Hippocampus - QCM Médicaux par IA",
+  "name": "DawJang",
+  "short_name": "DawJang",
+  "description": "DawJang - QCM Médicaux par IA",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FDFBF7",

@@ -10,7 +10,7 @@ const About = () => {
       <LandingHeader forceSolid />
       <main className="container mx-auto px-4 py-20 max-w-4xl">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-12">
-          <h1 className="text-4xl font-bold mb-4">À propos d'Hippocampus</h1>
+          <h1 className="text-4xl font-bold mb-4">À propos de DawJang</h1>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
             La plateforme d'apprentissage médical nouvelle génération, conçue par et pour les étudiants en médecine.
           </p>
@@ -24,7 +24,7 @@ const About = () => {
                 <div>
                   <h2 className="text-xl font-semibold mb-2">Notre Mission</h2>
                   <p className="text-muted-foreground leading-relaxed">
-                    Hippocampus tire son nom de la région du cerveau responsable de la mémoire et de l'apprentissage.
+                    DawJang est le studio d'apprentissage médical nouvelle génération dédié à la mémoire durable et à la réussite aux examens.
                     Notre mission est simple : rendre la révision médicale plus efficace, plus engageante et accessible à tous
                     les étudiants en médecine francophones.
                   </p>
@@ -57,7 +57,7 @@ const About = () => {
               <GraduationCap className="h-12 w-12 text-primary mx-auto mb-4" />
               <h2 className="text-xl font-semibold mb-2">Rejoignez-nous</h2>
               <p className="text-muted-foreground">
-                Plus de 12 000 étudiants font déjà confiance à Hippocampus pour leurs révisions.
+                Plus de 12 000 étudiants font déjà confiance à DawJang pour leurs révisions.
                 Commencez gratuitement dès aujourd'hui.
               </p>
             </CardContent>

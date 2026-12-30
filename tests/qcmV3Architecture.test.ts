@@ -275,7 +275,7 @@ describe("Architecture DawJang QCM v3.0 — Audit Forensique & Spécifications F
     for (const chap of chapters) {
       expect(chap.factDensity).toBeGreaterThanOrEqual(3);
       expect(chap.maxQuestions).toBeGreaterThanOrEqual(5);
-      expect(chap.maxQuestions).toBeLessThanOrEqual(30);
+      expect(chap.maxQuestions).toBeLessThanOrEqual(200);
     }
   });
 
@@ -404,9 +404,10 @@ describe("Architecture DawJang QCM v3.0 — Audit Forensique & Spécifications F
       "utf8"
     );
 
-    // 7 formats officiels, zéro label UI "Élection-Censure", gabarit Épreuve Faculté 45/60 préservé
+    // 7 formats officiels, zéro label UI "Élection-Censure", architecture 2 modes v2 (Entraînement + Niveau Concours, purge Épreuve Faculté 45/60)
     expect(uiSrc).not.toContain("Élection-Censure");
-    expect(uiSrc).toContain("Épreuve Faculté (45 QCM / 60 min)");
+    expect(uiSrc).not.toContain("Épreuve Faculté (45 QCM / 60 min)");
+    expect(uiSrc).toContain("Niveau Concours");
     expect(uiSrc).toContain("Tout activer (7)");
     expect(uiSrc).toContain("Mode automatique");
     expect(uiSrc).toContain("onSelectedFormatsChange([])");

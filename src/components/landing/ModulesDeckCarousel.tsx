@@ -310,7 +310,7 @@ export const ModulesDeckCarousel: React.FC = () => {
               type="button"
               onClick={() => emblaApi?.scrollTo(idx)}
               aria-label={`Aller au module ${idx + 1}`}
-              className={`h-2 rounded-full transition-all duration-300 ${
+              className={`h-2 rounded-full transition-[width,background-color] duration-300 ${
                 selectedIndex === idx
                   ? "w-8 bg-[var(--dj-brand)]"
                   : "w-2 bg-[var(--dj-line-strong)] hover:bg-[var(--dj-ink-muted)]"

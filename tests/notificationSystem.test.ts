@@ -29,7 +29,8 @@ describe("Anti-AI-Slop Notification System (Sonner-style Toasts + Linear/Stripe 
   it("rebuilds NotificationsDropdown as a centered viewport-bounded modal with inline Detail, no AI slop, and admin-only Copy", () => {
     const dropdownSrc = readProjectFile("src/components/NotificationsDropdown.tsx");
 
-    expect(dropdownSrc).toContain("onOpenAutoFocus={(e) => e.preventDefault()}");
+    expect(dropdownSrc).toContain("dialogContentRef.current?.focus({ preventScroll: true })");
+    expect(dropdownSrc).not.toContain("open={isOpen ? false : undefined}");
     expect(dropdownSrc).toContain("useUserRole");
     expect(dropdownSrc).toContain("{isAdmin && (");
     // Centered and viewport-bounded so 18+ notifications never clip the top or bottom
@@ -86,5 +87,28 @@ describe("Anti-AI-Slop Notification System (Sonner-style Toasts + Linear/Stripe 
     expect(formatRelativeNotificationTime(now - 10_000)).toBe("À l'instant");
     expect(formatRelativeNotificationTime(now - 5 * 60_000)).toBe("Il y a 5 min");
     expect(formatFullNotificationDateTime(now)).toMatch(/^Aujourd'hui à \d{2}:\d{2}$/);
+  });
+
+  it("évite tout basculement Tooltip uncontrolled↔controlled et les resets keepAlive sur upload PDF", () => {
+    const sidebarSrc = readProjectFile("src/components/AppSidebar.tsx");
+    const avatarSrc = readProjectFile("src/components/UserAvatar.tsx");
+    const viteCfg = readProjectFile("vite.config.ts");
+    const compilerClient = readProjectFile("src/lib/summaryCompilerClient.ts");
+
+    expect(sidebarSrc).not.toMatch(/Tooltip\s+open=\{[^}]*undefined/);
+    expect(avatarSrc).not.toMatch(/Tooltip\s+open=\{[^}]*undefined/);
+    expect(viteCfg).toContain("keepAlive: false");
+    expect(compilerClient).toContain("bascule automatique sur le texte extrait localement");
+  });
+
+  it("mutualise les canaux Supabase Realtime dans useNotifications et useUserRole (évite les déconnexions WS pendant le handshake)", () => {
+    const notifHook = readProjectFile("src/hooks/useNotifications.ts");
+    const roleHook = readProjectFile("src/hooks/useUserRole.ts");
+
+    expect(notifHook).toContain("sharedNotifSubscribers");
+    expect(notifHook).toContain("ensureSharedNotifChannel");
+    expect(notifHook).toContain("releaseSharedNotifChannel");
+    expect(roleHook).toContain("subscribeSharedPlanRealtime");
+    expect(roleHook).toContain("sharedPlanListeners");
   });
 });

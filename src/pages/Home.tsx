@@ -9,16 +9,16 @@ import hero3D from "@/assets/hero-3d-medical.png";
 const Home = () => {
   // SEO: Update document title and meta tags
   useEffect(() => {
-    document.title = "Hippocampus - Générateur de QCM Médicaux par IA | Révisez Efficacement";
+    document.title = "DawJang";
     
     // Update meta description
     const metaDescription = document.querySelector('meta[name="description"]');
     if (metaDescription) {
-      metaDescription.setAttribute("content", "Hippocampus génère automatiquement des QCM personnalisés à partir de vos cours de médecine grâce à l'IA. Flashcards, révision espacée, assistant MOR. Rejoignez 12000+ étudiants.");
+      metaDescription.setAttribute("content", "DawJang génère automatiquement des QCM personnalisés à partir de vos cours de médecine grâce à l'IA. Flashcards, révision espacée, assistant MOR. Rejoignez 12000+ étudiants.");
     } else {
       const meta = document.createElement("meta");
       meta.name = "description";
-      meta.content = "Hippocampus génère automatiquement des QCM personnalisés à partir de vos cours de médecine grâce à l'IA. Flashcards, révision espacée, assistant MOR. Rejoignez 12000+ étudiants.";
+      meta.content = "DawJang génère automatiquement des QCM personnalisés à partir de vos cours de médecine grâce à l'IA. Flashcards, révision espacée, assistant MOR. Rejoignez 12000+ étudiants.";
       document.head.appendChild(meta);
     }
 
@@ -26,7 +26,7 @@ const Home = () => {
     const structuredData = {
       "@context": "https://schema.org",
       "@type": "WebApplication",
-      "name": "Hippocampus",
+      "name": "DawJang",
       "description": "Plateforme de génération de QCM médicaux par intelligence artificielle",
       "applicationCategory": "EducationalApplication",
       "operatingSystem": "Web",
@@ -51,7 +51,7 @@ const Home = () => {
     scriptTag.textContent = JSON.stringify(structuredData);
 
     return () => {
-      document.title = "Hippocampus";
+      document.title = "DawJang";
     };
   }, []);
 
@@ -92,7 +92,7 @@ const Home = () => {
     {
       name: "Sarah M.",
       role: "Étudiante en P2",
-      content: "Hippocampus m'a fait gagner des heures de révision. Les QCM sont pertinents et MOR explique super bien !",
+      content: "DawJang m'a fait gagner des heures de révision. Les QCM sont pertinents et MOR explique super bien !",
       rating: 5,
     },
     {
@@ -219,7 +219,7 @@ const Home = () => {
               return (
                 <Card 
                   key={index} 
-                  className="bg-card border border-border hover:border-primary/40 hover:shadow-medical transition-all duration-300 group"
+                  className="bg-card border border-border hover:border-primary/40 hover:shadow-medical transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 group"
                 >
                   <CardHeader className="space-y-3 pb-2">
                     <div className="bg-gradient-primary p-3 rounded-xl w-12 h-12 flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
@@ -315,7 +315,7 @@ const Home = () => {
               Prêt à <span className="bg-gradient-text bg-clip-text text-transparent">transformer</span> vos révisions ?
             </h2>
             <p className="text-lg text-white/85">
-              Rejoignez des milliers d'étudiants qui réussissent grâce à Hippocampus
+              Rejoignez des milliers d'étudiants qui réussissent grâce à DawJang
             </p>
             <Button size="lg" className="bg-white text-primary hover:bg-white/90 shadow-glow group h-12 px-8">
               <Link to="/add-course" className="flex items-center gap-2">
@@ -331,7 +331,7 @@ const Home = () => {
       {/* Footer SEO */}
       <footer className="py-8 bg-muted/30 border-t border-border">
         <div className="container mx-auto px-4 text-center text-muted-foreground text-sm">
-          <p>© 2024 Hippocampus - Générateur de QCM médicaux par IA</p>
+          <p>© 2026 DawJang - Générateur de QCM médicaux par IA</p>
           <p className="mt-1">Plateforme d'apprentissage pour étudiants en médecine, pharmacie et sciences de la santé</p>
         </div>
       </footer>

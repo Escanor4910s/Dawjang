@@ -1,11 +1,14 @@
 // src/lib/flashcards/sessionBuilder.ts
-// Composition des sessions d'étude — garantit qu'une session ne reproduit
-// jamais la précédente (ni le même lot de cartes, ni le même ordre).
-import { currentRetrievability, createNewSrsState, type SrsState } from "./fsrs";
-import type { CalibratedFlashcard } from "./types";
+// Composition de sessions FSRS-6 :
+//   - Mode « srs » (quotidien) : échues les plus fragiles -> nouvelles -> anticipées
+//   - Mode « exam_cram » (pré-examen) : haute criticité (importance 5->1) + faible rétention
+import { currentRetrievability, createNewSrsState, type Fsrs6State } from "./fsrs";
+import type { RemFlashcardV3 } from "./types";
 
-const SESSION_HISTORY_KEY = "hippocampus_flashcard_sessions_v1";
+const SESSION_HISTORY_KEY = "dawjang_flashcard_sessions_v3";
 const HISTORY_DEPTH = 4;
+
+export type StudySessionMode = "srs" | "exam_cram";
 
 interface SessionRecord {
   ids: string[];
@@ -23,22 +26,17 @@ function readHistory(): SessionHistory {
   }
 }
 
-export function recordSession(scopeKey: string, ids: string[]) {
+export function recordSession(scopeKey: string, ids: string[]): void {
   const history = readHistory();
   const list = history[scopeKey] || [];
   history[scopeKey] = [{ ids, at: Date.now() }, ...list].slice(0, HISTORY_DEPTH);
   try {
     localStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(history));
   } catch {
-    // stockage plein : on ignore
+    // ignore storage quota
   }
 }
 
-export function getLastSessions(scopeKey: string): SessionRecord[] {
-  return readHistory()[scopeKey] || [];
-}
-
-/** Mélange de Fisher-Yates avec aléa cryptographique */
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
   const rand = () => {
@@ -56,17 +54,17 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-export function srsOf(card: CalibratedFlashcard): SrsState {
-  return card.srs ?? createNewSrsState(0);
+export function fsrsOf(card: RemFlashcardV3): Fsrs6State {
+  return card.fsrs ?? createNewSrsState(0);
 }
 
-export function isDue(card: CalibratedFlashcard, now = Date.now()): boolean {
-  const s = srsOf(card);
-  return s.phase !== "new" && s.due <= now;
+export function isDue(card: RemFlashcardV3, now = Date.now()): boolean {
+  const s = fsrsOf(card);
+  return s.phase !== "new" && s.dueAt <= now;
 }
 
-export function isNew(card: CalibratedFlashcard): boolean {
-  return srsOf(card).phase === "new";
+export function isNew(card: RemFlashcardV3): boolean {
+  return fsrsOf(card).phase === "new";
 }
 
 export interface ScopeStats {
@@ -75,34 +73,45 @@ export interface ScopeStats {
   fresh: number;
   learning: number;
   mastered: number;
+  estimatedMinutes: number;
 }
 
-export function computeScopeStats(cards: CalibratedFlashcard[], now = Date.now()): ScopeStats {
-  let due = 0,
-    fresh = 0,
-    learning = 0,
-    mastered = 0;
-  cards.forEach((c) => {
-    const s = srsOf(c);
-    if (s.phase === "new") fresh++;
-    else {
-      if (s.due <= now) due++;
+export function computeScopeStats(cards: RemFlashcardV3[], now = Date.now()): ScopeStats {
+  let total = 0;
+  let due = 0;
+  let fresh = 0;
+  let learning = 0;
+  let mastered = 0;
+
+  for (const c of cards) {
+    if (c.deletedAt) continue;
+    total++;
+    const s = fsrsOf(c);
+    if (s.phase === "new") {
+      fresh++;
+    } else {
+      if (s.dueAt <= now) due++;
       if (s.phase === "review" && s.stability >= 21) mastered++;
       else learning++;
     }
-  });
-  return { total: cards.length, due, fresh, learning, mastered };
+  }
+
+  const actionable = due > 0 ? due : Math.min(20, fresh + learning);
+  const estimatedMinutes = actionable === 0 ? 0 : Math.max(1, Math.round((actionable * 11) / 60));
+
+  return { total, due, fresh, learning, mastered, estimatedMinutes };
 }
 
-/** Entrelace les leçons (interleaving) : évite 3 cartes d'une même leçon d'affilée */
-function interleaveByLesson(cards: CalibratedFlashcard[]): CalibratedFlashcard[] {
-  const out: CalibratedFlashcard[] = [];
+/** Entrelace les sections/leçons pour renforcer la discrimination cognitive */
+function interleaveBySection(cards: RemFlashcardV3[]): RemFlashcardV3[] {
+  const out: RemFlashcardV3[] = [];
   const pool = [...cards];
-  while (pool.length) {
-    const last = out.slice(-2).map((c) => c.courseId);
-    const idx = pool.findIndex(
-      (c) => !(last.length === 2 && last.every((id) => id === c.courseId))
-    );
+  while (pool.length > 0) {
+    const lastTwo = out.slice(-2).map((c) => `${c.courseId}:${c.anchor.sectionId}`);
+    const idx = pool.findIndex((c) => {
+      const key = `${c.courseId}:${c.anchor.sectionId}`;
+      return !(lastTwo.length === 2 && lastTwo.every((k) => k === key));
+    });
     out.push(pool.splice(idx >= 0 ? idx : 0, 1)[0]);
   }
   return out;
@@ -110,66 +119,74 @@ function interleaveByLesson(cards: CalibratedFlashcard[]): CalibratedFlashcard[]
 
 export interface BuildSessionOptions {
   size: number;
-  /** Plafond de cartes nouvelles par session */
   newLimit?: number;
   now?: number;
   scopeKey: string;
+  mode?: StudySessionMode;
 }
 
-/**
- * Construit une session :
- *   1. les cartes ÉCHUES (à réviser aujourd'hui), les plus fragiles d'abord
- *   2. des cartes NOUVELLES jamais vues dans les dernières sessions
- *   3. si besoin, des révisions anticipées (plus faible rétention d'abord)
- * puis mélange + entrelacement, avec garantie de différence avec la session précédente.
- */
 export function buildStudySession(
-  pool: CalibratedFlashcard[],
-  { size, newLimit, now = Date.now(), scopeKey }: BuildSessionOptions
+  rawPool: RemFlashcardV3[],
+  { size, newLimit, now = Date.now(), scopeKey, mode = "srs" }: BuildSessionOptions
 ): string[] {
+  const pool = rawPool.filter((c) => !c.deletedAt);
   if (pool.length === 0) return [];
-  const target = Math.min(size, pool.length);
-  const maxNew = newLimit ?? Math.ceil(target * 0.6);
 
-  const history = getLastSessions(scopeKey);
+  const target = Math.min(size, pool.length);
+  const history = readHistory()[scopeKey] || [];
   const lastIds = new Set(history[0]?.ids || []);
   const recentIds = new Set(history.flatMap((h) => h.ids));
 
-  const due = pool
-    .filter((c) => isDue(c, now))
-    .sort((a, b) => currentRetrievability(srsOf(a), now) - currentRetrievability(srsOf(b), now));
+  let chosen: RemFlashcardV3[] = [];
 
-  const fresh = shuffle(pool.filter(isNew)).sort((a, b) => {
-    const ra = recentIds.has(a.id) ? 1 : 0;
-    const rb = recentIds.has(b.id) ? 1 : 0;
-    if (ra !== rb) return ra - rb;
-    return (b.importance ?? 3) - (a.importance ?? 3);
-  });
+  if (mode === "exam_cram") {
+    const scored = [...pool].sort((a, b) => {
+      const scoreOf = (c: RemFlashcardV3) => {
+        const ret = isNew(c) ? 0.15 : currentRetrievability(fsrsOf(c), now);
+        const qcmBoost = c.kind === "qcm_error" ? 1.4 : 0;
+        const trapBoost = c.content.examTrap ? 0.6 : 0;
+        const recentPenalty = recentIds.has(c.id) ? -0.9 : 0;
+        return c.importance * 1.2 + (1 - ret) * 2.5 + qcmBoost + trapBoost + recentPenalty;
+      };
+      return scoreOf(b) - scoreOf(a);
+    });
+    chosen = scored.slice(0, target);
+  } else {
+    const maxNew = newLimit ?? Math.ceil(target * 0.6);
 
-  const ahead = shuffle(pool.filter((c) => !isNew(c) && !isDue(c, now))).sort((a, b) => {
-    const ra = recentIds.has(a.id) ? 1 : 0;
-    const rb = recentIds.has(b.id) ? 1 : 0;
-    if (ra !== rb) return ra - rb;
-    return currentRetrievability(srsOf(a), now) - currentRetrievability(srsOf(b), now);
-  });
+    const due = pool
+      .filter((c) => isDue(c, now))
+      .sort((a, b) => currentRetrievability(fsrsOf(a), now) - currentRetrievability(fsrsOf(b), now));
 
-  const chosen: CalibratedFlashcard[] = [];
-  const take = (list: CalibratedFlashcard[], limit: number) => {
-    for (const c of list) {
-      if (chosen.length >= target || limit <= 0) break;
-      if (chosen.some((x) => x.id === c.id)) continue;
-      chosen.push(c);
-      limit--;
-    }
-  };
+    const fresh = shuffle(pool.filter(isNew)).sort((a, b) => {
+      const ra = recentIds.has(a.id) ? 1 : 0;
+      const rb = recentIds.has(b.id) ? 1 : 0;
+      if (ra !== rb) return ra - rb;
+      return b.importance - a.importance;
+    });
 
-  take(due, target);
-  take(fresh, maxNew);
-  take(ahead, target);
-  take(fresh, target); // complète si le pool manque de révisions
+    const ahead = shuffle(pool.filter((c) => !isNew(c) && !isDue(c, now))).sort((a, b) => {
+      const ra = recentIds.has(a.id) ? 1 : 0;
+      const rb = recentIds.has(b.id) ? 1 : 0;
+      if (ra !== rb) return ra - rb;
+      return currentRetrievability(fsrsOf(a), now) - currentRetrievability(fsrsOf(b), now);
+    });
 
-  // Garantie anti-répétition : si le lot est identique à la session précédente
-  // alors que d'autres cartes existent, on en remplace au moins un tiers.
+    const take = (list: RemFlashcardV3[], limit: number) => {
+      for (const c of list) {
+        if (chosen.length >= target || limit <= 0) break;
+        if (chosen.some((x) => x.id === c.id)) continue;
+        chosen.push(c);
+        limit--;
+      }
+    };
+
+    take(due, target);
+    take(fresh, maxNew);
+    take(ahead, target);
+    take(fresh, target);
+  }
+
   const sameSet =
     lastIds.size > 0 && chosen.length === lastIds.size && chosen.every((c) => lastIds.has(c.id));
   if (sameSet && pool.length > chosen.length) {
@@ -178,15 +195,14 @@ export function buildStudySession(
     const replaceable = shuffle(chosen.filter((c) => !isDue(c, now)));
     for (let i = 0; i < swaps && i < replaceable.length; i++) {
       const idx = chosen.findIndex((c) => c.id === replaceable[i].id);
-      chosen[idx] = alternatives[i];
+      if (idx >= 0) chosen[idx] = alternatives[i];
     }
   }
 
-  // Ordre : jamais identique à la session précédente
   const previousOrder = history[0]?.ids.join("|");
-  let ordered = interleaveByLesson(shuffle(chosen));
+  let ordered = interleaveBySection(shuffle(chosen));
   for (let attempt = 0; attempt < 8 && ordered.map((c) => c.id).join("|") === previousOrder; attempt++) {
-    ordered = interleaveByLesson(shuffle(chosen));
+    ordered = interleaveBySection(shuffle(chosen));
   }
 
   return ordered.map((c) => c.id);

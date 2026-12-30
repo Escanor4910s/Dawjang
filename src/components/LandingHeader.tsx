@@ -6,7 +6,7 @@ import { Menu, X, LogIn, LayoutDashboard, LogOut, ArrowRight, Brain, Sparkles } 
 import HippocampusLogo from "./landing/HippocampusLogo";
 import { supabase } from "@/integrations/supabase/client";
 import { User } from "@supabase/supabase-js";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 
 const navLinks = [
   { label: "Le Produit", href: "#features" },
@@ -88,7 +88,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
         initial={{ y: -100 }}
         animate={{ y: 0 }}
         transition={{ type: "spring", stiffness: 100, damping: 20 }}
-        className={`fixed top-0 left-0 right-0 z-40 transition-all duration-500 ${
+        className={`fixed top-0 left-0 right-0 z-40 transition-[background-color,border-color,box-shadow,padding,backdrop-filter] duration-500 ${
           isScrolled || forceSolid
             ? "bg-[#FDFBF7]/90 backdrop-blur-xl border-b border-[#0F3B2E]/10 shadow-[0_4px_30px_rgba(0,0,0,0.03)] py-2"
             : "bg-transparent py-4"
@@ -111,7 +111,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
                   className="text-[13px] font-bold uppercase tracking-wider text-[#1A1A1A]/60 hover:text-[#0F3B2E] transition-colors relative group"
                 >
                   {link.label}
-                  <span className="absolute -bottom-1 left-1/2 w-0 h-0.5 bg-[#10B981] group-hover:w-full group-hover:left-0 transition-all duration-300 rounded-full" />
+                  <span className="absolute -bottom-1 left-1/2 w-0 h-0.5 bg-[#10B981] group-hover:w-full group-hover:left-0 transition-[width,left] duration-300 rounded-full" />
                 </button>
               ))}
             </nav>
@@ -119,7 +119,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
             {/* Desktop Actions */}
             <div className="hidden md:flex items-center gap-3">
               {user ? (
-                <Button onClick={() => navigate("/dashboard")} className="bg-[#0F3B2E] text-white hover:bg-[#1A1A1A] rounded-full px-6 h-11 text-xs font-bold uppercase tracking-widest shadow-md hover:shadow-lg transition-all hover:-translate-y-0.5">
+                <Button onClick={() => navigate("/dashboard")} className="bg-[#0F3B2E] text-white hover:bg-[#1A1A1A] rounded-full px-6 h-11 text-xs font-bold uppercase tracking-widest shadow-md hover:shadow-lg transition-[color,background-color,border-color,box-shadow,transform,opacity] hover:-translate-y-0.5">
                   <LayoutDashboard className="h-4 w-4 mr-2" /> Dashboard
                 </Button>
               ) : (
@@ -127,7 +127,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
                   <Button variant="ghost" onClick={() => navigate("/auth")} className="text-xs font-bold uppercase tracking-widest h-11 px-4 hover:bg-black/5 text-[#1A1A1A]/70 hover:text-[#1A1A1A] rounded-full">
                     <LogIn className="h-4 w-4 mr-2" /> Connexion
                   </Button>
-                  <Button onClick={() => navigate("/auth")} className="bg-[#0F3B2E] text-white hover:bg-[#1A1A1A] rounded-full px-6 h-11 text-xs font-bold uppercase tracking-widest shadow-md hover:shadow-lg transition-all hover:-translate-y-0.5">
+                  <Button onClick={() => navigate("/auth")} className="bg-[#0F3B2E] text-white hover:bg-[#1A1A1A] rounded-full px-6 h-11 text-xs font-bold uppercase tracking-widest shadow-md hover:shadow-lg transition-[color,background-color,border-color,box-shadow,transform,opacity] hover:-translate-y-0.5">
                     Démarrer
                   </Button>
                 </>
@@ -188,10 +188,10 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
                     key={link.href}
                     variants={itemVariants}
                     onClick={() => handleNavClick(link.href, link.route)}
-                    className="text-left text-4xl sm:text-5xl font-serif font-black text-[#0F3B2E] tracking-tight hover:text-[#10B981] hover:translate-x-4 transition-all duration-300 group flex items-center gap-4"
+                    className="text-left text-4xl sm:text-5xl font-serif font-black text-[#0F3B2E] tracking-tight hover:text-[#10B981] hover:translate-x-4 transition-[color,transform] duration-300 group flex items-center gap-4"
                   >
                     {link.label}
-                    <ArrowRight className="w-8 h-8 opacity-0 -translate-x-4 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300 text-[#10B981]" />
+                    <ArrowRight className="w-8 h-8 opacity-0 -translate-x-4 group-hover:opacity-100 group-hover:translate-x-0 transition-[transform,opacity] duration-300 text-[#10B981]" />
                   </motion.button>
                 ))}
               </nav>
@@ -213,7 +213,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
                     <Button
                       variant="outline"
                       onClick={handleLogout}
-                      className="w-full h-16 rounded-2xl border-rose-500/20 text-rose-600 bg-rose-500/5 hover:bg-rose-500/10 hover:border-rose-500/40 font-bold uppercase tracking-widest text-xs transition-all"
+                      className="w-full h-16 rounded-2xl border-rose-500/20 text-rose-600 bg-rose-500/5 hover:bg-rose-500/10 hover:border-rose-500/40 font-bold uppercase tracking-widest text-xs transition-colors"
                     >
                       <LogOut className="h-4 w-4 mr-2" /> Déconnexion
                     </Button>

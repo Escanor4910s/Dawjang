@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
@@ -19,15 +19,20 @@ export const useRealtimeSubscription = ({
   onDelete,
   filter,
 }: UseRealtimeSubscriptionProps) => {
+  const callbacksRef = useRef({ onUpdate, onInsert, onDelete });
+  callbacksRef.current = { onUpdate, onInsert, onDelete };
+
   useEffect(() => {
-    let channel: RealtimeChannel;
+    let active = true;
+    let channel: RealtimeChannel | null = null;
 
     const setupSubscription = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      const { data: { session } } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
+      if (!user || !active) return;
 
       channel = supabase
-        .channel(`${table}-changes`)
+        .channel(`${table}-changes-${user.id}`)
         .on(
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           'postgres_changes' as any,
@@ -38,24 +43,26 @@ export const useRealtimeSubscription = ({
             filter: filter || `user_id=eq.${user.id}`,
           },
           (payload: { eventType?: string }) => {
-            if (payload?.eventType === 'INSERT' && onInsert) {
-              onInsert();
-            } else if (payload?.eventType === 'DELETE' && onDelete) {
-              onDelete();
+            const { onInsert: ins, onDelete: del, onUpdate: upd } = callbacksRef.current;
+            if (payload?.eventType === 'INSERT' && ins) {
+              ins();
+            } else if (payload?.eventType === 'DELETE' && del) {
+              del();
             } else {
-              onUpdate();
+              upd();
             }
           }
         )
         .subscribe();
     };
 
-    setupSubscription();
+    void setupSubscription();
 
     return () => {
+      active = false;
       if (channel) {
-        supabase.removeChannel(channel);
+        void supabase.removeChannel(channel);
       }
     };
-  }, [table, event, onUpdate, onInsert, onDelete, filter]);
+  }, [table, event, filter]);
 };

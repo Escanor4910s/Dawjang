@@ -262,7 +262,10 @@ export function GlobalSearch() {
               <Search className="h-4 w-4 shrink-0 text-primary" />
               <input
                 ref={inputRef}
+                id="global-command-search"
+                name="globalSearch"
                 type="text"
+                aria-label="Recherche globale DawJang"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -312,7 +315,7 @@ export function GlobalSearch() {
                           onMouseEnter={() => setSelectedIndex(currentIdx)}
                           onClick={() => handleSelect(item)}
                           className={cn(
-                            "group relative flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 cursor-pointer transition-all duration-150",
+                            "group relative flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 cursor-pointer transition-colors duration-150",
                             isSelected
                               ? "bg-foreground/[0.05] dark:bg-foreground/[0.08]"
                               : "hover:bg-foreground/[0.03]"
@@ -321,7 +324,7 @@ export function GlobalSearch() {
                           {/* Indicateur latéral d'élément actif */}
                           <span
                             className={cn(
-                              "absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] rounded-r-full transition-all duration-150",
+                              "absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] rounded-r-full transition-[height,opacity,background-color] duration-150",
                               isSelected
                                 ? item.isAccent
                                   ? "h-5 bg-[hsl(var(--accent-warm))] opacity-100"
@@ -381,7 +384,7 @@ export function GlobalSearch() {
                             )}
                             <ArrowRight
                               className={cn(
-                                "h-3.5 w-3.5 transition-all duration-150",
+                                "h-3.5 w-3.5 transition-[transform,opacity,color] duration-150",
                                 isSelected
                                   ? "text-foreground translate-x-0 opacity-100"
                                   : "text-muted-foreground -translate-x-1 opacity-0"

@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import confetti from "canvas-confetti";
 import { supabase } from "@/integrations/supabase/client";
 import { untypedTable } from "@/lib/untypedDb";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { uiAudio } from "@/utils/audio";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/PageHeader";
@@ -19,6 +19,7 @@ import { EcgMonitor } from "@/components/ecos/EcgMonitor";
 import { ShareResults } from "@/components/ShareResults";
 import { useFileReader } from "@/hooks/useFileReader";
 import { generateEcosCaseWithLovable } from "@/lib/lovableAiService";
+import { useHideMobileBottomNav } from "@/contexts/MobileChromeContext";
 
 export interface EcosSessionRecord {
   id: string;
@@ -189,6 +190,8 @@ export const EcosPage = () => {
   const [userLessons, setUserLessons] = useState<{ id: string; title: string; content?: string }[]>([]);
   const [activeTab, setActiveTab] = useState("new");
   const [pastSessions, setPastSessions] = useState<EcosSessionRecord[]>([]);
+  const [mobileEcosTab, setMobileEcosTab] = useState<"action" | "patient" | "mor">("action");
+  useHideMobileBottomNav(Boolean(selectedCase && !isFinished));
 
   // Chargement des cas et de l'historique utilisateur depuis Supabase
   useEffect(() => {
@@ -480,7 +483,7 @@ export const EcosPage = () => {
         .editorial-scrollbar:hover::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.25); }
       `}} />
 
-      <div className="max-w-[1500px] mx-auto px-6 space-y-10">
+      <div className="max-w-[1500px] mx-auto px-3.5 sm:px-6 space-y-8 sm:space-y-10">
         
         {/* L'En-tête Animé (S'adapte parfaitement au flex-row) */}
         <PageHeader 
@@ -491,7 +494,7 @@ export const EcosPage = () => {
               {/* Contrôle Urgence */}
               <button 
                 onClick={() => setIsUrgencyMode(!isUrgencyMode)}
-                className={`h-12 px-6 rounded-full backdrop-blur-md border transition-all duration-300 font-bold uppercase tracking-widest text-[10px] flex items-center gap-2
+                className={`h-12 px-6 rounded-full backdrop-blur-md border transition-colors duration-300 font-bold uppercase tracking-widest text-[10px] flex items-center gap-2
                   ${isUrgencyMode 
                     ? "bg-red-500/20 border-red-500 text-white shadow-[0_0_15px_rgba(239,68,68,0.3)] animate-pulse" 
                     : "bg-black/20 border-white/10 text-white hover:bg-white hover:text-black"
@@ -526,10 +529,10 @@ export const EcosPage = () => {
               <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                 <div className="flex justify-center mb-8">
                   <TabsList className="bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-full p-1 h-auto">
-                    <TabsTrigger value="new" className="rounded-full px-6 py-3 text-xs font-bold uppercase tracking-widest data-[state=active]:bg-[#111111] data-[state=active]:text-white dark:data-[state=active]:bg-white dark:data-[state=active]:text-black transition-all">
+                    <TabsTrigger value="new" className="rounded-full px-6 py-3 text-xs font-bold uppercase tracking-widest data-[state=active]:bg-[#111111] data-[state=active]:text-white dark:data-[state=active]:bg-white dark:data-[state=active]:text-black transition-colors">
                       Nouvelle Garde
                     </TabsTrigger>
-                    <TabsTrigger value="history" className="rounded-full px-6 py-3 text-xs font-bold uppercase tracking-widest data-[state=active]:bg-[#111111] data-[state=active]:text-white dark:data-[state=active]:bg-white dark:data-[state=active]:text-black transition-all">
+                    <TabsTrigger value="history" className="rounded-full px-6 py-3 text-xs font-bold uppercase tracking-widest data-[state=active]:bg-[#111111] data-[state=active]:text-white dark:data-[state=active]:bg-white dark:data-[state=active]:text-black transition-colors">
                       Mes Gardes Passées
                     </TabsTrigger>
                   </TabsList>
@@ -537,7 +540,7 @@ export const EcosPage = () => {
 
                 <TabsContent value="new" className="space-y-12 mt-0">
               {/* Concepteur IA (Bento Box) */}
-              <motion.div variants={itemVariants} className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-[2.5rem] p-10 md:p-14 shadow-sm relative overflow-hidden">
+              <motion.div variants={itemVariants} className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-10 md:p-14 shadow-sm relative overflow-hidden">
                 <div className="absolute top-0 right-0 p-10 opacity-5 pointer-events-none">
                   <Activity className="w-64 h-64" />
                 </div>
@@ -563,13 +566,13 @@ export const EcosPage = () => {
                     {/* Colonne 1 : Paramètres statiques */}
                     <div className="space-y-10">
                       <div>
-                        <label className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
                            Niveau d'Exigence
-                        </label>
+                        </p>
                         <div className="flex gap-3">
                           {["Facile", "Moyen", "Difficile"].map((level) => (
                             <button key={level} onClick={() => setDifficulty(level.toLowerCase() as "facile" | "moyen" | "difficile")}
-                              className={`flex-1 py-4 rounded-xl text-xs font-bold uppercase tracking-widest border transition-all duration-200 ${
+                              className={`flex-1 py-4 rounded-xl text-xs font-bold uppercase tracking-widest border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ${
                                 difficulty === level.toLowerCase() ? "bg-[#111111] dark:bg-white text-white dark:text-[#111111] border-[#111111] dark:border-white shadow-md" : "bg-transparent text-[#888888] border-black/5 dark:border-white/5 hover:border-black/20 dark:hover:border-white/30 hover:text-[#111111] dark:hover:text-white"
                               }`}
                             >
@@ -580,9 +583,9 @@ export const EcosPage = () => {
                       </div>
                       
                       <div>
-                        <label className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
                            Source des données
-                        </label>
+                        </p>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                           {[
                             { id: "file", icon: FileUp, label: "Déposer" },
@@ -591,7 +594,7 @@ export const EcosPage = () => {
                             { id: "random", icon: Dices, label: "Aléatoire" }
                           ].map((mode) => (
                             <button key={mode.id} onClick={() => setGenerationMode(mode.id as typeof generationMode)}
-                              className={`p-4 rounded-xl border flex flex-col items-center gap-2 transition-all duration-200 ${
+                              className={`p-4 rounded-xl border flex flex-col items-center gap-2 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ${
                                 generationMode === mode.id ? "bg-[#5B21B6] border-[#5B21B6] text-white shadow-md" : "bg-transparent border-black/5 dark:border-white/5 text-[#888888] hover:border-black/20 dark:hover:border-white/30 hover:text-[#111111] dark:hover:text-white"
                               }`}
                             >
@@ -615,7 +618,7 @@ export const EcosPage = () => {
                               exit={{ opacity: 0, height: 0, y: -10 }}
                               className="overflow-hidden space-y-3"
                             >
-                              <label className="text-[10px] font-bold uppercase tracking-widest text-[#888888] flex items-center gap-2">
+                              <label htmlFor="ecos-course-upload" className="text-[10px] font-bold uppercase tracking-widest text-[#888888] flex items-center gap-2">
                                 Déposer un cours polycopié (Word, PDF, PPTX, TXT)
                               </label>
                               <div
@@ -629,7 +632,7 @@ export const EcosPage = () => {
                                   }
                                 }}
                                 onClick={() => fileInputRef.current?.click()}
-                                className={`min-h-[140px] rounded-2xl border-2 border-dashed p-6 flex flex-col items-center justify-center cursor-pointer transition-all duration-200 ${
+                                className={`min-h-[140px] rounded-2xl border-2 border-dashed p-6 flex flex-col items-center justify-center cursor-pointer transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ${
                                   isDragging
                                     ? "border-[#5B21B6] bg-[#5B21B6]/5"
                                     : uploadedFile
@@ -638,6 +641,8 @@ export const EcosPage = () => {
                                 }`}
                               >
                                 <input
+                                  id="ecos-course-upload"
+                                  name="ecosCourseFile"
                                   ref={fileInputRef}
                                   type="file"
                                   accept=".pdf,.docx,.doc,.txt,.md,.markdown,.pptx,.ppt,.odt,.rtf"
@@ -685,13 +690,15 @@ export const EcosPage = () => {
                               exit={{ opacity: 0, height: 0, y: -10 }}
                               className="overflow-hidden"
                             >
-                              <label className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
+                              <label htmlFor="ecos-lesson-select" className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
                                 Choisir une leçon de votre bibliothèque
                               </label>
                               <select 
+                                id="ecos-lesson-select"
+                                name="selectedLesson"
                                 value={selectedLesson} 
                                 onChange={(e) => setSelectedLesson(e.target.value)}
-                                className="w-full bg-transparent dark:text-white border border-black/10 dark:border-white/10 focus:border-[#5B21B6] focus:ring-1 focus:ring-[#5B21B6] rounded-xl px-5 py-4 text-sm font-medium transition-all outline-none appearance-none"
+                                className="w-full bg-transparent dark:text-white border border-black/10 dark:border-white/10 focus:border-[#5B21B6] focus:ring-1 focus:ring-[#5B21B6] rounded-xl px-5 py-4 text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] outline-none appearance-none"
                               >
                                 <option value="" disabled>Sélectionnez un cours ou une fiche...</option>
                                 {userLessons.length === 0 ? (
@@ -713,17 +720,19 @@ export const EcosPage = () => {
                               exit={{ opacity: 0, height: 0, y: -10 }}
                               className="overflow-hidden"
                             >
-                              <label className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
+                              <label htmlFor="ecos-search-query" className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-4 flex items-center gap-2">
                                 Thème ou Pathologie d'urgence
                               </label>
                               <div className="relative">
                                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-[#888888]" />
                                 <input 
+                                  id="ecos-search-query"
+                                  name="searchQuery"
                                   type="text" 
                                   value={searchQuery} 
                                   onChange={(e) => setSearchQuery(e.target.value)} 
                                   placeholder="Ex: Choc anaphylactique, Défaillance aiguë..."
-                                  className="w-full bg-transparent dark:text-white border border-black/10 dark:border-white/10 focus:border-[#5B21B6] focus:ring-1 focus:ring-[#5B21B6] rounded-xl pl-11 pr-5 py-4 text-sm font-medium transition-all outline-none"
+                                  className="w-full bg-transparent dark:text-white border border-black/10 dark:border-white/10 focus:border-[#5B21B6] focus:ring-1 focus:ring-[#5B21B6] rounded-xl pl-11 pr-5 py-4 text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] outline-none"
                                 />
                               </div>
                             </motion.div>
@@ -748,7 +757,7 @@ export const EcosPage = () => {
                         </AnimatePresence>
                       </div>
                       
-                      <button onClick={generateEcosCase} className="w-full py-5 rounded-xl bg-[#111111] text-white font-bold uppercase tracking-widest text-xs hover:bg-[#5B21B6] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-300 flex items-center justify-center gap-3 shrink-0">
+                      <button onClick={generateEcosCase} className="w-full py-5 rounded-xl bg-[#111111] text-white font-bold uppercase tracking-widest text-xs hover:bg-[#5B21B6] hover:shadow-lg hover:-translate-y-0.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 flex items-center justify-center gap-3 shrink-0">
                         Ouvrir les portes des urgences <ArrowRight className="h-4 w-4" />
                       </button>
                     </div>
@@ -777,7 +786,7 @@ export const EcosPage = () => {
                   <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {userCases.map((c) => (
                       <motion.div key={c.id} variants={itemVariants} onClick={() => startCase(c)}
-                        className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 hover:border-[#5B21B6] hover:shadow-xl hover:-translate-y-1 rounded-[2rem] p-8 cursor-pointer transition-all duration-300 flex flex-col justify-between group h-full"
+                        className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 hover:border-[#5B21B6] hover:shadow-xl hover:-translate-y-1 rounded-[2rem] p-8 cursor-pointer transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 flex flex-col justify-between group h-full"
                       >
                         <div>
                           <div className="flex justify-between items-start mb-6">
@@ -811,7 +820,7 @@ export const EcosPage = () => {
                 </TabsContent>
 
                 <TabsContent value="history" className="mt-0">
-                  <div className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-[2.5rem] p-10 md:p-14 shadow-sm min-h-[400px]">
+                  <div className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-10 md:p-14 shadow-sm min-h-[400px]">
                     <div className="flex items-center gap-4 mb-8 pb-6 border-b border-black/5 dark:border-white/5">
                       <div className="h-14 w-14 rounded-2xl bg-transparent border border-black/5 dark:border-white/5 flex items-center justify-center">
                         <History className="h-6 w-6 text-[#111111] dark:text-white" />
@@ -834,7 +843,7 @@ export const EcosPage = () => {
                           const maxScore = session.history?.max_score || 300;
                           const isPassed = session.score >= maxScore * 0.7;
                           return (
-                            <div key={session.id} className="p-6 rounded-2xl border border-black/5 dark:border-white/5 hover:border-black/20 dark:hover:border-white/20 bg-transparent flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all">
+                            <div key={session.id} className="p-6 rounded-2xl border border-black/5 dark:border-white/5 hover:border-black/20 dark:hover:border-white/20 bg-transparent flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors">
                               <div>
                                 <div className="flex items-center gap-3 mb-2">
                                   <span className="text-[10px] font-bold uppercase tracking-widest text-[#888888]">
@@ -869,8 +878,8 @@ export const EcosPage = () => {
             /* =========================================
                VUE 2 : LE BILAN CLINIQUE (Résultats)
                ========================================= */
-            <motion.div key="results" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="max-w-2xl mx-auto pt-10">
-              <div className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-[2.5rem] p-14 text-center shadow-sm relative overflow-hidden">
+            <motion.div key="results" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="max-w-2xl mx-auto pt-4 sm:pt-10">
+              <div className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-14 text-center shadow-sm relative overflow-hidden">
                 <div className="absolute top-0 left-0 right-0 h-2 bg-[#5B21B6]" />
                 
                 <div className="h-24 w-24 rounded-full bg-[#5B21B6]/10 flex items-center justify-center mx-auto mb-8">
@@ -910,12 +919,46 @@ export const EcosPage = () => {
             /* =========================================
                VUE 3 : LA SALLE DE SIMULATION (Active)
                ========================================= */
-            <motion.div key="sim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              
+            <motion.div key="sim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4 lg:space-y-0">
+              {/* Barre vitale & switch 3 onglets sur mobile / tablette */}
+              <div className="space-y-2.5 lg:hidden">
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0a0f1d] px-3.5 py-2 font-mono text-[11px] font-bold text-white tabular-nums">
+                  <span className="text-rose-400">FC {patientState?.bpm ?? 0}</span>
+                  <span className="text-sky-400">SpO2 {patientState?.spo2 ?? 95}%</span>
+                  <span className="text-amber-400">TA {patientState?.bloodPressure ?? "120/80"}</span>
+                  <span className="text-purple-400">{patientState?.temperature ?? 36.8}°C</span>
+                </div>
+
+                <div className="grid grid-cols-3 rounded-xl border border-border bg-secondary/60 p-1">
+                  {(
+                    [
+                      { id: "action", label: `Action (${currentStep + 1}/${selectedCase.questions.length})` },
+                      { id: "patient", label: "ECG & Dossier" },
+                      { id: "mor", label: "Tuteur MOR" },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setMobileEcosTab(t.id)}
+                      className={cn(
+                        "h-8 rounded-lg text-[11.5px] font-semibold transition-colors",
+                        mobileEcosTab === t.id
+                          ? "bg-card text-foreground shadow-sm"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
               {/* COLONNE GAUCHE (4/12) : Patient & Constantes */}
-              <div className="lg:col-span-4 flex flex-col gap-6 sticky top-8">
+              <div className={cn("lg:col-span-4 flex-col gap-5 lg:gap-6 lg:sticky lg:top-8", mobileEcosTab === "patient" ? "flex" : "hidden lg:flex")}>
                 {/* Moniteur ECG - Design Industriel Médical */}
-                <div className="bg-[#111111] rounded-[2rem] p-6 shadow-xl relative overflow-hidden">
+                <div className="bg-[#111111] rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 shadow-xl relative overflow-hidden">
                   <div className="absolute top-4 right-4 flex items-center gap-2">
                     <div className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
                     <span className="text-[8px] font-bold uppercase tracking-widest text-white/50">Live</span>
@@ -928,7 +971,7 @@ export const EcosPage = () => {
                 </div>
                 
                 {/* Dossier Patient Scrollable */}
-                <div className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-[2rem] p-8 shadow-sm flex flex-col h-[400px]">
+                <div className="bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 rounded-2xl sm:rounded-[2rem] p-5 sm:p-8 shadow-sm flex flex-col h-auto lg:h-[400px]">
                   <h4 className="text-[10px] font-bold uppercase tracking-widest text-[#888888] mb-6 flex items-center gap-2 pb-4 border-b border-black/5 dark:border-white/5">
                     <FileText className="h-4 w-4 text-[#111111]" /> Anamnèse
                   </h4>
@@ -941,9 +984,9 @@ export const EcosPage = () => {
               </div>
 
               {/* COLONNE CENTRALE (5/12) : L'Action (Questions & Choix) */}
-              <div className="lg:col-span-5 h-[calc(100vh-150px)] min-h-[600px]">
+              <div className={cn("lg:col-span-5 lg:h-[calc(100dvh-150px)] lg:min-h-[600px]", mobileEcosTab === "action" ? "block" : "hidden lg:block")}>
                 <div className={cn(
-                  "bg-white dark:bg-[#161614] border rounded-[2rem] p-10 shadow-sm flex flex-col h-full transition-all duration-300",
+                  "bg-white dark:bg-[#161614] border rounded-2xl sm:rounded-[2rem] p-5 sm:p-10 shadow-sm flex flex-col h-full transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300",
                   isUrgencyMode && timeLeft <= 15 && !hasAnswered ? "border-red-500 shadow-[0_0_30px_rgba(239,68,68,0.15)]" : "border-black/10 dark:border-white/10"
                 )}>
                   
@@ -975,14 +1018,16 @@ export const EcosPage = () => {
                   <div className="space-y-3 flex-grow overflow-y-auto editorial-scrollbar pr-2 pb-4">
                     {selectedCase.questions[currentStep].type === "prescription" ? (
                       <div className="flex flex-col gap-4">
-                        <label className="text-[10px] font-bold uppercase tracking-widest text-[#888888]">Rédiger l'ordonnance / l'acte</label>
+                        <label htmlFor="ecos-prescription-input" className="text-[10px] font-bold uppercase tracking-widest text-[#888888]">Rédiger l'ordonnance / l'acte</label>
                         <input 
+                          id="ecos-prescription-input"
+                          name="prescriptionText"
                           type="text" 
                           value={prescriptionText}
                           onChange={(e) => setPrescriptionText(e.target.value)}
                           disabled={hasAnswered}
                           placeholder="Ex: Adrénaline 0.5mg IM..."
-                          className="w-full bg-white dark:bg-[#0E0E0C] border border-black/10 dark:border-white/10 rounded-2xl p-6 text-sm font-medium focus:border-[#5B21B6] focus:ring-1 focus:ring-[#5B21B6] outline-none transition-all"
+                          className="w-full bg-white dark:bg-[#0E0E0C] border border-black/10 dark:border-white/10 rounded-2xl p-6 text-sm font-medium focus:border-[#5B21B6] focus:ring-1 focus:ring-[#5B21B6] outline-none transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                         />
                         {!hasAnswered && (
                           <button onClick={() => handleTextSubmit(prescriptionText)} className="mt-2 py-4 rounded-xl bg-[#5B21B6] text-white font-bold uppercase tracking-widest text-xs hover:bg-[#4C1D95] transition-colors">
@@ -1012,7 +1057,7 @@ export const EcosPage = () => {
 
                         return (
                           <button key={idx} disabled={hasAnswered} onClick={() => handleAnswerSubmit(idx)}
-                            className={`w-full text-left p-6 rounded-2xl border transition-all duration-200 flex items-start gap-4 ${btnClass}`}
+                            className={`w-full text-left p-6 rounded-2xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 flex items-start gap-4 ${btnClass}`}
                           >
                             <span className="font-bold text-sm w-6 mt-0.5 opacity-70">{String.fromCharCode(65 + idx)}.</span>
                             <span className="text-sm font-medium leading-relaxed">{opt}</span>
@@ -1035,8 +1080,8 @@ export const EcosPage = () => {
               </div>
 
               {/* COLONNE DROITE (3/12) : Le Tuteur IA (MOR) */}
-              <div className="lg:col-span-3 h-[calc(100vh-150px)] min-h-[600px]">
-                <div className={`bg-white dark:bg-[#161614] border rounded-[2rem] p-8 shadow-sm transition-colors duration-300 h-full flex flex-col ${
+              <div className={cn("lg:col-span-3 lg:h-[calc(100dvh-150px)] lg:min-h-[600px]", mobileEcosTab === "mor" ? "block" : "hidden lg:block")}>
+                <div className={`bg-white dark:bg-[#161614] border rounded-2xl sm:rounded-[2rem] p-5 sm:p-8 shadow-sm transition-colors duration-300 h-full flex flex-col ${
                   morStatus === "warning" ? "border-red-500" : morStatus === "success" ? "border-green-500" : "border-black/10 dark:border-white/10"
                 }`}>
                   
@@ -1084,6 +1129,7 @@ export const EcosPage = () => {
                      </div>
                   </div>
                 </div>
+              </div>
               </div>
 
             </motion.div>

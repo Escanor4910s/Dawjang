@@ -1,0 +1,147 @@
+# promptfoo/smart-flashcards-quality.yaml
+# Banc de régression médicale (5 cas cliniques & fondamentaux) pour `generate-smart-flashcards`.
+# Exécution après déploiement :
+#   SUPABASE_URL="https://<ref>.supabase.co" SUPABASE_TEST_JWT="<jwt>" npx promptfoo eval -c promptfoo/smart-flashcards-quality.yaml
+
+description: "DawJang Smart Flashcards — Suite Qualité Médicale (Ancrage, Zéro Placeholder, Couverture Unités)"
+
+providers:
+  - id: webhook:{{env.SUPABASE_URL}}/functions/v1/generate-smart-flashcards
+    label: generate-smart-flashcards-lot1
+    config:
+      method: POST
+      headers:
+        Content-Type: application/json
+        Authorization: "Bearer {{env.SUPABASE_TEST_JWT}}"
+      body: "{{prompt}}"
+      transformResponse: "json"
+
+prompts:
+  - "{{payload}}"
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: |
+        const res = typeof output === 'string' ? JSON.parse(output) : output;
+        if (!res || !Array.isArray(res.cards) || res.cards.length < 4) return false;
+        const raw = JSON.stringify(res.cards);
+        const noPlaceholders = !/\b(cat[eé]gorie\s*[ab]|[eé]l[eé]ment\s*\d|option\s*[a-d]|placeholder)\b/i.test(raw);
+        const prompts = res.cards.map((c) => String(c.prompt || '').trim().toLowerCase());
+        const uniquePrompts = new Set(prompts).size === prompts.length;
+        const allPlayable = res.cards.every(
+          (c) => Array.isArray(c.availableModalities) && c.availableModalities.length >= 2
+        );
+        return noPlaceholders && uniquePrompts && allPlayable;
+
+tests:
+  - description: "[Hématologie] SAPL — couverture exacte de 2 unités balisées + Rosner & 12 semaines"
+    vars:
+      payload: |
+        {
+          "title": "Syndrome des antiphospholipides (SAPL)",
+          "sectionTitle": "II. Diagnostic biologique et traitement",
+          "count": 4,
+          "targetUnitIds": ["chap-2::u1", "chap-2::u2"],
+          "content": "[[UNIT_ID:chap-2::u1 | Diapo 44]]\nExploration biologique de l'anticoagulant lupique : TCA allongé non corrigé par le mélange malade + témoin (Index de Rosner >= 15 %), normalisé par excès de phospholipides. Confirmation obligatoire des anticorps aPL (LA, aCL, anti-β2GP1) à 12 semaines d'intervalle.\n\n[[UNIT_ID:chap-2::u2 | Diapo 58]]\nTraitement du SAPL : AVK au long cours (INR cible 2 à 3), HBPM + aspirine faible dose au cours de la grossesse, hydroxychloroquine en cas de lupus associé. Contre-indication absolue des œstroprogestatifs."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const res = typeof output === 'string' ? JSON.parse(output) : output;
+          const text = JSON.stringify(res.cards).toLowerCase();
+          const covered = new Set(res.cards.flatMap((c) => c.sourceUnitIds || []));
+          return (
+            res.cards.length === 4 &&
+            covered.has('chap-2::u1') &&
+            covered.has('chap-2::u2') &&
+            text.includes('rosner') &&
+            text.includes('12 semaines') &&
+            /avk|hbpm/.test(text)
+          );
+
+  - description: "[Hématologie] Hémophilie A vs B — formules posologiques exactes FVIII (+2%) vs FIX (+1%)"
+    vars:
+      payload: |
+        {
+          "title": "Hémophilie et autres déficits",
+          "sectionTitle": "IV. Traitement substitutif",
+          "count": 4,
+          "targetUnitIds": ["chap-4::u1"],
+          "content": "[[UNIT_ID:chap-4::u1 | Diapo 28]]\nHémophilie A (déficit en facteur VIII) et Hémophilie B (déficit en facteur IX), transmission récessive liée à l'X (30 % de mutations de novo). Formules de rendement : 1 UI/kg de FVIII augmente le taux plasmatique de 2 % (demi-vie 8 à 12 h) ; 1 UI/kg de FIX augmente le taux de 1 % (demi-vie 18 à 24 h). Forme sévère si taux < 1 %, modérée entre 1 et 5 %, mineure entre 5 et 40 %."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const res = typeof output === 'string' ? JSON.parse(output) : output;
+          const text = JSON.stringify(res.cards).toLowerCase();
+          return (
+            res.cards.length === 4 &&
+            text.includes('viii') &&
+            text.includes('ix') &&
+            /2\s*%/.test(text) &&
+            /1\s*%/.test(text)
+          );
+
+  - description: "[Cardiologie] Fibrillation atriale — score CHA2DS2-VASc et règle des 48h"
+    vars:
+      payload: |
+        {
+          "title": "Fibrillation atriale",
+          "sectionTitle": "III. Anticoagulation et cardioversion",
+          "count": 4,
+          "targetUnitIds": ["chap-3::u1"],
+          "content": "[[UNIT_ID:chap-3::u1 | p. 12]]\nL'anticoagulation orale (AOD en 1re intention hors sténose mitrale modérée à sévère ou prothèse mécanique, où seuls les AVK sont indiqués) est recommandée si CHA2DS2-VASc >= 2 chez l'homme ou >= 3 chez la femme. En cas de FA évoluant depuis plus de 48 heures sans anticoagulation efficace préalable, une cardioversion impose 3 semaines d'anticoagulation efficace avant (ou ETO éliminant un thrombus auriculaire) puis au moins 4 semaines après."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const res = typeof output === 'string' ? JSON.parse(output) : output;
+          const text = JSON.stringify(res.cards).toLowerCase();
+          return (
+            res.cards.length === 4 &&
+            /aod|avk/.test(text) &&
+            /48\s*h|3 semaines|eto/.test(text)
+          );
+
+  - description: "[Néphrologie] Insuffisance rénale aiguë — IRA fonctionnelle vs organique (NTA)"
+    vars:
+      payload: |
+        {
+          "title": "Insuffisance rénale aiguë (IRA)",
+          "sectionTitle": "II. Diagnostic différentiel",
+          "count": 4,
+          "targetUnitIds": ["chap-2::u1"],
+          "content": "[[UNIT_ID:chap-2::u1 | p. 7]]\nIRA fonctionnelle (pré-rénale) : natriurèse < 20 mmol/L, fraction d'excrétion du sodium FeNa < 1 %, rapport urée/créatinine plasmatique > 100 (en µmol/L), réversible après réhydratation. Nécrose tubulaire aiguë (NTA organique) : natriurèse > 40 mmol/L, FeNa > 1–2 %, cylindres granuleux brunâtres, récupération en 1 à 3 semaines."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const res = typeof output === 'string' ? JSON.parse(output) : output;
+          const text = JSON.stringify(res.cards).toLowerCase();
+          return (
+            res.cards.length === 4 &&
+            text.includes('fena') &&
+            /20\s*mmol|40\s*mmol/.test(text)
+          );
+
+  - description: "[Neurologie / Infectiologie] Méningite bactérienne aiguë — dexaméthasone avant/avec C3G"
+    vars:
+      payload: |
+        {
+          "title": "Méningites bactériennes aiguës de l'adulte",
+          "sectionTitle": "IV. Urgence thérapeutique",
+          "count": 4,
+          "targetUnitIds": ["chap-4::u1"],
+          "content": "[[UNIT_ID:chap-4::u1 | p. 15]]\nAntibiothérapie probabiliste urgente (dans l'heure) : céfotaxime 300 mg/kg/j ou ceftriaxone 100 mg/kg/j IV, associée à l'amoxicilline 200 mg/kg/j + gentamicine si suspicion de Listeria monocytogenes (âge > 50 ans, grossesse, immunodépression, rhombencéphalite). La dexaméthasone 10 mg IV toutes les 6h pendant 4 jours doit être injectée immédiatement avant ou en même temps que la 1re dose d'antibiotique en cas de suspicion de pneumocoque ou méningocoque."
+        }
+    assert:
+      - type: javascript
+        value: |
+          const res = typeof output === 'string' ? JSON.parse(output) : output;
+          const text = JSON.stringify(res.cards).toLowerCase();
+          return (
+            res.cards.length === 4 &&
+            /dexam[eé]thasone/.test(text) &&
+            /listeria|amoxicilline|ceftriaxone|c[eé]fotaxime/.test(text)
+          );

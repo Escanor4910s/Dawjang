@@ -34,6 +34,7 @@ import {
 import { exportSummaryToPDF } from "@/utils/pdfEngine";
 import { exportQuizToPDF } from "@/utils/pdfExport";
 import { exportArgonSummaryToPDF } from "@/utils/argonPdfExport";
+import type { CompiledSummaryDocument } from "@/lib/summaryCompilerClient";
 import type { QuizData } from "@/utils/QuizPDF";
 import { getSavedStudentProfile } from "@/lib/studentProfile";
 import { cn } from "@/lib/utils";
@@ -46,6 +47,7 @@ export interface PdfExportStudioModalProps {
   subject?: string;
   // Pour mode === "summary"
   htmlOrMarkdownContent?: string;
+  remDocument?: CompiledSummaryDocument;
   resolutionLabel?: string;
   architectureLabel?: string;
   // Pour mode === "quiz"
@@ -59,6 +61,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
   title,
   subject = "Médecine & Sciences Cliniques",
   htmlOrMarkdownContent = "",
+  remDocument,
   resolutionLabel = "Calibrage Standard",
   architectureLabel = "Édition Structurée",
   quizData,
@@ -137,11 +140,17 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
           htmlOrMarkdownContent.includes("VOLET 1") ||
           htmlOrMarkdownContent.includes("VOLET 2");
 
-        if (isArgon) {
+        if (remDocument || isArgon) {
           exportArgonSummaryToPDF({
             title,
             content: htmlOrMarkdownContent,
-            summaryType: "objectives_audit",
+            remDocument,
+            summaryType:
+              remDocument?.mode === "objectives_verbatim"
+                ? "objectives_only"
+                : isArgon
+                ? "objectives_audit"
+                : "objectives_only",
             subject,
             facultyName,
             authorName,
@@ -447,10 +456,10 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
             <div className="lg:col-span-6 space-y-5">
               {/* 1. PALETTE ÉDITORIALE */}
               <div className="space-y-2">
-                <label className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
+                <p className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
                   <Palette className="h-3.5 w-3.5 text-primary" />
                   1. Griffe chromatique & Palette d'impression
-                </label>
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {(
                     [
@@ -487,7 +496,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                         type="button"
                         onClick={() => setTheme(item.id)}
                         className={cn(
-                          "rounded-xl border p-3 text-left transition-all flex items-center justify-between gap-2",
+                          "rounded-xl border p-3 text-left transition-colors flex items-center justify-between gap-2",
                           active
                             ? "border-primary bg-primary/10 shadow-xs"
                             : "border-border bg-background/60 hover:border-foreground/30"
@@ -518,10 +527,10 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
 
               {/* 2. POLICE DU CORPS */}
               <div className="space-y-2">
-                <label className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
+                <p className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
                   <Type className="h-3.5 w-3.5 text-primary" />
                   2. Typographie du corps de texte
-                </label>
+                </p>
                 <div className="grid grid-cols-2 gap-2.5">
                   {[
                     {
@@ -542,7 +551,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                         type="button"
                         onClick={() => setFontMode(f.id)}
                         className={cn(
-                          "rounded-xl border p-3 text-left transition-all",
+                          "rounded-xl border p-3 text-left transition-colors",
                           active
                             ? "border-primary bg-primary/10 shadow-xs"
                             : "border-border bg-background/60 hover:border-foreground/30"
@@ -567,10 +576,10 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
 
               {/* 3. OPTIONS DE SECRÉTARIAT */}
               <div className="space-y-2">
-                <label className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
+                <p className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
                   <Layers className="h-3.5 w-3.5 text-primary" />
                   3. Composants de secrétariat & structure
-                </label>
+                </p>
 
                 {mode === "summary" ? (
                   <div className="space-y-2">
@@ -578,7 +587,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                       type="button"
                       onClick={() => setIncludeToc((v) => !v)}
                       className={cn(
-                        "w-full rounded-xl border p-3 text-left transition-all flex items-center justify-between gap-3",
+                        "w-full rounded-xl border p-3 text-left transition-colors flex items-center justify-between gap-3",
                         includeToc
                           ? "border-primary/60 bg-primary/[0.06]"
                           : "border-border bg-background/50"
@@ -608,7 +617,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                       type="button"
                       onClick={() => setIncludeRevisionBox((v) => !v)}
                       className={cn(
-                        "w-full rounded-xl border p-3 text-left transition-all flex items-center justify-between gap-3",
+                        "w-full rounded-xl border p-3 text-left transition-colors flex items-center justify-between gap-3",
                         includeRevisionBox
                           ? "border-primary/60 bg-primary/[0.06]"
                           : "border-border bg-background/50"
@@ -640,7 +649,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                       type="button"
                       onClick={() => setIncludeAnswerGrid((v) => !v)}
                       className={cn(
-                        "w-full rounded-xl border p-3 text-left transition-all flex items-center justify-between gap-3",
+                        "w-full rounded-xl border p-3 text-left transition-colors flex items-center justify-between gap-3",
                         includeAnswerGrid
                           ? "border-primary/60 bg-primary/[0.06]"
                           : "border-border bg-background/50"
@@ -670,7 +679,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                       type="button"
                       onClick={() => setIncludeAnswerKey((v) => !v)}
                       className={cn(
-                        "w-full rounded-xl border p-3 text-left transition-all flex items-center justify-between gap-3",
+                        "w-full rounded-xl border p-3 text-left transition-colors flex items-center justify-between gap-3",
                         includeAnswerKey
                           ? "border-primary/60 bg-primary/[0.06]"
                           : "border-border bg-background/50"
@@ -701,16 +710,21 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
 
               {/* 4. CARTOUCHE D'IDENTIFICATION */}
               <div className="space-y-2">
-                <label className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
+                <p className="text-[12.5px] font-semibold text-foreground flex items-center gap-1.5">
                   <Stamp className="h-3.5 w-3.5 text-primary" />
                   4. Cartouche d'identification & Titulaire
-                </label>
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="space-y-1">
-                    <span className="text-[11px] text-muted-foreground">
+                    <label
+                      htmlFor="pdf-studio-author"
+                      className="text-[11px] text-muted-foreground block"
+                    >
                       Titulaire / Étudiant
-                    </span>
+                    </label>
                     <Input
+                      id="pdf-studio-author"
+                      name="pdfAuthorName"
                       value={authorName}
                       onChange={(e) => setAuthorName(e.target.value)}
                       placeholder="Nom de l'étudiant…"
@@ -718,10 +732,15 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[11px] text-muted-foreground">
+                    <label
+                      htmlFor="pdf-studio-faculty"
+                      className="text-[11px] text-muted-foreground block"
+                    >
                       Faculté / Institution
-                    </span>
+                    </label>
                     <Input
+                      id="pdf-studio-faculty"
+                      name="pdfFacultyName"
                       value={facultyName}
                       onChange={(e) => setFacultyName(e.target.value)}
                       placeholder="Faculté de Médecine…"
@@ -746,7 +765,7 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
 
                 {/* FEUILLE A4 SIMULÉE */}
                 <div
-                  className="mx-auto w-full max-w-[400px] rounded-md bg-white shadow-xl border border-slate-200 p-5 text-slate-900 space-y-3 transition-all"
+                  className="mx-auto w-full max-w-[400px] rounded-md bg-white shadow-xl border border-slate-200 p-5 text-slate-900 space-y-3 transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                   style={{
                     fontFamily:
                       fontMode === "serif"
@@ -967,7 +986,12 @@ export const PdfExportStudioModal: React.FC<PdfExportStudioModalProps> = ({
                     <p className="text-[8.5px] leading-relaxed text-slate-700 text-justify line-clamp-3">
                       {mode === "summary"
                         ? sanitizePdfText(
-                            htmlOrMarkdownContent.replace(/<[^>]+>/g, " ")
+                            (
+                              remDocument?.objectives?.[0]?.blocks?.[0]?.statement ||
+                              htmlOrMarkdownContent
+                                .replace(/^@SYNTHESE_META_.*$/gm, "")
+                                .replace(/<[^>]+>/g, " ")
+                            )
                           ).slice(0, 260)
                         : "A. Proposition clinique A   •   B. Proposition clinique B   •   C. Proposition clinique C"}
                     </p>

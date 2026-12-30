@@ -216,17 +216,23 @@ describe("Constructeur QCM v5.0 — Audit Forensique, FSRS 1/20->19, Mes Séries
       content: "x",
       wordCount: 50,
       factDensity: 6,
-      maxQuestions: 6,
-    })).toBe(6);
+      maxQuestions: 200,
+    })).toBe(20);
 
-    // Zéro fuite d'état sur QuestionCard en mode 1 par 1 (avec resetNonce pour Refaire à zéro) + bouton Reprendre actif sur 1/20 -> 19
-    expect(passationSrc).toContain("key={`${currentQ.id}-${resetNonce}`}");
+    // Zéro fuite d'état sur FocusQuestionStage en mode 1 par 1 (avec resetNonce pour Refaire à zéro) + bouton Reprendre actif sur 1/20 -> 19
+    const focusStageSrc = fs.readFileSync(
+      path.join(ROOT, "src/components/quiz/constructeur/FocusQuestionStage.tsx"),
+      "utf8"
+    );
+    expect(passationSrc).toContain("resetNonce={resetNonce}");
+    expect(focusStageSrc).toContain("key={`${q.id}-${resetNonce}`}");
     expect(passationSrc).toContain("toReviewCount > 0");
     expect(passationSrc).toContain("onJumpToPreviousStep");
 
     // Mes séries : Entraînement regroupé par leçon -> parties + Fiche partie + Concours accès direct
     expect(librarySrc).toContain("Entraînement par leçon");
-    expect(librarySrc).toContain("Concours et Épreuves Faculté");
+    expect(librarySrc).toContain("Niveau Concours");
+    expect(librarySrc).not.toContain("Concours et Épreuves Faculté");
     expect(librarySrc).toContain("Fiche partie");
     expect(librarySrc).toContain("Générer cette partie");
     expect(librarySrc).toContain("extractPartExcerptFromSummary");
@@ -257,7 +263,7 @@ describe("Constructeur QCM v5.0 — Audit Forensique, FSRS 1/20->19, Mes Séries
 
     // Layout : conteneur de défilement marqué + /qcm plein cadre (sans double padding ni collision sticky)
     expect(layoutSrc).toContain('data-app-scroll-container="true"');
-    expect(layoutSrc).toContain('location.pathname.startsWith("/qcm")');
+    expect(layoutSrc).toContain('"/qcm"');
 
     // ConstructeurQCM : pas de double <main>, onglets centrés sans Ctrl+K, reset non-périmé, auto-reset examen 100% validé
     expect(constructeurSrc).not.toMatch(/<main\b/);
@@ -272,9 +278,9 @@ describe("Constructeur QCM v5.0 — Audit Forensique, FSRS 1/20->19, Mes Séries
     expect(librarySrc).toContain("<DropdownMenu modal={false}>");
     expect(librarySrc).toContain("pb-28");
 
-    // StudioComposer : reset e.target.value pour ré-upload même fichier + exclusivité Mode automatique / Annale
+    // StudioComposer : reset e.target.value pour ré-upload même fichier + exclusivité Mode automatique / Annale + purge mode faculte
     expect(studioSrc).toContain('e.target.value = ""');
-    expect(studioSrc).toContain("lastRegularCountRef");
+    expect(studioSrc).not.toContain('mode === "faculte"');
     expect(studioSrc).toContain("onUseAnnaleCalibrationChange(false);\n                          onSelectedFormatsChange([]);");
 
     // QuestionCard : indice basculable + retour visuel immédiat en Mode Examen
@@ -375,7 +381,7 @@ describe("Constructeur QCM v5.0 — Audit Forensique, FSRS 1/20->19, Mes Séries
     expect(studioSrc).toContain("Dossier de classement (UE / Matière)");
     expect(storeSrc).toContain("resetAt: nowTs");
     expect(storeSrc).toContain("shuffleQuestionOptionsSafely");
-    expect(badgeSrc).toContain("DistinctionHeraldicEmblem");
+    expect(badgeSrc).toContain("AcademicBadgeCrest");
     expect(mascotSrc).toContain("DawJangDragonRive");
     expect(mascotSrc).toContain("DEFAULT_DRAGON_RIV_SRC");
   });

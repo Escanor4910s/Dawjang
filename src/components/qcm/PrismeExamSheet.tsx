@@ -418,7 +418,7 @@ export const PrismeExamSheet: React.FC<PrismeExamSheetProps> = ({
           return (
             <Card
               key={q.id}
-              className={`p-5 transition-all border-l-4 space-y-4 ${
+              className={`p-5 transition-[color,background-color,border-color,box-shadow,transform,opacity] border-l-4 space-y-4 ${
                 isRevealed
                   ? evaluation.status === "perfect"
                     ? "border-l-emerald-500 bg-emerald-500/[0.02]"
@@ -623,7 +623,7 @@ export const PrismeExamSheet: React.FC<PrismeExamSheetProps> = ({
                                           },
                                         }))
                                       }
-                                      className={`w-5 h-5 rounded text-[10px] font-bold border transition-all ${
+                                      className={`w-5 h-5 rounded text-[10px] font-bold border transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                                         isPicked
                                           ? "bg-indigo-600 text-white border-indigo-600"
                                           : "bg-muted/50 text-muted-foreground hover:border-indigo-400"
@@ -908,7 +908,7 @@ export const PrismeExamSheet: React.FC<PrismeExamSheetProps> = ({
                     <div
                       key={opt.letter}
                       onClick={() => handleToggleOption(q, opt.letter)}
-                      className={`p-3 rounded-lg border transition-all cursor-pointer ${
+                      className={`p-3 rounded-lg border transition-[color,background-color,border-color,box-shadow,transform,opacity] cursor-pointer ${
                         isRevealed
                           ? isTarget
                             ? "border-emerald-500 bg-emerald-500/10"

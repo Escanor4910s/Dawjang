@@ -87,6 +87,115 @@ export function pushAppNotification(
   });
 }
 
+// Singleton Realtime partagé pour éviter que plusieurs composants (AppSidebar,
+// NotificationsDropdown, MobileMorphDock, MobileControlsDrawerContent) n'ouvrent et ne
+// ferment simultanément le même canal WebSocket en cours de handshake.
+let sharedNotifChannel: ReturnType<typeof supabase.channel> | null = null;
+let sharedNotifUserId: string | null = null;
+let sharedNotifSubscribers = 0;
+let sharedNotifCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+let sharedNotifConnecting = false;
+let sharedNotifAuthBound = false;
+let sharedNotifEpoch = 0;
+
+function teardownSharedNotifChannelNow() {
+  sharedNotifEpoch += 1;
+  if (sharedNotifCleanupTimer) {
+    clearTimeout(sharedNotifCleanupTimer);
+    sharedNotifCleanupTimer = null;
+  }
+  if (sharedNotifChannel) {
+    const ch = sharedNotifChannel;
+    sharedNotifChannel = null;
+    sharedNotifUserId = null;
+    void supabase.removeChannel(ch);
+  }
+}
+
+function bindSharedNotifAuthListener() {
+  if (sharedNotifAuthBound) return;
+  sharedNotifAuthBound = true;
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      teardownSharedNotifChannelNow();
+      return;
+    }
+    if (
+      (event === "SIGNED_IN" || event === "INITIAL_SESSION") &&
+      sharedNotifSubscribers > 0 &&
+      session?.user?.id
+    ) {
+      ensureSharedNotifChannel(session.user.id);
+    }
+  });
+}
+
+function ensureSharedNotifChannel(userId: string) {
+  if (sharedNotifCleanupTimer) {
+    clearTimeout(sharedNotifCleanupTimer);
+    sharedNotifCleanupTimer = null;
+  }
+  if (sharedNotifChannel && sharedNotifUserId === userId) {
+    return;
+  }
+  if (sharedNotifChannel) {
+    const prev = sharedNotifChannel;
+    sharedNotifChannel = null;
+    sharedNotifUserId = null;
+    void supabase.removeChannel(prev);
+  }
+
+  sharedNotifUserId = userId;
+  sharedNotifChannel = supabase
+    .channel(`dawjang-notifications-${userId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "INSERT",
+        schema: "public",
+        table: "notifications",
+        filter: `user_id=eq.${userId}`,
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (payload: any) => {
+        const row = payload?.new;
+        if (!row?.title) return;
+        const existing = readStoredNotifications();
+        if (existing.some((n) => n.id === row.id)) return;
+        const inferred = inferCategoryAndTone(row.title, row.message || "");
+        emitAppNotification({
+          id: row.id,
+          title: row.title,
+          description: row.message || "",
+          category: (row.category as NotificationCategory) || inferred.category,
+          tone: (row.type as NotificationTone) || inferred.tone,
+          link: row.link || undefined,
+          action: row.link
+            ? { label: row.action_label || "Ouvrir", to: row.link }
+            : undefined,
+          playSound: true,
+        });
+      }
+    )
+    .subscribe();
+}
+
+function releaseSharedNotifChannel() {
+  sharedNotifSubscribers = Math.max(0, sharedNotifSubscribers - 1);
+  if (sharedNotifSubscribers > 0 || !sharedNotifChannel) return;
+  if (sharedNotifCleanupTimer) clearTimeout(sharedNotifCleanupTimer);
+  // Délai de grâce court pour éviter de couper une WebSocket en état CONNECTING lors d'un changement de route
+  sharedNotifCleanupTimer = setTimeout(() => {
+    sharedNotifCleanupTimer = null;
+    if (sharedNotifSubscribers === 0 && sharedNotifChannel) {
+      const ch = sharedNotifChannel;
+      sharedNotifChannel = null;
+      sharedNotifUserId = null;
+      void supabase.removeChannel(ch);
+    }
+  }, 800);
+}
+
 export function useNotifications() {
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
     readStoredNotifications().map(toLegacyCompatible)
@@ -106,55 +215,35 @@ export function useNotifications() {
     };
   }, [reload]);
 
-  // Synchronisation Supabase Realtime sur public.notifications (notifications serveur / multi-appareils)
+  // Synchronisation Supabase Realtime mutualisée sur public.notifications
   useEffect(() => {
-    let active = true;
-    let channel: ReturnType<typeof supabase.channel> | null = null;
+    bindSharedNotifAuthListener();
+    sharedNotifSubscribers += 1;
+    if (sharedNotifCleanupTimer) {
+      clearTimeout(sharedNotifCleanupTimer);
+      sharedNotifCleanupTimer = null;
+    }
 
     const connectRealtime = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user || !active) return;
-
-      channel = supabase
-        .channel(`dawjang-notifications-${user.id}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "notifications",
-            filter: `user_id=eq.${user.id}`,
-          },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (payload: any) => {
-            const row = payload?.new;
-            if (!row?.title) return;
-            const existing = readStoredNotifications();
-            if (existing.some((n) => n.id === row.id)) return;
-            const inferred = inferCategoryAndTone(row.title, row.message || "");
-            emitAppNotification({
-              id: row.id,
-              title: row.title,
-              description: row.message || "",
-              category: (row.category as NotificationCategory) || inferred.category,
-              tone: (row.type as NotificationTone) || inferred.tone,
-              link: row.link || undefined,
-              action: row.link
-                ? { label: row.action_label || "Ouvrir", to: row.link }
-                : undefined,
-              playSound: true,
-            });
-          }
-        )
-        .subscribe();
+      if (sharedNotifChannel && sharedNotifUserId) return;
+      if (sharedNotifConnecting) return;
+      const connectEpoch = sharedNotifEpoch;
+      sharedNotifConnecting = true;
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const userId = session?.user?.id ?? null;
+        if (!userId || connectEpoch !== sharedNotifEpoch || sharedNotifSubscribers === 0) return;
+        ensureSharedNotifChannel(userId);
+      } finally {
+        sharedNotifConnecting = false;
+      }
     };
 
     void connectRealtime();
     return () => {
-      active = false;
-      if (channel) void supabase.removeChannel(channel);
+      releaseSharedNotifChannel();
     };
   }, []);
 

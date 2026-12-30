@@ -135,6 +135,8 @@ export function resolveQuestionTypeBadge(
   const assertionCount =
     numberedAssertionCount > 0
       ? numberedAssertionCount
+      : Array.isArray(q.groupageStatements) && q.groupageStatements.length > 0
+      ? q.groupageStatements.length
       : detectAssertionCountFromCodeHint(effectiveCodeHint || q.groupageCodeHint);
 
   if (inClinicalCase) {
@@ -1003,9 +1005,13 @@ export const QuizPDF = ({
                 );
                 const effectiveCodeHint = sanitizePdfText(q.groupageCodeHint || codeHint || "");
                 const cleanClinicalLead = q.clinicalLead ? sanitizePdfText(q.clinicalLead) : "";
-                const numberedAssertionCount = assertions.filter((a) =>
-                  /^[1-9]\s*[.)]/.test(a.trim())
-                ).length;
+                const structuredAssertionCount = Array.isArray(q.groupageStatements)
+                  ? q.groupageStatements.length
+                  : 0;
+                const numberedAssertionCount = Math.max(
+                  structuredAssertionCount,
+                  assertions.filter((a) => /^[1-9]\s*[.)]/.test(a.trim())).length
+                );
                 const typeBadge = resolveQuestionTypeBadge(
                   q,
                   numberedAssertionCount,

@@ -1,4 +1,10 @@
 import { callGeminiAcademicEngine } from "@/lib/syncEngine";
+import {
+  PROFESSOR_EDITORIAL_PROSE_DOCTRINE,
+  buildObjectiveCompartmentalizationMatrix,
+  repairInlineAsterisksOnLine,
+  stripSlideAndPageMarkers,
+} from "@/lib/summaryScopeAndSanitizer";
 // src/lib/aiPolicePipeline.ts
 // Pipeline Bi-Modèle DawJang Press : Ouvrier Gemini 2.5 Flash + Police IA Claude Sonnet 5.5
 // Compatible avec les 3 modes :
@@ -60,7 +66,7 @@ export interface QcmPipelineResult {
 export function sanitizeForDawJangRenderer(text: string): string {
   if (!text || typeof text !== "string") return "";
 
-  return text
+  const cleaned = stripSlideAndPageMarkers(text)
     // 1. Supprime impitoyablement les phrases d'introduction conversationnelles d'IA
     .replace(
       /^(?:Voici la rédaction|Basé sur le support|Voici le résumé|En résumé|D'après le document|Dans ce cours|Voici la synthèse).*?\n+/gim,
@@ -71,15 +77,19 @@ export function sanitizeForDawJangRenderer(text: string): string {
     .replace(/\\\$(\{\\wedge\}|\^)3\\\$/g, "³")
     .replace(/mm\^3/g, "mm³")
     .replace(/mm\^2/g, "mm²")
-    // 3. Sécurise les opérateurs de comparaison pour qu'aucun chevrons nu n'ouvre une fausse balise HTML
-    // Note : (?<!^|\n) empêche impérativement de convertir les citations Markdown (ex: "> 1. Objectif 1") en "supérieur à"
+    // 3. Sécurise les opérateurs de comparaison sans jamais toucher aux citations `>` de début de ligne
     .replace(/<\s*=/g, "≤")
     .replace(/>\s*=/g, "≥")
-    .replace(/<\s*(\d)/g, "inférieur à $1")
-    .replace(/(?<!^|\n)\s*>\s*(\d)/g, " supérieur à $1")
-    // 4. Nettoie les doubles astérisques orphelins en fin de mot ou fin de ligne (ex: "13 g/dl**" -> "13 g/dl")
-    .replace(/(?<=\S)\s*\*{2,}(?=\s|$)/g, "")
-    .replace(/\*\*$/gm, "");
+    .replace(/<\s*(\d)/g, "≤ $1")
+    .replace(/(?<!^|\n)\s*>\s*(\d)/g, " ≥ $1");
+
+  // 4. Répare proprement les astérisques par paires équilibrées sans JAMAIS supprimer un `**` fermant valide !
+  return cleaned
+    .split("\n")
+    .filter((line) => !/^\s*(?:-{3,}|\*{3,}|_{3,}|—{2,}|–{2,})\s*$/.test(line))
+    .map((line) => (/^\s*\|\s*[:\-| ]+\|\s*$/.test(line) ? line : repairInlineAsterisksOnLine(line)))
+    .join("\n")
+    .trim();
 }
 
 /**
@@ -96,8 +106,9 @@ LOIS INVIOLABLES DE LA POLICE IA (CLAUDE SONNET 5.5 — 100 % ADAPTATIVES À LA 
    - Supprime impitoyablement toute phrase d'introduction, de transition ou de conclusion ("Voici la rédaction de...", "D'après le document fourni...", "Il est important de noter que...").
    - Adapte strictement les critères, examens et termes techniques à la discipline réelle du cours fourni (ex: radiographie/TDM/classifications en traumatologie-orthopédie, ECG/ETT/troponine en cardiologie, hémogramme/myélogramme en hématologie, etc.) sans jamais importer de concepts d'une autre spécialité.
 
-2. DIRECTIVES DE CLARTÉ PÉDAGOGIQUE & CLINIQUE :
-   - Si une section demande une DÉFINITION : donne la définition officielle en 1-2 phrases avec critères diagnostiques exacts et pièges d'exclusion du cours.
+2. DIRECTIVES DE CLOISONNEMENT STRICT & PROSE MAGISTRALE :
+   ${PROFESSOR_EDITORIAL_PROSE_DOCTRINE}
+   - Si une section demande une DÉFINITION (« Définir X ») : rédige EXCLUSIVEMENT la définition officielle et ses seuils définitionnels en un paragraphe fluide de 2 à 4 phrases complètes. INTERDICTION FORMELLE d'y ajouter l'intérêt, l'épidémiologie, la physiopathologie, les signes cliniques, le diagnostic, le pronostic ou le traitement !
    - Si une section demande d'INTERPRÉTER UN EXAMEN CLÉ (radiographie, TDM, IRM, ECG, EFR, hémogramme, liquide synovial, ionogramme, etc.) : Ne fais pas de simple copier-coller. Explique à l'étudiant la démarche logique pas à pas propre à cet examen :
      1. Paramètres/incidences/critères de qualité ou valeurs seuils de certitude du cours.
      2. Analyse méthodique étape par étape des anomalies et classifications pronostiques.
@@ -205,20 +216,25 @@ async function callGemini25FlashDraft(input: PipelineInput): Promise<string | nu
 async function callSonnetPolice(
   input: PipelineInput,
   geminiDraft: string | null
-): Promise<any> {
+): Promise<Record<string, unknown>> {
   const systemPrompt = buildSonnetPoliceSystemPrompt(input.mode);
+
+  const scopeMatrix = input.extractedObjectives?.length
+    ? `\n${buildObjectiveCompartmentalizationMatrix(input.extractedObjectives)}\n`
+    : "";
+  const cleanedCourse = stripSlideAndPageMarkers(input.courseText);
 
   const userMessage = geminiDraft
     ? `Voici le cours original ET le premier jet d'extraction produit par Gemini 2.5 Flash.
 Agis comme la Police IA de DawJang Press :
 1. Compare minutieusement le premier jet au cours original.
 2. Corrige toutes les erreurs, formules tronquées et débordements hors sujet.
-   (Définition = définition seule ; Mécanismes = mécanismes seuls ; Signes cliniques = signes cliniques seuls sans déborder sur un autre objectif).
-3. Supprime toute répétition, tout doublon et toute phrase robotique d'IA ("Voici la rédaction...").
+   (Définition = définition seule sans intérêt, épidémiologie, diagnostic, pronostic ni traitement ; chaque objectif = son périmètre strict en phrases complètes et fluides).
+3. Supprime toute répétition, tout mot haché à la ligne, toute mention "Page X" ou "---", et toute phrase robotique d'IA.
 4. Rends UNIQUEMENT le JSON strict final, sans texte avant ni après.
-
+${scopeMatrix}
 === COURS ORIGINAL DE RÉFÉRENCE ===
-${input.courseText.slice(0, 50000)}
+${cleanedCourse.slice(0, 50000)}
 
 === PREMIER JET GEMINI 2.5 FLASH À CONTRÔLER ===
 ${geminiDraft}`
@@ -232,9 +248,9 @@ ${
         .join("\n")}`
     : ""
 }
-
+${scopeMatrix}
 === COURS ORIGINAL DE RÉFÉRENCE ===
-${input.courseText.slice(0, 50000)}`;
+${cleanedCourse.slice(0, 50000)}`;
 
   const rawResponse = await callGeminiAcademicEngine(systemPrompt, userMessage, 0.1) || "";
 
@@ -270,13 +286,21 @@ function buildMarkdownFromVerifiedSections(
     return `## Objectif ${s.objectiveNumber} : ${s.title}\n\n${content}`;
   });
 
-  return bodySections.join("\n\n---\n\n");
+  return bodySections.join("\n\n");
 }
 
 /**
  * POINT D'ENTRÉE PRINCIPAL DU PIPELINE BI-MODÈLE
  */
-export async function executeDualModelMedicalPipeline(input: PipelineInput): Promise<any> {
+export type DualPipelineAnyResult =
+  & Partial<ObjectivesPipelineResult>
+  & Partial<RemNotePipelineResult>
+  & Partial<QcmPipelineResult>
+  & Record<string, unknown>;
+
+export async function executeDualModelMedicalPipeline(
+  input: PipelineInput
+): Promise<DualPipelineAnyResult> {
   const { mode, courseTitle, onProgress } = input;
 
   // 1. Échelon 1 : Premier jet d'extraction par Gemini 2.5 Flash
@@ -300,8 +324,8 @@ export async function executeDualModelMedicalPipeline(input: PipelineInput): Pro
   onProgress?.(3, 3, "Échelon 3 : Activation du Bouclier Anti-Troncature DawJang Press...");
 
   if (mode === "objectives") {
-    const rawSections: any[] = Array.isArray(verifiedData?.sections)
-      ? verifiedData.sections
+    const rawSections: Array<Record<string, unknown>> = Array.isArray(verifiedData?.sections)
+      ? (verifiedData.sections as Array<Record<string, unknown>>)
       : [];
 
     // Dédoublonnage strict par titre normalisé
@@ -309,7 +333,7 @@ export async function executeDualModelMedicalPipeline(input: PipelineInput): Pro
     const cleanedSections: ObjectiveSection[] = [];
 
     rawSections.forEach((sec, idx) => {
-      const rawTitle = (sec.title || `Objectif ${idx + 1}`).trim();
+      const rawTitle = String(sec.title || `Objectif ${idx + 1}`).trim();
       const normTitle = rawTitle.toLowerCase().replace(/^(?:objectif\s*\d+\s*[:.\-–—]?\s*)/i, "");
       if (seenTitles.has(normTitle) && normTitle.length > 5) return;
       seenTitles.add(normTitle);
@@ -317,7 +341,7 @@ export async function executeDualModelMedicalPipeline(input: PipelineInput): Pro
       cleanedSections.push({
         objectiveNumber: cleanedSections.length + 1,
         title: sanitizeForDawJangRenderer(rawTitle),
-        content: sanitizeForDawJangRenderer(sec.content || ""),
+        content: sanitizeForDawJangRenderer(String(sec.content || "")),
       });
     });
 
@@ -325,54 +349,59 @@ export async function executeDualModelMedicalPipeline(input: PipelineInput): Pro
     return {
       sections: cleanedSections,
       markdown,
-    } as ObjectivesPipelineResult;
+    } as DualPipelineAnyResult;
   }
 
   if (mode === "remnote") {
     // Nettoyer tous les champs textuels avec le bouclier anti-troncature
-    const sanitizedRemNote: any = {};
+    const sanitizedRemNote: Record<string, unknown> = {};
     for (const key of Object.keys(verifiedData)) {
-      if (Array.isArray(verifiedData[key])) {
-        sanitizedRemNote[key] = verifiedData[key].map((item: any) => {
+      const val = verifiedData[key];
+      if (Array.isArray(val)) {
+        sanitizedRemNote[key] = val.map((item: unknown) => {
           if (typeof item === "string") return sanitizeForDawJangRenderer(item);
           if (typeof item === "object" && item !== null) {
-            const cleanObj: any = {};
-            for (const subKey of Object.keys(item)) {
-              if (typeof item[subKey] === "string") {
-                cleanObj[subKey] = sanitizeForDawJangRenderer(item[subKey]);
-              } else if (Array.isArray(item[subKey])) {
-                cleanObj[subKey] = item[subKey].map((s: any) =>
+            const itemObj = item as Record<string, unknown>;
+            const cleanObj: Record<string, unknown> = {};
+            for (const subKey of Object.keys(itemObj)) {
+              const subVal = itemObj[subKey];
+              if (typeof subVal === "string") {
+                cleanObj[subKey] = sanitizeForDawJangRenderer(subVal);
+              } else if (Array.isArray(subVal)) {
+                cleanObj[subKey] = subVal.map((s: unknown) =>
                   typeof s === "string" ? sanitizeForDawJangRenderer(s) : s
                 );
               } else {
-                cleanObj[subKey] = item[subKey];
+                cleanObj[subKey] = subVal;
               }
             }
             return cleanObj;
           }
           return item;
         });
-      } else if (typeof verifiedData[key] === "string") {
-        sanitizedRemNote[key] = sanitizeForDawJangRenderer(verifiedData[key]);
+      } else if (typeof val === "string") {
+        sanitizedRemNote[key] = sanitizeForDawJangRenderer(val);
       } else {
-        sanitizedRemNote[key] = verifiedData[key];
+        sanitizedRemNote[key] = val;
       }
     }
-    return sanitizedRemNote as RemNotePipelineResult;
+    return sanitizedRemNote as DualPipelineAnyResult;
   }
 
   if (mode === "qcm") {
     if (Array.isArray(verifiedData?.questions)) {
-      verifiedData.questions = verifiedData.questions.map((q: any) => ({
-        ...q,
-        question: sanitizeForDawJangRenderer(q.question),
-        explanation: sanitizeForDawJangRenderer(q.explanation),
-        options: Array.isArray(q.options)
-          ? q.options.map((opt: string) => sanitizeForDawJangRenderer(opt))
-          : q.options,
-      }));
+      verifiedData.questions = (verifiedData.questions as Array<Record<string, unknown>>).map(
+        (q) => ({
+          ...q,
+          question: sanitizeForDawJangRenderer(String(q.question || "")),
+          explanation: sanitizeForDawJangRenderer(String(q.explanation || "")),
+          options: Array.isArray(q.options)
+            ? q.options.map((opt: unknown) => sanitizeForDawJangRenderer(String(opt || "")))
+            : q.options,
+        })
+      );
     }
-    return verifiedData as QcmPipelineResult;
+    return verifiedData as DualPipelineAnyResult;
   }
 
   return verifiedData;

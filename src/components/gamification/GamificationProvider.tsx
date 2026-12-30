@@ -7,9 +7,8 @@ const GamificationContext = createContext<ReturnType<typeof useGamification> | n
 );
 
 /**
- * Provider propre : expose l'état de gamification méritocratique sans pirater
- * localStorage.setItem ni afficher de seconde notification en haut à droite.
- * Toute notification XP / Palier / Distinction passe uniquement par DawJang Notification Hub.
+ * Provider unique exposant l'état de gamification méritocratique à l'arbre du Studio.
+ * Élimine la duplication d'état/écouteurs lorsque les consommateurs utilisent useGamificationContext().
  */
 export function GamificationProvider({
   children,
@@ -27,8 +26,12 @@ export function GamificationProvider({
 
 export function useGamificationContext() {
   const ctx = useContext(GamificationContext);
-  const fallback = useGamification();
-  return ctx || fallback;
+  if (!ctx) {
+    throw new Error(
+      "useGamificationContext doit être utilisé dans <GamificationProvider>."
+    );
+  }
+  return ctx;
 }
 
 export default GamificationProvider;

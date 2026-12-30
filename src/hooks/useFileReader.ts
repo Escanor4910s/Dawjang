@@ -737,6 +737,21 @@ async function blobToDataUrl(blob: Blob): Promise<string | null> {
   }
 }
 
+function rawBlobToBase64DataUrl(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        resolve(typeof reader.result === "string" ? reader.result : null);
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 async function callVisionBatchAI(
   batch: Array<{ pageNumber: number; dataUrl: string }>,
   mode: "courses" | "annales"
@@ -839,7 +854,7 @@ async function callMistralPdfOcrAI(
   if (!accessToken || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
     return { text: null, error: "Session non disponible", status: 401 };
   }
-  const pdfDataUrl = await blobToDataUrl(file);
+  const pdfDataUrl = await rawBlobToBase64DataUrl(file);
   if (!pdfDataUrl) return { text: null, error: "Lecture binaire PDF impossible" };
 
   const controller = new AbortController();
@@ -1007,11 +1022,24 @@ async function readPowerPointFile(file: File): Promise<string> {
     if (content) {
       const parser = new DOMParser();
       const xml = parser.parseFromString(content, "text/xml");
-      const texts = xml.getElementsByTagName("a:t");
+      const paragraphs = xml.getElementsByTagName("a:p");
       const slideLines: string[] = [];
-      for (let i = 0; i < texts.length; i++) {
-        const t = texts[i].textContent?.trim();
-        if (t) slideLines.push(t);
+      if (paragraphs.length > 0) {
+        for (let p = 0; p < paragraphs.length; p++) {
+          const runs = paragraphs[p].getElementsByTagName("a:t");
+          let line = "";
+          for (let r = 0; r < runs.length; r++) {
+            line += runs[r].textContent || "";
+          }
+          const cleaned = line.replace(/\s+/g, " ").trim();
+          if (cleaned) slideLines.push(cleaned);
+        }
+      } else {
+        const texts = xml.getElementsByTagName("a:t");
+        for (let i = 0; i < texts.length; i++) {
+          const t = texts[i].textContent?.trim();
+          if (t) slideLines.push(t);
+        }
       }
       if (slideLines.length > 0) {
         const slideNum = path.match(/slide(\d+)\.xml$/i)?.[1];

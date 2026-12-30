@@ -3,27 +3,32 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
-import { lazy, Suspense, useState, useEffect } from "react";
+import { Suspense, useEffect } from "react";
+import { installVitePreloadErrorRecovery, lazyWithRetry } from "@/lib/lazyWithRetry";
 import Layout from "./components/Layout";
+import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
 import { ThemeProvider, useTheme } from "./components/ThemeProvider";
 import { isLandingOrPublicMarketingRoute } from "@/lib/studioThemes";
 import { UserPreferencesProvider } from "./hooks/useUserPreferences";
 import { GenerationTrackerProvider } from "./contexts/GenerationTrackerContext";
+import { CourseViewerProvider, useOptionalCourseViewer } from "./contexts/CourseViewerContext";
+import { supabaseCourseViewerAdapter } from "./lib/pdf/supabaseCourseViewerAdapter";
+import { clearPdfCache } from "./lib/pdf/pdfCache";
 import { PlanGuard } from "./components/PlanGuard";
 import { AuthGuard } from "./components/AuthGuard";
 import { registerSW } from 'virtual:pwa-register';
-import { toast } from "sonner";
-import { SplashScreen } from "./components/SplashScreen";
+import { toast } from "@/components/ui/sonner";
 import "./lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
 import { clearPrivateOfflineData } from "@/lib/offlineStorage";
+import { clearSmartOfflineCache } from "@/lib/smart-flashcards/smartStorage";
 
 // Register PWA only in production; in dev, unregister any stale Service Worker so localhost never serves cached JS
 if (import.meta.env.PROD) {
   registerSW({
     onOfflineReady() {
-      toast.info("Hippocampus est prêt pour une utilisation hors-ligne !", {
+      toast.info("DawJang est prêt pour une utilisation hors-ligne !", {
         description: "Vous pouvez continuer à réviser même sans connexion internet.",
         duration: 5000,
       });
@@ -40,62 +45,72 @@ if (import.meta.env.PROD) {
     .catch(() => {});
 }
 
-// Lazy loaded pages
-const Index = lazy(() => import("./pages/Index"));
-const Auth = lazy(() => import("./pages/Auth"));
-const AddCourse = lazy(() => import("./pages/AddCourse"));
-const Admin = lazy(() => import("./pages/Admin"));
-const QuizLibrary = lazy(() => import("./pages/QuizLibrary"));
-const Library = lazy(() => import("./pages/Library"));
-const Quiz = lazy(() => import("./pages/Quiz"));
-const ConstructeurQCM = lazy(() => import("./components/quiz/ConstructeurQCM"));
-const Exams = lazy(() => import("./pages/Exams"));
-const ExamMode = lazy(() => import("./pages/ExamMode"));
-const Community = lazy(() => import("./pages/Community"));
-const Dashboard = lazy(() => import("./pages/Dashboard"));
-const Review = lazy(() => import("./pages/Review"));
-const Flashcards = lazy(() => import("./pages/Flashcards"));
-const SmartFlashcardsPage = lazy(() => import("./pages/SmartFlashcardsPage"));
-const Statistics = lazy(() => import("./pages/Statistics"));
-const Stats = lazy(() => import("./pages/Stats"));
-const GenerateSummary = lazy(() => import("./pages/GenerateSummary"));
-const Summaries = lazy(() => import("./pages/Summaries"));
-const SummaryView = lazy(() => import("./pages/SummaryView"));
-const Settings = lazy(() => import("./pages/Settings"));
-const Subscription = lazy(() => import("./pages/Subscription"));
-const Collection = lazy(() => import("./pages/Collection"));
-const Install = lazy(() => import("./pages/Install"));
-const About = lazy(() => import("./pages/About"));
-const Terms = lazy(() => import("./pages/Terms"));
-const Privacy = lazy(() => import("./pages/Privacy"));
-const DuelPage = lazy(() => import("./pages/Duel"));
-const Duels = lazy(() => import("./pages/Duels"));
-const DuelGame = lazy(() => import("./pages/DuelGame"));
-const Tarifs = lazy(() => import("./pages/Tarifs"));
-const Refund = lazy(() => import("./pages/Refund"));
-const Diagnostics = lazy(() => import("./pages/Diagnostics"));
-const MyPlan = lazy(() => import("./pages/MyPlan"));
-const QuizInfini = lazy(() => import("./pages/QuizInfini"));
-const Infini = lazy(() => import("./pages/Infini"));
-const Planning = lazy(() => import("./pages/Planning"));
-const Ecos = lazy(() => import("./pages/Ecos"));
-const DailyCase = lazy(() => import("./pages/DailyCase"));
-const GapsReport = lazy(() => import("./pages/GapsReport"));
-const Predictions = lazy(() => import("./pages/Predictions"));
-const ExamenBlanc = lazy(() => import("./pages/ExamenBlanc"));
+// Auto-récupération sur chunk obsolète ou 504 Outdated Optimize Dep (anti-boucle 15s)
+installVitePreloadErrorRecovery();
 
-const PageLoader = () => (
+// Lazy loaded pages (Index / Landing est importée directement pour un affichage instantané sans précharge)
+const Auth = lazyWithRetry(() => import("./pages/Auth"), "Auth");
+const AddCourse = lazyWithRetry(() => import("./pages/AddCourse"), "AddCourse");
+const Admin = lazyWithRetry(() => import("./pages/Admin"), "Admin");
+const QuizLibrary = lazyWithRetry(() => import("./pages/QuizLibrary"), "QuizLibrary");
+const Library = lazyWithRetry(() => import("./pages/Library"), "Library");
+const Quiz = lazyWithRetry(() => import("./pages/Quiz"), "Quiz");
+const ConstructeurQCM = lazyWithRetry(() => import("./components/quiz/ConstructeurQCM"), "ConstructeurQCM");
+const Exams = lazyWithRetry(() => import("./pages/Exams"), "Exams");
+const ExamMode = lazyWithRetry(() => import("./pages/ExamMode"), "ExamMode");
+const Community = lazyWithRetry(() => import("./pages/Community"), "Community");
+const Dashboard = lazyWithRetry(() => import("./pages/Dashboard"), "Dashboard");
+const Review = lazyWithRetry(() => import("./pages/Review"), "Review");
+const Flashcards = lazyWithRetry(() => import("./pages/Flashcards"), "Flashcards");
+const SmartFlashcardsPage = lazyWithRetry(() => import("./pages/SmartFlashcardsPage"), "SmartFlashcardsPage");
+const Statistics = lazyWithRetry(() => import("./pages/Statistics"), "Statistics");
+const Stats = lazyWithRetry(() => import("./pages/Stats"), "Stats");
+const GenerateSummary = lazyWithRetry(() => import("./pages/GenerateSummary"), "GenerateSummary");
+const Summaries = lazyWithRetry(() => import("./pages/Summaries"), "Summaries");
+const SummaryView = lazyWithRetry(() => import("./pages/SummaryView"), "SummaryView");
+const Settings = lazyWithRetry(() => import("./pages/Settings"), "Settings");
+const Subscription = lazyWithRetry(() => import("./pages/Subscription"), "Subscription");
+const Collection = lazyWithRetry(() => import("./pages/Collection"), "Collection");
+const Install = lazyWithRetry(() => import("./pages/Install"), "Install");
+const About = lazyWithRetry(() => import("./pages/About"), "About");
+const Terms = lazyWithRetry(() => import("./pages/Terms"), "Terms");
+const Privacy = lazyWithRetry(() => import("./pages/Privacy"), "Privacy");
+const DuelPage = lazyWithRetry(() => import("./pages/Duel"), "Duel");
+const Duels = lazyWithRetry(() => import("./pages/Duels"), "Duels");
+const DuelGame = lazyWithRetry(() => import("./pages/DuelGame"), "DuelGame");
+const Tarifs = lazyWithRetry(() => import("./pages/Tarifs"), "Tarifs");
+const Refund = lazyWithRetry(() => import("./pages/Refund"), "Refund");
+const Diagnostics = lazyWithRetry(() => import("./pages/Diagnostics"), "Diagnostics");
+const MyPlan = lazyWithRetry(() => import("./pages/MyPlan"), "MyPlan");
+const QuizInfini = lazyWithRetry(() => import("./pages/QuizInfini"), "QuizInfini");
+const Infini = lazyWithRetry(() => import("./pages/Infini"), "Infini");
+const Planning = lazyWithRetry(() => import("./pages/Planning"), "Planning");
+const Ecos = lazyWithRetry(() => import("./pages/Ecos"), "Ecos");
+const DailyCase = lazyWithRetry(() => import("./pages/DailyCase"), "DailyCase");
+const GapsReport = lazyWithRetry(() => import("./pages/GapsReport"), "GapsReport");
+const Predictions = lazyWithRetry(() => import("./pages/Predictions"), "Predictions");
+const ExamenBlanc = lazyWithRetry(() => import("./pages/ExamenBlanc"), "ExamenBlanc");
+
+// Transition silencieuse sans écran de préchargement plein écran
+const RouteFallback = () => (
   <div
-    role="status"
-    aria-live="polite"
-    aria-busy="true"
-    className="min-h-screen bg-transparent flex items-center justify-center flex-1 w-full"
+    aria-hidden="true"
+    className="fixed inset-x-0 top-0 z-50 h-[2px] overflow-hidden bg-transparent pointer-events-none"
   >
-    <div className="animate-pulse text-primary text-lg font-bold">Chargement...</div>
+    <div className="h-full w-1/3 bg-primary/70 animate-pulse" />
   </div>
 );
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      gcTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
 
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
@@ -103,7 +118,7 @@ const LayoutWrapper = () => (
   <AuthGuard>
     <Layout>
       <ErrorBoundary>
-        <Suspense fallback={<PageLoader />}>
+        <Suspense fallback={<RouteFallback />}>
           <Outlet />
         </Suspense>
       </ErrorBoundary>
@@ -113,7 +128,7 @@ const LayoutWrapper = () => (
 
 const PublicWrapper = () => (
   <ErrorBoundary>
-    <Suspense fallback={<PageLoader />}>
+    <Suspense fallback={<RouteFallback />}>
       <Outlet />
     </Suspense>
   </ErrorBoundary>
@@ -141,17 +156,28 @@ const StudioThemeScopeSync = () => {
   return null;
 };
 
-const App = () => {
-  const [showSplash, setShowSplash] = useState(true);
-
-  // Pour s'assurer qu'il ne se lance qu'une fois par session complète
+const CourseViewerAuthSync = () => {
+  const viewer = useOptionalCourseViewer();
   useEffect(() => {
-    const hasSeenSplash = sessionStorage.getItem('hippocampus_splash_seen');
-    if (hasSeenSplash) {
-      setShowSplash(false);
-    }
-  }, []);
+    let activeUserId: string | undefined;
+    supabase.auth.getSession().then(({ data }) => {
+      activeUserId = data.session?.user.id;
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || (activeUserId && session?.user.id && activeUserId !== session.user.id)) {
+        viewer?.resetViewer();
+        void clearPdfCache();
+      }
+      activeUserId = session?.user.id;
+    });
+    return () => subscription.unsubscribe();
+  }, [viewer]);
+  return null;
+};
 
+const App = () => {
   useEffect(() => {
     let activeUserId: string | undefined;
     supabase.auth.getSession().then(({ data }) => { activeUserId = data.session?.user.id; });
@@ -160,25 +186,28 @@ const App = () => {
         const previousUserId = activeUserId;
         activeUserId = undefined;
         void clearPrivateOfflineData(previousUserId);
+        void clearSmartOfflineCache(previousUserId);
+        void clearPdfCache();
         queryClient.clear();
       } else if (session?.user.id) {
-        if (activeUserId && activeUserId !== session.user.id) void clearPrivateOfflineData(activeUserId);
+        if (activeUserId && activeUserId !== session.user.id) {
+          void clearPrivateOfflineData(activeUserId);
+          void clearSmartOfflineCache(activeUserId);
+          void clearPdfCache();
+        }
         activeUserId = session.user.id;
       }
     });
     return () => subscription.unsubscribe();
   }, []);
 
-  const handleSplashFinish = () => {
-    setShowSplash(false);
-    sessionStorage.setItem('hippocampus_splash_seen', 'true');
-  };
-
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="light" storageKey="quizmed-ui-theme">
         <UserPreferencesProvider>
         <GenerationTrackerProvider>
+        <CourseViewerProvider adapter={supabaseCourseViewerAdapter}>
+        <CourseViewerAuthSync />
         <TooltipProvider>
           <Toaster />
           <Sonner />
@@ -260,8 +289,8 @@ const App = () => {
               </Route>
             </Routes>
           </BrowserRouter>
-          {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
         </TooltipProvider>
+        </CourseViewerProvider>
         </GenerationTrackerProvider>
       </UserPreferencesProvider>
     </ThemeProvider>

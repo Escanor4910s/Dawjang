@@ -10,18 +10,16 @@ import {
   resolveChariowProductId,
 } from "../_shared/pricing-catalog.ts";
 import { isTrustedChariowUrl } from "../_shared/chariow-security.ts";
+import { getCorsHeaders } from "../_shared/auth-guard.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
-function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+function jsonResponse(
+  req: Request,
+  body: Record<string, unknown>,
+  status = 200
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...getCorsHeaders(req), "Content-Type": "application/json" },
   });
 }
 
@@ -97,11 +95,11 @@ function parseNameParts(
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
+    return new Response(null, { status: 204, headers: getCorsHeaders(req) });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Méthode non autorisée" }, 405);
+    return jsonResponse(req, { error: "Méthode non autorisée" }, 405);
   }
 
   try {
@@ -110,11 +108,12 @@ serve(async (req: Request) => {
     const chariowApiKey = Deno.env.get("CHARIOW_API_KEY")?.trim();
 
     if (!supabaseUrl || !supabaseServiceKey) {
-      return jsonResponse({ error: "Configuration Supabase serveur incomplète." }, 500);
+      return jsonResponse(req, { error: "Configuration Supabase serveur incomplète." }, 500);
     }
 
     if (!chariowApiKey) {
       return jsonResponse(
+        req,
         {
           error: "Passerelle Chariow non configurée (CHARIOW_API_KEY manquant).",
           code: "CHARIOW_NOT_CONFIGURED",
@@ -127,7 +126,7 @@ serve(async (req: Request) => {
     const authHeader = req.headers.get("Authorization") ?? "";
     const token = authHeader.replace(/^Bearer\s+/i, "").trim();
     if (!token) {
-      return jsonResponse({ error: "Authentification requise." }, 401);
+      return jsonResponse(req, { error: "Authentification requise." }, 401);
     }
 
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
@@ -137,18 +136,19 @@ serve(async (req: Request) => {
     } = await supabaseAdmin.auth.getUser(token);
 
     if (authError || !user || !user.email) {
-      return jsonResponse({ error: "Session invalide ou expirée." }, 401);
+      return jsonResponse(req, { error: "Session invalide ou expirée." }, 401);
     }
 
     // 2. Lecture & validation stricte du SKU (JAMAIS de montant/durée/crédits venant du client)
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || typeof body !== "object") {
-      return jsonResponse({ error: "Corps de requête JSON invalide." }, 400);
+      return jsonResponse(req, { error: "Corps de requête JSON invalide." }, 400);
     }
 
     const offer = getServerOfferBySku(body.sku);
     if (!offer) {
       return jsonResponse(
+        req,
         { error: "Formule tarifaire invalide ou inconnue." },
         400
       );
@@ -157,6 +157,7 @@ serve(async (req: Request) => {
     const productId = resolveChariowProductId(offer, (key) => Deno.env.get(key));
     if (!productId) {
       return jsonResponse(
+        req,
         {
           error: `Le produit Chariow pour « ${offer.name} » n'est pas encore lié (${offer.chariowProductEnvKey}).`,
           code: "CHARIOW_PRODUCT_NOT_CONFIGURED",
@@ -172,6 +173,7 @@ serve(async (req: Request) => {
     const digitsOnlyPhone = rawPhone.replace(/\D/g, "");
     if (digitsOnlyPhone.length < 6 || digitsOnlyPhone.length > 15) {
       return jsonResponse(
+        req,
         {
           error:
             "Veuillez saisir un numéro de téléphone valide (chiffres uniquement, ex: 771234567).",
@@ -279,6 +281,7 @@ serve(async (req: Request) => {
     if (insertError || !insertedPayment) {
       console.error("Erreur insertion public.payments pending:", insertError);
       return jsonResponse(
+        req,
         { error: "Impossible d'enregistrer l'intention de paiement." },
         500
       );
@@ -348,6 +351,7 @@ serve(async (req: Request) => {
           : "La passerelle Chariow n'a pas pu initialiser la session de paiement.";
 
       return jsonResponse(
+        req,
         {
           error: userFriendlyMessage,
           details: chariowJson?.errors ?? null,
@@ -382,6 +386,7 @@ serve(async (req: Request) => {
         .eq("id", insertedPayment.id);
 
       return jsonResponse(
+        req,
         {
           error:
             "Chariow indique que ce produit a déjà été acheté sur cet e-mail. Assurez-vous que le produit est configuré en type « License » sur Chariow pour autoriser les renouvellements.",
@@ -406,6 +411,7 @@ serve(async (req: Request) => {
         .eq("id", insertedPayment.id);
 
       return jsonResponse(
+        req,
         {
           error:
             "Réponse inattendue de Chariow : aucune URL de paiement hébergée reçue.",
@@ -435,6 +441,7 @@ serve(async (req: Request) => {
         .eq("id", insertedPayment.id);
 
       return jsonResponse(
+        req,
         {
           error:
             "L'URL de paiement retournée n'appartient pas à un domaine Chariow autorisé.",
@@ -458,7 +465,7 @@ serve(async (req: Request) => {
       })
       .eq("id", insertedPayment.id);
 
-    return jsonResponse({
+    return jsonResponse(req, {
       checkoutUrl,
       checkoutRef,
       paymentId: insertedPayment.id,
@@ -469,6 +476,7 @@ serve(async (req: Request) => {
   } catch (err) {
     console.error("Erreur inattendue create-chariow-checkout:", err);
     return jsonResponse(
+      req,
       { error: "Erreur interne lors de l'initialisation du paiement Chariow." },
       500
     );

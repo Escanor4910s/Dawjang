@@ -86,7 +86,7 @@ export const FloatingThreeDotsMenu: React.FC<FloatingThreeDotsMenuProps> = ({
           onClick={(e) => {
             e.stopPropagation();
           }}
-          className={`h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 shrink-0 transition-all ${className}`}
+          className={`h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/80 shrink-0 transition-[color,background-color,border-color,box-shadow,transform,opacity] ${className}`}
           title="Options"
           aria-label="Options"
         >

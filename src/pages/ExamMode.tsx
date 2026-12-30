@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
-import { toast as sonnerToast } from "sonner";
+import { toast as sonnerToast } from "@/components/ui/sonner";
 import { safeText, safeTextArray } from "@/lib/textUtils";
 import { useGamificationContext } from "@/components/gamification/GamificationProvider";
 import { shuffleQuiz } from "@/lib/quizShuffle";
@@ -362,7 +362,7 @@ const ExamMode = () => {
             {/* BOUTON QUITTER LE MODE EXAMEN */}
             <button 
               onClick={() => navigate('/quiz-library')}
-              className="h-12 px-6 rounded-full bg-transparent text-white/80 font-bold uppercase tracking-widest text-[10px] border border-white/20 hover:bg-rose-500/20 hover:text-white hover:border-rose-500/50 transition-all duration-300"
+              className="h-12 px-6 rounded-full bg-transparent text-white/80 font-bold uppercase tracking-widest text-[10px] border border-white/20 hover:bg-rose-500/20 hover:text-white hover:border-rose-500/50 transition-colors duration-300"
             >
               Quitter
             </button>
@@ -370,7 +370,7 @@ const ExamMode = () => {
             {/* Bouton Soumettre l'Examen Entier */}
             <button 
               onClick={handleSubmit}
-              className="h-14 px-10 rounded-full bg-white text-[#111111] font-black uppercase tracking-widest text-xs hover:bg-gray-100 hover:scale-105 transition-all duration-300 shadow-[0_0_20px_rgba(255,255,255,0.3)] disabled:opacity-50 disabled:hover:scale-100 flex items-center gap-2"
+              className="h-14 px-10 rounded-full bg-white text-[#111111] font-black uppercase tracking-widest text-xs hover:bg-gray-100 hover:scale-105 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 shadow-[0_0_20px_rgba(255,255,255,0.3)] disabled:opacity-50 disabled:hover:scale-100 flex items-center gap-2"
             >
               <CheckCircle2 className="h-4 w-4" /> Terminer
             </button>
@@ -434,13 +434,13 @@ const ExamMode = () => {
                     key={index}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => handleAnswerSelect(index)}
-                    className={`w-full text-left p-6 rounded-2xl border-[1.5px] transition-all duration-300 flex items-start gap-6 outline-none shadow-sm hover:shadow-md ${
+                    className={`w-full text-left p-6 rounded-2xl border-[1.5px] transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 flex items-start gap-6 outline-none shadow-sm hover:shadow-md ${
                       isSelected 
                         ? "border-indigo-600 bg-indigo-600/5 dark:bg-indigo-600/10" 
                         : "border-black/10 dark:border-white/10 bg-transparent hover:border-[#111111] dark:hover:border-white/40"
                     }`}
                   >
-                    <div className={`h-10 w-10 shrink-0 rounded-xl border-[1.5px] flex items-center justify-center text-xl font-bold transition-all duration-300 mt-0.5 ${
+                    <div className={`h-10 w-10 shrink-0 rounded-xl border-[1.5px] flex items-center justify-center text-xl font-bold transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 mt-0.5 ${
                       isSelected ? "border-indigo-600 bg-indigo-600 text-white" : "border-black/20 dark:border-white/20 text-[#888888]"
                     }`}>
                       {String.fromCharCode(65 + index)}
@@ -465,7 +465,7 @@ const ExamMode = () => {
                 <button 
                   onClick={() => changeQuestion(currentIndex + 1)}
                   disabled={currentIndex === questions.length - 1}
-                  className="px-6 py-3 rounded-xl border border-[#111111] dark:border-white bg-[#111111] dark:bg-white text-white dark:text-[#111111] text-xs font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-transparent hover:text-[#111111] dark:hover:text-white transition-all"
+                  className="px-6 py-3 rounded-xl border border-[#111111] dark:border-white bg-[#111111] dark:bg-white text-white dark:text-[#111111] text-xs font-bold uppercase tracking-widest disabled:opacity-30 hover:bg-transparent hover:text-[#111111] dark:hover:text-white transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                 >
                   Suivant
                 </button>
@@ -499,7 +499,7 @@ const ExamMode = () => {
                          <button 
                              key={idx}
                              onClick={() => changeQuestion(idx)}
-                             className={`h-12 w-full rounded-xl border-[1.5px] text-sm font-bold transition-all duration-300 flex items-center justify-center ${btnClass}`}
+                             className={`h-12 w-full rounded-xl border-[1.5px] text-sm font-bold transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 flex items-center justify-center ${btnClass}`}
                          >
                              {idx + 1}
                          </button>

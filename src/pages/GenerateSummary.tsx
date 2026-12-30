@@ -10,7 +10,6 @@ import {
   Loader2,
   Plus,
   Search,
-  Sparkles,
   Target,
   Trash2,
   Wand2,
@@ -30,43 +29,27 @@ import {
   filterOutTombstoned,
   callGeminiAcademicEngine,
   unTombstoneEntity,
-  lastAcademicEngineError,
-  isAcademicEngineAuthOrPlanError,
 } from "@/lib/syncEngine";
-import { cleanAndStructureMarkdown } from "@/utils/formatters";
 import { DOCTRINE_LABELS } from "@/config/doctrineConfig";
-import {
-  extractObjectivesFromCourseText,
-  buildDeterministicObjectiveSection,
-} from "@/lib/summaryEngine";
+import { extractObjectivesFromCourseText } from "@/lib/summaryEngine";
 import { getSavedCourses, type StoredCourse } from "@/pages/Library";
 import { recordStudyAction } from "@/hooks/useGamification";
 import { notify } from "@/lib/notificationHub";
-import { generationTracker } from "@/contexts/GenerationTrackerContext";
 import {
-  repairMedicalFormulasInText,
-} from "@/lib/remnoteStructuredEngine";
-import {
-  executeDualModelMedicalPipeline,
-} from "@/lib/aiPolicePipeline";
-import {
-  generateMasterMedicalSummary,
-  cleanForDawJangPdf,
-} from "@/lib/coPilotSummaryEngine";
+  createCooperativePauseGate,
+  generationTracker,
+} from "@/contexts/GenerationTrackerContext";
+import { repairMedicalFormulasInText } from "@/lib/remnoteStructuredEngine";
 import type { EditorSummaryItem } from "@/components/synthesis/EditorView";
-
-import {
-  objectiveSummaryDataToMarkdown,
-  executeArgonDualStagePipeline,
-  type UploadedExamInput,
-} from "@/lib/objectiveExamEngine";
 import { ObjectiveExamBatchUploader } from "@/components/ObjectiveExamBatchUploader";
 import {
   SUBJECT_FILTERS,
   detectSubjectFromCourse,
-  inferDisciplineProfile,
 } from "@/lib/disciplineProfileEngine";
 import { getLocalSummaries, saveLocalSummaries } from "@/lib/summaryStorage";
+import { compileSummaryStrict } from "@/lib/summaryCompilerClient";
+import { ensureCloudCourseAndConvert } from "@/lib/pdf/courseUploadPipeline";
+import { isCourseUuid, normalizeCourseTitleKey } from "@/lib/pdf/courseSourceRef";
 
 export type PureSynthesisMode =
   | "objectives_verbatim"
@@ -98,240 +81,6 @@ function extractRawObjectivesSlideSnippet(text: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-/**
- * Fallback déterministe structuré pour un objectif précis si hors-ligne
- */
-function buildFallbackObjectiveSection(
-  objectiveTitle: string,
-  objectiveIndex: number,
-  totalObjectives: number,
-  courseText: string,
-  courseTitle = "",
-  allObjectives: string[] = [],
-  usedSlideIndices?: Set<number>
-): string {
-  return buildDeterministicObjectiveSection({
-    objectiveTitle,
-    objectiveIndex,
-    totalObjectives,
-    courseText,
-    courseTitle,
-    allObjectives,
-    usedSlideIndices,
-  });
-}
-
-/**
- * Normalise le bloc Markdown retourné pour un objectif individuel K afin de garantir
- * qu'il commence TOUJOURS par `## Objectif K : [Intitulé exact]`
- */
-function normalizeSingleObjectiveMarkdown(
-  rawResponse: string,
-  objNum: number,
-  objTitle: string
-): string {
-  const cleaned = rawResponse
-    .replace(/^```(?:markdown|md)?\s*\n?/i, "")
-    .replace(/\n?```\s*$/i, "")
-    .trim();
-
-  // Retirer tout titre H1 ou H2 initial redondant pour imposer le titre exact numéroté
-  const withoutLeadingHeading = cleaned
-    .replace(/^(?:#{1,3}\s*(?:Objectif\s*\d+\s*[:.\-–—]?\s*)?[^\n]+\n+)/i, "")
-    .trim();
-
-  const body = withoutLeadingHeading.length > 40 ? withoutLeadingHeading : cleaned;
-  return `## Objectif ${objNum} : ${objTitle}\n\n${body}`;
-}
-
-/**
- * Génère une synthèse 100 % complète OBJECTIF PAR OBJECTIF (1 appel dédié par objectif,
- * de l'Objectif 1 jusqu'au dernier Objectif N sans jamais pouvoir en sauter ni en tronquer un seul).
- */
-async function generateExhaustiveObjectivesSummary(params: {
-  title: string;
-  subject: string;
-  courseText: string;
-  objectives: string[];
-  onProgress?: (currentObj: number, totalObjs: number, objTitle: string) => void;
-}): Promise<string> {
-  const { title, subject, courseText, objectives, onProgress } = params;
-  const cleanedCourse = repairMedicalFormulasInText(cleanMedicalSourceText(courseText));
-
-  const effectiveObjectives =
-    objectives.length > 0
-      ? objectives
-      : [
-          "Définir l'entité nosologique, les critères diagnostiques et les constantes biologiques de référence",
-          "Expliquer les mécanismes physiopathologiques et étiopathogéniques",
-          "Décrire les signes cliniques, paracliniques et les formes cliniques",
-          "Établir le diagnostic positif, différentiel et étiologique",
-          "Planifier la prise en charge thérapeutique complète (posologies, surveillance et contre-indications)",
-        ];
-
-  const totalObjs = effectiveObjectives.length;
-
-  const sections: string[] = [];
-  const failedObjectives: number[] = [];
-  const usedFallbackSlideIndices = new Set<number>();
-  let abortAiDueToAuthOrPlan = isAcademicEngineAuthOrPlanError();
-
-  // Boucle stricte 1 OBJECTIF PAR PASSE : garantit mathématiquement que chaque objectif 1..N est rédigé de façon claire et logique
-  for (let i = 0; i < totalObjs; i++) {
-    const objNum = i + 1;
-    const objTitle = effectiveObjectives[i];
-    onProgress?.(objNum, totalObjs, objTitle);
-
-    const allObjectivesContext = effectiveObjectives
-      .map((o, idx) => `${idx + 1}. Objectif ${idx + 1} : ${o}${idx === i ? "  <-- [OBJECTIF À TRAITER MAINTENANT]" : ""}`)
-      .join("\n");
-
-    const profile = inferDisciplineProfile({
-      courseTitle: title,
-      courseText: cleanedCourse,
-      subjectHint: subject,
-      isExplicitSubjectChoice: Boolean(
-        subject &&
-          !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(subject.trim())
-      ),
-    });
-
-    const matchedDirective =
-      profile.interpretationDirectives.find((d) => d.trigger.test(objTitle)) ||
-      (/\b(interpr[eéè]ter|radiograph|imagerie|bilan|examin|diagnosti|classifier|conduite|prise\s+en\s+charge)\b/i.test(
-        objTitle
-      )
-        ? profile.interpretationDirectives[0]
-        : undefined);
-
-    const specificDirective = matchedDirective
-      ? `\nDIRECTIVE SPÉCIALE D'EXPLICATION LOGIQUE ADAPTÉE À LA DISCIPLINE (${profile.subjectLabel.toUpperCase()} — ${matchedDirective.title}) :
-Ne fais SURTOUT PAS de copier-coller brut du cours. Développe une LOGIQUE CLINIQUE ÉTAPE PAR ÉTAPE propre à ${profile.subjectLabel} pour guider l'étudiant :
-${matchedDirective.steps.map((s) => `- ${s}`).join("\n")}
-Reste limpide, logique, structuré et synthétique (environ 100 à 135 mots).`
-      : "";
-
-    const systemPrompt = `Tu es le Rédacteur Médical Synthétique DawJang (${profile.specialistPersona}) pour le cours « ${title} » (${profile.subjectLabel}).
-MISSION EXCLUSIVE DE CETTE PASSE (${objNum} / ${totalObjs}) :
-Rédige une section CLAIRE, LOGIQUE ET CONDENSÉE 100 % adaptée à la spécialité (${profile.subjectLabel}) pour :
-**Objectif ${objNum} : ${objTitle}**
-${specificDirective}
-
-AXES CLÉS À PRIVILÉGIER EN ${profile.subjectLabel.toUpperCase()} :
-${profile.examFocusAxes.map((ax) => `- ${ax}`).join("\n")}
-
-RÈGLES D'OR STRICTES (BUDGET DE 80 À 135 MOTS POUR CET OBJECTIF) :
-1. PÉDAGOGIE LOGIQUE ADAPTATIVE : Explique la démarche d'analyse et d'interprétation (sémiologique, anatomo-radiologique, biologique ou thérapeutique) propre à ce cours précis de ${profile.subjectLabel}, sans jamais importer de critères d'une autre matière.
-2. DÉFINITION & CLASSIFICATIONS : Si cet objectif porte sur la définition ou une classification, donne la définition officielle, les stades/types exacts et les pièges ou diagnostics différentiels cités dans le support.
-3. SIGNES CARDINAUX & COMPLICATIONS : Cite les signes clés, scores, lésions associées ou urgences vitales/fonctionnelles nettement sans dilution.
-4. ÉLÉMENTS À ÉVITER / CONTRE-INDICATIONS : Liste à puces brève et percutante.
-5. TRAITEMENT / PRISE EN CHARGE : Buts, indications (orthopédique/chirurgicale ou médicamenteuse selon la spécialité), gestes, molécules/posologies et surveillance.
-6. ZÉRO INTRO / ZÉRO ROBOTIQUE : N'écris jamais "Voici la rédaction...", "Cette pathologie est définie...". Attaque directement le contenu clinique.
-7. FORMATAGE :
-   - Commence OBLIGATOIREMENT par le titre exact :
-     ## Objectif ${objNum} : ${objTitle}
-   - Reste impérativement sous la barre des 135 mots.`;
-
-    // Pour que même les longs cours (> 35 000 car.) transmettent intégralement les dernières diapositives (souvent dédiées aux objectifs 4 et 5 : étiologies & traitements)
-    const courseWindow =
-      cleanedCourse.length <= 38000
-        ? cleanedCourse
-        : i >= totalObjs - 2
-        ? `${cleanedCourse.slice(0, 14000)}\n\n[...]\n\n${cleanedCourse.slice(-24000)}`
-        : cleanedCourse.slice(0, 38000);
-
-    const userPrompt = `PLAN GLOBAL DES ${totalObjs} OBJECTIFS DU COURS :
-${allObjectivesContext}
-
-=== SUPPORT DE COURS DU PROFESSEUR ===
-${courseWindow}
-=== FIN DU SUPPORT DE COURS ===
-
-Rédige maintenant l'intégralité de la section :
-## Objectif ${objNum} : ${objTitle}`;
-
-    // Jusqu'à 4 tentatives avec attente progressive (anti rate-limit / coupure réseau)
-    let aiResponse: string | null = null;
-    if (!abortAiDueToAuthOrPlan) {
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (attempt > 0) await sleep(1500 * attempt);
-        try {
-          aiResponse = await callGeminiAcademicEngine(
-            systemPrompt,
-            userPrompt,
-            attempt === 0 ? 0.15 : 0.25
-          );
-        } catch {
-          aiResponse = null;
-        }
-        if (aiResponse && aiResponse.trim().length >= 90) break;
-        if (isAcademicEngineAuthOrPlanError()) {
-          abortAiDueToAuthOrPlan = true;
-          break;
-        }
-      }
-    }
-
-    // Continuation automatique si la réponse semble coupée en plein milieu
-    if (aiResponse && aiResponse.trim().length >= 90) {
-      for (let cont = 0; cont < 3 && looksTruncated(aiResponse); cont++) {
-        const tail = aiResponse.slice(-1800);
-        const more = await callGeminiAcademicEngine(
-          systemPrompt,
-          `${userPrompt}\n\nTa réponse précédente s'est interrompue ici :\n"""\n${tail}\n"""\nContinue EXACTEMENT à partir de ce point (sans répéter ce qui précède et sans nouveau titre) jusqu'à la fin complète de l'Objectif ${objNum}.`,
-          0.15
-        );
-        if (!more || more.trim().length < 20) break;
-        aiResponse = `${aiResponse.trimEnd()}\n${more.trim()}`;
-      }
-    }
-
-    // Petite pause entre deux objectifs pour éviter le blocage du quota
-    if (!abortAiDueToAuthOrPlan && i < totalObjs - 1) await sleep(700);
-
-    if (aiResponse && aiResponse.trim().length >= 90) {
-      sections.push(normalizeSingleObjectiveMarkdown(aiResponse, objNum, objTitle));
-    } else {
-      failedObjectives.push(objNum);
-      sections.push(
-        buildFallbackObjectiveSection(
-          objTitle,
-          objNum,
-          totalObjs,
-          cleanedCourse,
-          title,
-          effectiveObjectives,
-          usedFallbackSlideIndices
-        )
-      );
-    }
-  }
-
-  if (failedObjectives.length > 0) {
-    console.warn("[Synthèse] Objectifs générés en mode secours (IA indisponible) :", failedObjectives);
-    lastFailedObjectives = failedObjectives;
-  } else {
-    lastFailedObjectives = [];
-  }
-
-  return sections.join("\n\n---\n\n");
-}
-
-/** Objectifs ayant dû basculer en mode secours lors de la dernière génération */
-let lastFailedObjectives: number[] = [];
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-/** Détecte une réponse IA coupée en plein milieu (phrase, puce ou tableau inachevé) */
-function looksTruncated(text: string): boolean {
-  const t = text.trimEnd();
-  if (t.length < 1500) return false;
-  const lastLine = t.split("\n").pop() || "";
-  if (/[.!?:;)\]|*✓»"]$/.test(lastLine.trim())) return false;
-  if (/^#{1,4}\s/.test(lastLine.trim())) return true;
-  return lastLine.trim().length > 0;
-}
-
 export default function GenerateSummary() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -360,7 +109,8 @@ export default function GenerateSummary() {
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [uploadedCourseFile, setUploadedCourseFile] = useState<File | null>(null);
   const [uploadedRawText, setUploadedRawText] = useState("");
-  const [batchExamFiles] = useState<File[]>([]);
+  const generationLockRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Objectifs du cours (Mode 1 : Fidèle aux objectifs du cours)
   const [objectivesList, setObjectivesList] = useState<string[]>([]);
@@ -388,29 +138,46 @@ export default function GenerateSummary() {
     return () => clearInterval(timer);
   }, [isGenerating]);
 
-  // Synchronisation avec la Bibliothèque (Local + Supabase)
+  // Synchronisation avec la Bibliothèque (Local + Supabase, priorité aux PDF convertis `ready`)
   const fetchLibraryCourses = useCallback(async () => {
     const localList = getSavedCourses();
     try {
       const { data: authData } = await supabase.auth.getUser();
       if (authData?.user) {
-        const { data } = await supabase
-          .from("courses")
-          .select("id, title, content, file_name, created_at")
+        const { data } = await untypedTable("courses")
+          .select(
+            "id, title, content, file_name, created_at, viewer_pdf_path, conversion_status, original_file_path"
+          )
           .eq("user_id", authData.user.id)
-          .order("created_at", { ascending: false });
+          .order("created_at", { ascending: false })
+          .limit(80);
 
-        if (data && data.length > 0) {
-          const mergedMap = new Map<string, StoredCourse>();
-          (
+        if (Array.isArray(data) && data.length > 0) {
+          const rows = (
             data as Array<{
               id: string;
               title?: string | null;
               content?: string | null;
               created_at?: string | null;
+              viewer_pdf_path?: string | null;
+              conversion_status?: string | null;
+              original_file_path?: string | null;
             }>
-          ).forEach((row) => {
+          ).slice();
+          const rankRow = (r: (typeof rows)[number]) => {
+            if (r.conversion_status === "ready" && r.viewer_pdf_path) return 3;
+            if (r.original_file_path) return 2;
+            return 1;
+          };
+          rows.sort((a, b) => rankRow(b) - rankRow(a));
+
+          const mergedMap = new Map<string, StoredCourse>();
+          const seenTitles = new Set<string>();
+          rows.forEach((row) => {
             if (!row.content || row.content.trim().length < 20) return;
+            const titleKey = normalizeCourseTitleKey(row.title);
+            if (titleKey && seenTitles.has(titleKey)) return;
+            if (titleKey) seenTitles.add(titleKey);
             const detected = detectSubjectFromCourse(row.title || "", row.content);
             const subj =
               detected && detected !== "Médecine Clinique" ? detected : "Médecine";
@@ -431,7 +198,11 @@ export default function GenerateSummary() {
             });
           });
           localList.forEach((c) => {
-            if (!mergedMap.has(c.id)) mergedMap.set(c.id, c);
+            const titleKey = normalizeCourseTitleKey(c.title);
+            if (!mergedMap.has(c.id) && (!titleKey || !seenTitles.has(titleKey))) {
+              mergedMap.set(c.id, c);
+              if (titleKey) seenTitles.add(titleKey);
+            }
           });
           setLibraryCourses(filterOutTombstoned("course", Array.from(mergedMap.values())));
           return;
@@ -447,82 +218,25 @@ export default function GenerateSummary() {
     fetchLibraryCourses();
   }, [fetchLibraryCourses]);
 
-  // Extraction verbatim assistée par IA sur la diapositive "Objectifs" pour ne jamais manquer un seul objectif
-  const verifyObjectivesSlideWithAI = useCallback(
-    async (rawText: string, regexDetected: string[]) => {
-      const snippet = extractRawObjectivesSlideSnippet(rawText);
-      setRawObjectivesSlideSnippet(snippet);
+  // Analyse locale instantanée des objectifs dès qu'un texte de cours change (ZÉRO appel IA caché à l'upload)
+  const scanCourseForObjectives = useCallback((rawText: string) => {
+    if (!rawText || rawText.trim().length < 30) {
+      setHadExplicitObjectivesInCourse(null);
+      setRawObjectivesSlideSnippet(null);
+      return;
+    }
+    const snippet = extractRawObjectivesSlideSnippet(rawText);
+    setRawObjectivesSlideSnippet(snippet);
 
-      // Si une diapositive Objectifs existe dans le cours, on demande à l'IA de vérifier la liste exacte mot-à-mot
-      const targetZone = snippet || rawText.slice(0, 6500);
-      if (!/\bobjectifs?\b/i.test(targetZone) && !/capable\s+de\b/i.test(targetZone)) {
-        return;
-      }
-
-      try {
-        const sys = `Tu es un extracteur diplomatique de diapositives médicales.
-Repère la diapositive intitulée « OBJECTIFS » (ou « OBJECTIFS PÉDAGOGIQUES » / « À la fin de ce cours ») dans l'extrait fourni.
-Extrais MOT POUR MOT, dans l'ordre exact, CHACUN des objectifs listés par le professeur (s'il y en a 5, retourne les 5 sans en fusionner ni en oublier aucun).
-Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
-["Objectif 1 exact...", "Objectif 2 exact...", ...]`;
-
-        const usr = `Extrait du début du cours :\n${targetZone}\n\nRetourne uniquement le tableau JSON contenant tous les objectifs exacts de la diapositive Objectifs.`;
-        const rawReply = await callGeminiAcademicEngine(sys, usr, 0.05);
-        if (!rawReply) return;
-
-        const cleanedJson = rawReply.replace(/```json|```/gi, "").trim();
-        const firstBracket = cleanedJson.indexOf("[");
-        const lastBracket = cleanedJson.lastIndexOf("]");
-        if (firstBracket !== -1 && lastBracket > firstBracket) {
-          const parsed = JSON.parse(cleanedJson.slice(firstBracket, lastBracket + 1));
-          if (Array.isArray(parsed)) {
-            const cleanedList = parsed
-              .map((item) =>
-                String(item)
-                  .replace(/^(?:Objectif\s*\d+\s*[:.\-)]|\d+\s*[.\-):]|[•\-*])\s*/i, "")
-                  .trim()
-              )
-              .filter((s) => s.length > 5);
-
-            // Si l'IA a trouvé davantage d'objectifs sur la diapo que l'extracteur regex (ex: 5 au lieu de 4), on met à jour immédiatement
-            if (cleanedList.length >= regexDetected.length && cleanedList.length > 0) {
-              setObjectivesList(cleanedList);
-              setHadExplicitObjectivesInCourse(true);
-            }
-          }
-        }
-      } catch {
-        // L'extraction déterministe regex reste en place
-      }
-    },
-    []
-  );
-
-  // Analyse automatique des objectifs dès qu'un texte de cours change
-  const scanCourseForObjectives = useCallback(
-    (rawText: string) => {
-      if (!rawText || rawText.trim().length < 30) {
-        setHadExplicitObjectivesInCourse(null);
-        setRawObjectivesSlideSnippet(null);
-        return;
-      }
-      const snippet = extractRawObjectivesSlideSnippet(rawText);
-      setRawObjectivesSlideSnippet(snippet);
-
-      const detected = extractObjectivesFromCourseText(rawText);
-      if (detected.length > 0) {
-        setObjectivesList(detected);
-        setHadExplicitObjectivesInCourse(true);
-      } else {
-        setObjectivesList([]);
-        setHadExplicitObjectivesInCourse(false);
-      }
-
-      // Vérification asynchrone de la diapositive Objectifs pour garantir que 5 objectifs sur la diapo = 5 objectifs extraits
-      verifyObjectivesSlideWithAI(rawText, detected);
-    },
-    [verifyObjectivesSlideWithAI]
-  );
+    const detected = extractObjectivesFromCourseText(rawText);
+    if (detected.length > 0) {
+      setObjectivesList(detected);
+      setHadExplicitObjectivesInCourse(true);
+    } else {
+      setObjectivesList([]);
+      setHadExplicitObjectivesInCourse(false);
+    }
+  }, []);
 
   // Prise en charge de ?source=library ou ?courseId=... ou raccourci localStorage (1 seule hydratation par clé URL)
   useEffect(() => {
@@ -551,18 +265,16 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           const cleaned = repairMedicalFormulasInText(
             cleanMedicalSourceText(shortcutCourse.content)
           );
-          const resolvedProfile = inferDisciplineProfile({
-            courseTitle: shortcutCourse.title || "",
-            courseText: cleaned,
-            subjectHint: shortcutCourse.subject || "",
-            isExplicitSubjectChoice: Boolean(
-              shortcutCourse.subject &&
-                !/^(m[eé]decine|g[eé]n[eé]ral)/i.test(shortcutCourse.subject.trim())
-            ),
-          });
+          const explicitSubj =
+            shortcutCourse.subject &&
+            !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(
+              shortcutCourse.subject.trim()
+            )
+              ? shortcutCourse.subject.trim()
+              : "Auto-détection selon le cours";
           setNewTitle(shortcutCourse.title || "Synthèse de cours");
           setIsCustomSubjectMode(false);
-          setNewSubject(resolvedProfile.subjectLabel || "Auto-détection selon le cours");
+          setNewSubject(explicitSubj);
           setUploadedRawText(cleaned);
           setUploadedFileName(shortcutCourse.title);
           setSelectedLibraryCourseId(shortcutCourse.id);
@@ -581,18 +293,14 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       if (found) {
         hydratedFromUrlRef.current = urlHydrationKey;
         const cleaned = repairMedicalFormulasInText(cleanMedicalSourceText(found.content));
-        const resolvedProfile = inferDisciplineProfile({
-          courseTitle: found.title || "",
-          courseText: cleaned,
-          subjectHint: found.subject || "",
-          isExplicitSubjectChoice: Boolean(
-            found.subject &&
-              !/^(m[eé]decine|g[eé]n[eé]ral)/i.test(found.subject.trim())
-          ),
-        });
+        const explicitSubj =
+          found.subject &&
+          !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(found.subject.trim())
+            ? found.subject.trim()
+            : "Auto-détection selon le cours";
         setNewTitle(found.title);
         setIsCustomSubjectMode(false);
-        setNewSubject(resolvedProfile.subjectLabel || "Auto-détection selon le cours");
+        setNewSubject(explicitSubj);
         setUploadedRawText(cleaned);
         setUploadedFileName(found.title);
         setSelectedLibraryCourseId(found.id);
@@ -708,24 +416,20 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     setUploadedCourseFile(null);
     setNewTitle(course.title);
     const cleaned = repairMedicalFormulasInText(cleanMedicalSourceText(course.content));
-    const resolvedProfile = inferDisciplineProfile({
-      courseTitle: course.title,
-      courseText: cleaned,
-      subjectHint: course.subject || "",
-      isExplicitSubjectChoice: Boolean(
-        course.subject &&
-          !/^(m[eé]decine|g[eé]n[eé]ral)/i.test(course.subject.trim())
-      ),
-    });
+    const explicitSubj =
+      course.subject &&
+      !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(course.subject.trim())
+        ? course.subject.trim()
+        : "Auto-détection selon le cours";
     setIsCustomSubjectMode(false);
-    setNewSubject(resolvedProfile.subjectLabel || "Auto-détection selon le cours");
+    setNewSubject(explicitSubj);
     setUploadedRawText(cleaned);
     setUploadedFileName(course.title);
     scanCourseForObjectives(cleaned);
 
     notify.success(
       `Cours prêt : ${course.title}`,
-      `${resolvedProfile.subjectLabel} · ${course.wordCount.toLocaleString("fr-FR")} mots.`,
+      `${course.subject || "Auto-détection"} · ${course.wordCount.toLocaleString("fr-FR")} mots.`,
       { category: "study" }
     );
   };
@@ -789,22 +493,17 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
       }
 
       if (proposed.length === 0) {
-        const adaptiveProfile = inferDisciplineProfile({
-          courseTitle: newTitle || "Pathologie médicale",
-          courseText: uploadedRawText,
-          subjectHint: newSubject,
-          isExplicitSubjectChoice: Boolean(
-            newSubject &&
-              !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(newSubject.trim())
-          ),
-        });
-        proposed = adaptiveProfile.fallbackObjectives(newTitle || "cette pathologie");
+        notify.warning(
+          "Aucun objectif explicite détecté",
+          "Ajoutez vos objectifs manuellement ou laissez la liste vide : le compilateur extraira automatiquement le plan du cours."
+        );
+        return;
       }
 
       setObjectivesList(proposed);
       notify.success(
         `${proposed.length} objectifs extraits`,
-        "Chaque objectif sera rédigé individuellement du premier au dernier.",
+        "Chaque objectif sera compilé rigoureusement par le moteur universel.",
         { category: "study" }
       );
     } finally {
@@ -827,7 +526,8 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     setObjectivesList((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  // Générateur dédié appelé directement depuis le composant ObjectiveExamBatchUploader (Mode 3 autonome)
+  // Générateur dédié appelé directement depuis ObjectiveExamBatchUploader (Mode 2 : Cours + Annales)
+  // Branchement souverain unique sur `compileSummaryStrict` (rem-v2-universal) — Fail Loudly, zéro fallback silencieux.
   const handleGenerateFromBatchUploader = async (
     courseFile: File | null,
     examFiles: File[],
@@ -849,106 +549,183 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
     }
 
     const rawSubjectHint = (options?.customSubject ?? newSubject ?? "").trim();
+    const isExplicitChoice =
+      Boolean(rawSubjectHint) &&
+      !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(rawSubjectHint);
 
-    const title =
+    const requestedTitle =
       (options?.customTitle || "").trim() ||
-      (courseFile ? courseFile.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ") : "") ||
+      (courseFile ? cleanUploadedFileTitle(courseFile.name) : "") ||
       libCourse?.title ||
       newTitle.trim() ||
-      "Synthèse Médicale Protocole Argon";
-    setNewTitle(title);
+      "Synthèse Universitaire";
+    setNewTitle(requestedTitle);
+
+    if (generationLockRef.current) {
+      notify.info("Une génération est déjà en cours.");
+      return;
+    }
+    generationLockRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const pauseGate = createCooperativePauseGate(controller.signal);
 
     setIsGenerating(true);
     setCurrentStepIndex(1);
-    setTotalStepsCount(2);
-    setProgressLabel("Lecture intégrale du support de cours...");
+    setTotalStepsCount(3);
+    setProgressLabel("Lecture intégrale du support de cours…");
     const argonJobId = `summary-argon-${Date.now()}`;
     generationTracker.startJob({
       id: argonJobId,
       kind: "summary",
-      title,
+      title: requestedTitle,
       stepLabel: "Lecture intégrale du support de cours…",
       pct: 10,
       targetRoute: "/summaries",
+      onPause: examFiles.length > 0 ? pauseGate.pause : undefined,
+      onResume: examFiles.length > 0 ? pauseGate.resume : undefined,
+      onCancel: () => {
+        pauseGate.resume();
+        controller.abort();
+      },
+      onRetry: () => {
+        void handleGenerateFromBatchUploader(courseFile, examFiles, options);
+      },
     });
 
     try {
       let courseText = "";
+      const isPdfUpload = Boolean(
+        courseFile &&
+          (courseFile.type === "application/pdf" ||
+            courseFile.name.toLowerCase().endsWith(".pdf"))
+      );
+
       if (courseFile) {
         const courseRes = await readFile(courseFile);
-        if (!courseRes.success || !courseRes.content) {
-          throw new Error(courseRes.error || "Impossible de lire le fichier de cours.");
+        if (courseRes.success && courseRes.content) {
+          courseText = repairMedicalFormulasInText(
+            cleanMedicalSourceText(courseRes.content)
+          );
+        } else if (!isPdfUpload) {
+          throw new Error(
+            courseRes.error || "Impossible de lire le fichier de cours."
+          );
         }
-        courseText = repairMedicalFormulasInText(cleanMedicalSourceText(courseRes.content));
       } else if (libCourse?.content) {
-        courseText = repairMedicalFormulasInText(cleanMedicalSourceText(libCourse.content));
+        courseText = repairMedicalFormulasInText(
+          cleanMedicalSourceText(libCourse.content)
+        );
       } else if (uploadedRawText.trim()) {
-        courseText = repairMedicalFormulasInText(cleanMedicalSourceText(uploadedRawText));
+        courseText = repairMedicalFormulasInText(
+          cleanMedicalSourceText(uploadedRawText)
+        );
       } else {
-        throw new Error("Veuillez sélectionner un fichier de cours ou un cours de votre bibliothèque.");
+        throw new Error(
+          "Veuillez sélectionner un fichier de cours ou un cours de votre bibliothèque."
+        );
       }
 
-      setUploadedRawText(courseText);
+      if (courseText) {
+        setUploadedRawText(courseText);
+      }
 
-      // Recalibre la matière et les objectifs UNIQUEMENT depuis le nouveau cours (zéro fuite d'une matière précédente)
-      const isExplicitChoice =
-        Boolean(rawSubjectHint) &&
-        !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(rawSubjectHint);
-      const resolvedProfile = inferDisciplineProfile({
-        courseTitle: title,
-        courseText,
-        subjectHint: rawSubjectHint,
-        isExplicitSubjectChoice: isExplicitChoice,
-      });
-      const effectiveSubj = isExplicitChoice
-        ? rawSubjectHint
-        : resolvedProfile.subjectLabel || "Médecine Clinique";
-      setIsCustomSubjectMode(false);
-      setNewSubject(effectiveSubj);
-
-      const extractedFromCurrentCourse = extractObjectivesFromCourseText(courseText);
+      const extractedFromCurrentCourse = courseText
+        ? extractObjectivesFromCourseText(courseText)
+        : [];
       setObjectivesList(extractedFromCurrentCourse);
-      setHadExplicitObjectivesInCourse(extractedFromCurrentCourse.length > 0 ? true : false);
-      setRawObjectivesSlideSnippet(extractRawObjectivesSlideSnippet(courseText));
+      setHadExplicitObjectivesInCourse(
+        extractedFromCurrentCourse.length > 0 ? true : false
+      );
+      setRawObjectivesSlideSnippet(
+        courseText ? extractRawObjectivesSlideSnippet(courseText) : null
+      );
 
-      const parsedExams: UploadedExamInput[] = [];
+      const parsedExams: Array<{ fileName: string; content: string }> = [];
       for (let i = 0; i < examFiles.length; i++) {
+        await pauseGate.waitIfPaused();
+        if (controller.signal.aborted) break;
         const ef = examFiles[i];
-        setProgressLabel(`Lecture de l'évaluation (${i + 1}/${examFiles.length}) : ${ef.name}...`);
+        const ocrLabel = `Lecture de l'annale (${i + 1}/${examFiles.length}) : ${ef.name}…`;
+        setProgressLabel(ocrLabel);
+        generationTracker.updateJob(argonJobId, {
+          pct: Math.min(
+            28,
+            12 + Math.round(((i + 1) / Math.max(1, examFiles.length)) * 16)
+          ),
+          stepLabel: ocrLabel,
+        });
         const res = await readFile(ef);
         if (res.success && res.content) {
           parsedExams.push({
             fileName: ef.name,
-            name: ef.name,
             content: res.content,
           });
         }
       }
 
-      const argonResult = await executeArgonDualStagePipeline({
-        courseTitle: title,
-        courseText,
-        examFiles: parsedExams,
-        forcedMatiere: effectiveSubj,
+      if (controller.signal.aborted) {
+        generationTracker.dismissJob(argonJobId);
+        return;
+      }
+
+      const compiled = await compileSummaryStrict({
+        mode: "drive_objective_strategy",
+        courseTitle: requestedTitle,
+        forcedDiscipline: isExplicitChoice ? rawSubjectHint : undefined,
+        courseId: libCourse?.id,
+        courseFile,
+        courseText: courseText || undefined,
         predefinedObjectives:
-          extractedFromCurrentCourse.length > 0 ? extractedFromCurrentCourse : undefined,
+          extractedFromCurrentCourse.length > 0
+            ? extractedFromCurrentCourse
+            : undefined,
+        examFiles: parsedExams,
+        signal: controller.signal,
         onProgress: (step, total, label) => {
+          if (controller.signal.aborted) return;
           setCurrentStepIndex(step);
           setTotalStepsCount(total);
           setProgressLabel(label);
           generationTracker.updateJob(argonJobId, {
-            pct: Math.min(95, Math.round((step / Math.max(1, total)) * 90)),
+            pct: Math.min(95, Math.round(28 + (step / Math.max(1, total)) * 66)),
             stepLabel: label,
           });
         },
       });
 
-      const finalMarkdown = argonResult.markdown;
-      const plain = finalMarkdown.replace(/[#*`>|]/g, " ");
+      if (controller.signal.aborted) {
+        generationTracker.dismissJob(argonJobId);
+        return;
+      }
+
+      const finalTitle = compiled.document.courseTitle || requestedTitle;
+      const finalSubject = isExplicitChoice
+        ? rawSubjectHint
+        : compiled.document.discipline;
+      const finalMarkdown = compiled.markdown;
+      const plain = finalMarkdown
+        .replace(/^@SYNTHESE_META_.*$/gm, " ")
+        .replace(/[#*`>|]/g, " ");
       const wc = Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length);
+      const doctrineLabel = DOCTRINE_LABELS.drive_objective_strategy;
+
+      setIsCustomSubjectMode(false);
+      setNewSubject(finalSubject);
 
       const { data: userData } = await supabase.auth.getUser();
       const userId = userData?.user?.id;
+      let resolvedSummaryCourseId: string | undefined = isCourseUuid(libCourse?.id)
+        ? libCourse.id
+        : undefined;
+      if (!resolvedSummaryCourseId && courseFile) {
+        const archivedId = await ensureCloudCourseAndConvert({
+          title: finalTitle,
+          content: courseText || finalMarkdown,
+          file: courseFile,
+        });
+        if (archivedId) resolvedSummaryCourseId = archivedId;
+      }
       let insertedRow: { id?: string } | null = null;
 
       if (userId) {
@@ -956,13 +733,18 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           const { data: dbRow } = await untypedTable("summaries")
             .insert({
               user_id: userId,
-              title,
+              title: finalTitle,
               content: finalMarkdown,
               summary_type: "drive_objective_strategy",
+              ...(resolvedSummaryCourseId ? { course_id: resolvedSummaryCourseId } : {}),
               metadata: {
-                subject: effectiveSubj,
+                schemaVersion: "rem-v3-dual",
+                archetype: compiled.document.archetype,
+                subject: finalSubject,
                 doctrine: "drive_objective_strategy",
-                doctrineLabel: "Objectifs & Audit d'Examens (Protocole Argon)",
+                doctrineLabel,
+                ...(resolvedSummaryCourseId ? { courseId: resolvedSummaryCourseId } : {}),
+                remDocument: compiled.document,
                 auditedExamsCount: parsedExams.length,
                 auditedExamNames: parsedExams.map((e) => e.fileName),
                 generatedAt: new Date().toISOString(),
@@ -978,41 +760,52 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
 
       const createdItem: EditorSummaryItem = {
         id: insertedRow?.id || `sum-${Date.now()}`,
-        title,
-        subject: effectiveSubj,
+        title: finalTitle,
+        subject: finalSubject,
         updatedAt: "Aujourd'hui",
         wordCount: wc,
-        doctrineLabel: "Objectifs & Audit d'Examens (Protocole Argon)",
+        doctrineLabel,
         htmlContent: finalMarkdown,
+        courseId: resolvedSummaryCourseId ?? libCourse?.id,
+        remDocument: compiled.document,
       };
 
       unTombstoneEntity("summary", createdItem.id, createdItem.title);
 
       try {
-        sessionStorage.setItem(`dawjang_active_summary_${createdItem.id}`, JSON.stringify(createdItem));
-        localStorage.setItem("dawjang_last_generated_summary", JSON.stringify(createdItem));
+        sessionStorage.setItem(
+          `dawjang_active_summary_${createdItem.id}`,
+          JSON.stringify(createdItem)
+        );
+        localStorage.setItem(
+          "dawjang_last_generated_summary",
+          JSON.stringify(createdItem)
+        );
       } catch {
         // ignore
       }
 
       const existing = getLocalSummaries();
-      const updated = [createdItem, ...existing.filter((s) => s.id !== createdItem.id)];
+      const updated = [
+        createdItem,
+        ...existing.filter((s) => s.id !== createdItem.id),
+      ];
       saveLocalSummaries(updated);
 
       recordStudyAction({
         type: "summary_created",
-        label: `Synthèse « ${title} » (Protocole Argon)`,
+        label: `Synthèse « ${finalTitle} »`,
       });
 
       generationTracker.completeJob(argonJobId, {
-        title,
+        title: finalTitle,
         stepLabel: `Synthèse prête (${wc.toLocaleString("fr-FR")} mots)`,
         targetRoute: `/summary/${createdItem.id}`,
       });
 
       notify.aiReady(
         "Synthèse & audit prêts",
-        `« ${title} » (${wc.toLocaleString("fr-FR")} mots) est enregistré dans vos résumés.`,
+        `« ${finalTitle} » (${wc.toLocaleString("fr-FR")} mots · ${compiled.document.objectives.length} objectif${compiled.document.objectives.length > 1 ? "s" : ""}) est enregistré.`,
         { label: "Ouvrir", to: `/summary/${createdItem.id}` }
       );
 
@@ -1023,236 +816,145 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
         navigate(`/summary/${createdItem.id}`);
       }
     } catch (err: unknown) {
+      if (controller.signal.aborted) {
+        generationTracker.dismissJob(argonJobId);
+        return;
+      }
       const msg =
-        err instanceof Error ? err.message : "Impossible de générer le rapport.";
+        err instanceof Error
+          ? err.message
+          : "Impossible de compiler la synthèse (aucun faux résumé n'a été sauvegardé).";
       generationTracker.failJob(argonJobId, msg);
-      notify.error("Erreur lors de la génération", msg);
+      notify.error("Compilation impossible", msg);
     } finally {
+      generationLockRef.current = false;
+      abortControllerRef.current = null;
       setIsGenerating(false);
       setProgressLabel("");
     }
   };
 
-  // Lancement de la génération selon l'un des 2 modes purs
+  // Lancement souverain unique (Mode 1 : Fidèle aux objectifs) via `compileSummaryStrict` (rem-v2-universal)
+  // Politique absolue : Fail Loudly, zéro cascade legacy, zéro fallback déterministe.
   const handleGenerateSummary = async () => {
-    const rawCourse = cleanMedicalSourceText(uploadedRawText.trim());
-    const title = newTitle.trim() || "Synthèse Médicale Universitaire";
+    if (generationLockRef.current) {
+      notify.info("Une génération est déjà en cours.");
+      return;
+    }
 
+    const rawCourse = cleanMedicalSourceText(uploadedRawText.trim());
+    const activeCourseFile = sourceTab === "upload" ? uploadedCourseFile : null;
+    const activeCourseId =
+      sourceTab === "library" && selectedLibraryCourseId
+        ? selectedLibraryCourseId
+        : undefined;
+
+    if (!activeCourseFile && !activeCourseId && rawCourse.length < 40) {
+      notify.error(
+        "Support de cours manquant",
+        "Importez un fichier (PDF, DOCX, PPTX), sélectionnez un cours enregistré ou collez votre texte."
+      );
+      return;
+    }
+
+    generationLockRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const requestedTitle = newTitle.trim() || "Synthèse Universitaire";
     const trimmedHint = newSubject.trim();
     const isExplicitHint =
       Boolean(trimmedHint) &&
       !/^(auto|m[eé]decine|discipline|g[eé]n[eé]ral)/i.test(trimmedHint);
-    const resolvedProfile = inferDisciplineProfile({
-      courseTitle: title,
-      courseText: rawCourse,
-      subjectHint: trimmedHint,
-      isExplicitSubjectChoice: isExplicitHint,
-    });
-    const resolvedSubject = isExplicitHint
-      ? trimmedHint
-      : resolvedProfile.subjectLabel || "Médecine Clinique";
-    if (resolvedSubject !== newSubject && !isExplicitHint) {
-      setNewSubject(resolvedSubject);
-    }
-
-    // Si aucun objectif n'est encore saisi, initialiser les 5 objectifs adaptatifs propres à la spécialité du cours
-    let effectiveObjectives = [...objectivesList];
-    if (selectedMode === "objectives_verbatim" && effectiveObjectives.length === 0) {
-      effectiveObjectives = resolvedProfile.fallbackObjectives(title);
-      setObjectivesList(effectiveObjectives);
-    }
-
-    const effectiveCourseText =
-      rawCourse.length >= 25
-        ? rawCourse
-        : `Cours médical universitaire sur : ${title} (${resolvedSubject}).\nObjectifs pédagogiques officiels de la faculté :\n${effectiveObjectives
-            .map((o, idx) => `${idx + 1}. ${o}`)
-            .join("\n")}`;
 
     const initialSummaryLabel =
-      selectedMode === "objectives_verbatim"
-        ? `Rédaction intégrale de l'Objectif 1 sur ${effectiveObjectives.length} : « ${effectiveObjectives[0]} »...`
-        : "Croisement avec les annales et rédaction de la Synthèse Unifiée (Protocole Argon)...";
+      "Compilation Rem universelle par objectifs (contrôle qualité anti-hallucination)…";
 
     setIsGenerating(true);
     setCurrentStepIndex(1);
-    setTotalStepsCount(
-      selectedMode === "objectives_verbatim"
-        ? effectiveObjectives.length
-        : 3
-    );
+    setTotalStepsCount(3);
     setProgressLabel(initialSummaryLabel);
 
     const summaryJobId = `summary-${Date.now()}`;
     generationTracker.startJob({
       id: summaryJobId,
       kind: "summary",
-      title,
+      title: requestedTitle,
       stepLabel: initialSummaryLabel,
-      pct: 10,
+      pct: 12,
       targetRoute: "/summaries",
+      onCancel: () => {
+        controller.abort();
+      },
+      onRetry: () => {
+        void handleGenerateSummary();
+      },
     });
 
     const reportSummaryProgress = (step: number, total: number, label: string) => {
+      if (controller.signal.aborted) return;
       setCurrentStepIndex(step);
       setTotalStepsCount(total);
       setProgressLabel(label);
       generationTracker.updateJob(summaryJobId, {
-        pct: Math.min(95, Math.max(12, Math.round(((step - 0.15) / Math.max(1, total)) * 92))),
+        pct: Math.min(
+          95,
+          Math.max(12, Math.round(((step - 0.15) / Math.max(1, total)) * 92))
+        ),
         stepLabel: label,
       });
     };
 
     try {
-      let generatedMarkdown = "";
+      const compiled = await compileSummaryStrict({
+        mode: selectedMode,
+        courseTitle: newTitle.trim() || undefined,
+        forcedDiscipline: isExplicitHint ? trimmedHint : undefined,
+        courseId: activeCourseId,
+        courseFile: activeCourseFile,
+        courseText: rawCourse.length > 0 ? rawCourse : undefined,
+        predefinedObjectives:
+          objectivesList.length > 0 ? objectivesList : undefined,
+        signal: controller.signal,
+        onProgress: reportSummaryProgress,
+      });
 
-      if (selectedMode === "drive_objective_strategy") {
-        setCurrentStepIndex(1);
-        setTotalStepsCount(5);
-        setProgressLabel(
-          batchExamFiles.length > 0
-            ? `Étape 1/5 : Cartographie du cours + ${batchExamFiles.length} évaluation(s) (Protocole Argon)...`
-            : "Étape 1/5 : Cartographie docimologique des objectifs et annales (Protocole Argon)..."
-        );
-
-        const parsedExams: UploadedExamInput[] = [];
-        for (let i = 0; i < batchExamFiles.length; i++) {
-          const ef = batchExamFiles[i];
-          setProgressLabel(`Lecture de l'évaluation (${i + 1}/${batchExamFiles.length}) : ${ef.name}...`);
-          const res = await readFile(ef);
-          if (res.success && res.content) {
-            parsedExams.push({
-              fileName: ef.name,
-              name: ef.name,
-              content: res.content,
-            });
-          }
-        }
-
-        const argonResult = await executeArgonDualStagePipeline({
-          courseTitle: title,
-          courseText: effectiveCourseText,
-          examFiles: parsedExams,
-          forcedMatiere: resolvedSubject,
-          predefinedObjectives: effectiveObjectives.length > 0 ? effectiveObjectives : undefined,
-          onProgress: (step, total, label) => {
-            reportSummaryProgress(step, total, label);
-          },
-        });
-
-        generatedMarkdown = argonResult.markdown;
-      } else {
-        try {
-          const masterResult = await generateMasterMedicalSummary({
-            courseTitle: title,
-            courseText: effectiveCourseText,
-            predefinedObjectives: effectiveObjectives,
-            onProgress: (step, total, label) => {
-              reportSummaryProgress(step, total, label);
-            },
-          });
-          if (masterResult?.markdown && masterResult.markdown.trim().length > 200) {
-            generatedMarkdown = masterResult.markdown;
-          }
-        } catch (copilotErr) {
-          console.warn(
-            "[GenerateSummary] Échec tandem Gemini->Sonnet, repli sur pipeline bi-modèle :",
-            copilotErr
-          );
-        }
-
-        if (!generatedMarkdown) {
-          try {
-            const dualResult = await executeDualModelMedicalPipeline({
-              mode: "objectives",
-              courseTitle: title,
-              courseText: effectiveCourseText,
-              extractedObjectives: effectiveObjectives,
-              onProgress: (step, total, label) => {
-                reportSummaryProgress(step, total, label);
-              },
-            });
-            if (dualResult?.markdown && dualResult.markdown.trim().length > 200) {
-              generatedMarkdown = dualResult.markdown;
-            }
-          } catch (dualErr) {
-            console.warn(
-              "[GenerateSummary] Relais séquentiel sur générateur local :",
-              dualErr
-            );
-          }
-        }
-
-        if (!generatedMarkdown && !isAcademicEngineAuthOrPlanError()) {
-          try {
-            const { data: edgeData, error: edgeErr } = await supabase.functions.invoke(
-              "generate-summary",
-              {
-                body: {
-                  mode: "objectives",
-                  type: "objectives",
-                  title,
-                  content: effectiveCourseText.slice(0, 120000),
-                  synthesisConfig: {
-                    doctrine: "objectives_verbatim",
-                    objectives: effectiveObjectives,
-                  },
-                },
-              }
-            );
-            if (!edgeErr && typeof edgeData?.summary === "string" && edgeData.summary.trim().length > 200) {
-              generatedMarkdown = edgeData.summary.trim();
-            }
-          } catch (edgeFallbackErr) {
-            console.warn(
-              "[GenerateSummary] Repli generate-summary indisponible :",
-              edgeFallbackErr
-            );
-          }
-        }
-
-        if (!generatedMarkdown) {
-          generatedMarkdown = await generateExhaustiveObjectivesSummary({
-            title,
-            subject: resolvedSubject,
-            courseText: effectiveCourseText,
-            objectives: effectiveObjectives,
-            onProgress: (currentObj, totalObjs, objTitle) => {
-              reportSummaryProgress(
-                currentObj,
-                totalObjs,
-                `Objectif ${currentObj} / ${totalObjs} en cours : « ${objTitle} »`
-              );
-            },
-          });
-        }
+      if (controller.signal.aborted) {
+        generationTracker.dismissJob(summaryJobId);
+        return;
       }
 
-      let finalMarkdown = "";
-      let plain = "";
-
-      if (selectedMode === "drive_objective_strategy") {
-        finalMarkdown = generatedMarkdown;
-        try {
-          const parsed = JSON.parse(generatedMarkdown);
-          plain = objectiveSummaryDataToMarkdown(parsed);
-        } catch {
-          plain = generatedMarkdown;
-        }
-      } else {
-        const rawCleaned = cleanAndStructureMarkdown(generatedMarkdown);
-        finalMarkdown = cleanForDawJangPdf(rawCleaned);
-        plain = finalMarkdown.replace(/[#*`>|]/g, " ");
-      }
-
+      const finalTitle = compiled.document.courseTitle || requestedTitle;
+      const finalSubject = isExplicitHint
+        ? trimmedHint
+        : compiled.document.discipline;
+      const finalMarkdown = compiled.markdown;
+      const plain = finalMarkdown
+        .replace(/^@SYNTHESE_META_.*$/gm, " ")
+        .replace(/[#*`>|]/g, " ");
       const wc = Math.max(1, plain.trim().split(/\s+/).filter(Boolean).length);
       const doctrineLabel =
         selectedMode === "objectives_verbatim"
           ? DOCTRINE_LABELS.objectives_verbatim
           : DOCTRINE_LABELS.drive_objective_strategy;
 
+      if (!isExplicitHint && finalSubject !== newSubject) {
+        setNewSubject(finalSubject);
+      }
+
       const { data: userData } = await supabase.auth.getUser();
       const userId = userData?.user?.id;
+      let resolvedSummaryCourseId: string | undefined = isCourseUuid(activeCourseId)
+        ? activeCourseId
+        : undefined;
+      if (!resolvedSummaryCourseId && activeCourseFile) {
+        const archivedId = await ensureCloudCourseAndConvert({
+          title: finalTitle,
+          content: rawCourse || finalMarkdown,
+          file: activeCourseFile,
+        });
+        if (archivedId) resolvedSummaryCourseId = archivedId;
+      }
       let insertedRow: { id?: string } | null = null;
 
       if (userId) {
@@ -1260,14 +962,21 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           const { data: dbRow } = await untypedTable("summaries")
             .insert({
               user_id: userId,
-              title,
+              title: finalTitle,
               content: finalMarkdown,
               summary_type: selectedMode,
+              ...(resolvedSummaryCourseId ? { course_id: resolvedSummaryCourseId } : {}),
               metadata: {
-                subject: resolvedSubject,
+                schemaVersion: "rem-v3-dual",
+                archetype: compiled.document.archetype,
+                subject: finalSubject,
                 doctrine: selectedMode,
                 doctrineLabel,
-                objectives: objectivesList,
+                ...(resolvedSummaryCourseId ? { courseId: resolvedSummaryCourseId } : {}),
+                objectives: compiled.document.objectives.map(
+                  (o) => o.verbatimTitle
+                ),
+                remDocument: compiled.document,
                 generatedAt: new Date().toISOString(),
               },
             })
@@ -1281,55 +990,59 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
 
       const createdItem: EditorSummaryItem = {
         id: insertedRow?.id || `sum-${Date.now()}`,
-        title,
-        subject: resolvedSubject,
+        title: finalTitle,
+        subject: finalSubject,
         updatedAt: "Aujourd'hui",
         wordCount: wc,
         doctrineLabel,
         htmlContent: finalMarkdown,
+        courseId: resolvedSummaryCourseId ?? activeCourseId,
+        remDocument: compiled.document,
       };
 
-      // Dverrouillage immdiat du registre d'exclusion pour ce nouveau rsum
       unTombstoneEntity("summary", createdItem.id, createdItem.title);
 
-      // Sauvegarde session & stockage local de secours immdiat
       try {
-        sessionStorage.setItem(`dawjang_active_summary_${createdItem.id}`, JSON.stringify(createdItem));
-        localStorage.setItem("dawjang_last_generated_summary", JSON.stringify(createdItem));
+        sessionStorage.setItem(
+          `dawjang_active_summary_${createdItem.id}`,
+          JSON.stringify(createdItem)
+        );
+        localStorage.setItem(
+          "dawjang_last_generated_summary",
+          JSON.stringify(createdItem)
+        );
       } catch {
         // ignore
       }
 
       const existing = getLocalSummaries();
-      const updated = [createdItem, ...existing.filter((s) => s.id !== createdItem.id)];
+      const updated = [
+        createdItem,
+        ...existing.filter((s) => s.id !== createdItem.id),
+      ];
       saveLocalSummaries(updated);
 
       recordStudyAction({
         type: "summary_created",
-        label: `Synthèse « ${title} »`,
+        label: `Synthèse « ${finalTitle} »`,
       });
 
-      if (selectedMode === "objectives_verbatim" && lastFailedObjectives.length > 0) {
-        notify.warning(
-          "Rédaction partielle par l'IA",
-          `Objectif(s) ${lastFailedObjectives.join(", ")} : ${
-            lastAcademicEngineError || "extraction structurée du cours utilisée en secours"
-          }.`
-        );
-      }
-
+      const objCount = compiled.document.objectives.length;
+      const part2Skipped = compiled.meta.part2Status === "skipped_upstream_error";
       notify.aiReady(
         "Synthèse prête",
-        `« ${title} » (${wc.toLocaleString("fr-FR")} mots · ${
-          selectedMode === "objectives_verbatim"
-            ? `${effectiveObjectives.length} objectif${effectiveObjectives.length > 1 ? "s" : ""}`
-            : "Synthèse & Audit d'annales"
-        }) est enregistrée.`,
+        part2Skipped
+          ? `« ${finalTitle} » (${objCount} objectif${
+              objCount > 1 ? "s" : ""
+            }) enregistrée. La partie « Au-delà des diapositives » a été ignorée suite à une saturation passagère.`
+          : `« ${finalTitle} » (${wc.toLocaleString("fr-FR")} mots · ${objCount} objectif${
+              objCount > 1 ? "s" : ""
+            }) est enregistrée.`,
         { label: "Ouvrir la synthèse", to: `/summary/${createdItem.id}` }
       );
 
       generationTracker.completeJob(summaryJobId, {
-        title,
+        title: finalTitle,
         stepLabel: `Synthèse prête (${wc.toLocaleString("fr-FR")} mots)`,
         targetRoute: `/summary/${createdItem.id}`,
       });
@@ -1341,11 +1054,19 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
         navigate(`/summary/${createdItem.id}`);
       }
     } catch (err: unknown) {
+      if (controller.signal.aborted) {
+        generationTracker.dismissJob(summaryJobId);
+        return;
+      }
       const msg =
-        err instanceof Error ? err.message : "Impossible de générer la synthèse.";
+        err instanceof Error
+          ? err.message
+          : "Impossible de compiler la synthèse (aucun faux résumé n'a été sauvegardé).";
       generationTracker.failJob(summaryJobId, msg);
-      notify.error("Erreur lors de la génération", msg);
+      notify.error("Compilation impossible", msg);
     } finally {
+      generationLockRef.current = false;
+      abortControllerRef.current = null;
       setIsGenerating(false);
       setProgressLabel("");
     }
@@ -1370,68 +1091,67 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
             <span>Retour aux résumés</span>
           </button>
 
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight">
+              <h1 className="font-display text-2xl sm:text-[26px] font-semibold tracking-tight text-foreground leading-tight">
                 Nouvelle synthèse
               </h1>
-              <p className="text-sm text-muted-foreground">
-                Choisissez l&apos;approche pédagogique et importez votre support de cours.
+              <p className="text-xs sm:text-sm text-muted-foreground">
+                {selectedMode === "objectives_verbatim"
+                  ? "Extrait la diapositive d'objectifs du cours et rédige chaque point avec rigueur."
+                  : "Croise votre polycopié avec vos annales pour dégager fréquence de sortie, pièges et démarche clinique."}
               </p>
             </div>
-          </div>
 
-          {/* SÉLECTEUR D'APPROCHE UNIQUE (2 MODES PURS, ZÉRO DOUBLON) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            {[
-              {
-                id: "objectives_verbatim" as PureSynthesisMode,
-                title: "Fidèle aux objectifs",
-                desc: "Extrait la diapositive d'objectifs du cours et rédige chaque point du premier au dernier.",
-                icon: Target,
-              },
-              {
-                id: "drive_objective_strategy" as PureSynthesisMode,
-                title: "Objectifs & Audit d'annales",
-                desc: "Croise votre cours avec vos sujets d'examens pour dégager incidence, pièges et démarche clinique.",
-                icon: ShieldCheck,
-              },
-            ].map((modeCard) => {
-              const MIcon = modeCard.icon;
-              const active = selectedMode === modeCard.id;
-              return (
-                <button
-                  key={modeCard.id}
-                  type="button"
-                  onClick={() => setSelectedMode(modeCard.id)}
-                  className={cn(
-                    "text-left p-4 rounded-2xl border transition-[border-color,background-color,box-shadow] cursor-pointer space-y-1.5",
-                    active
-                      ? "border-primary bg-primary/[0.05] ring-1 ring-primary/25 shadow-2xs"
-                      : "border-border/80 bg-card hover:border-primary/40"
-                  )}
-                >
-                  <div className="flex items-center gap-2">
+            {/* SÉLECTEUR SEGMENTÉ ÉPURÉ (2 MODES PURS, ZÉRO CARTE MASSIVE) */}
+            <div
+              role="tablist"
+              aria-label="Approche de synthèse"
+              className="grid w-full grid-cols-2 items-center rounded-xl border border-border/80 bg-muted/60 p-1 sm:inline-flex sm:w-auto"
+            >
+              {[
+                {
+                  id: "objectives_verbatim" as PureSynthesisMode,
+                  title: "Fidèle aux objectifs",
+                  icon: Target,
+                },
+                {
+                  id: "drive_objective_strategy" as PureSynthesisMode,
+                  title: "Audit d'annales",
+                  icon: ShieldCheck,
+                },
+              ].map((modeTab) => {
+                const MIcon = modeTab.icon;
+                const active = selectedMode === modeTab.id;
+                return (
+                  <button
+                    key={modeTab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSelectedMode(modeTab.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                      active
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
                     <MIcon
                       className={cn(
-                        "h-4 w-4 shrink-0",
+                        "h-3.5 w-3.5 shrink-0",
                         active ? "text-primary" : "text-muted-foreground"
                       )}
                     />
-                    <span className="text-sm font-semibold text-foreground">
-                      {modeCard.title}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    {modeCard.desc}
-                  </p>
-                </button>
-              );
-            })}
+                    <span>{modeTab.title}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </header>
 
-        {/* MODE 2 : PROTOCOLE ARGON (COURS + ANNALES) */}
+        {/* MODE 2 : COURS + ANNALES */}
         {selectedMode === "drive_objective_strategy" ? (
           <ObjectiveExamBatchUploader
             defaultCourseFile={uploadedCourseFile}
@@ -1452,7 +1172,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
             <section className="rounded-2xl border border-border/80 bg-card p-6 sm:p-7 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-serif text-lg font-semibold text-foreground">
+                  <h2 className="font-display text-base sm:text-lg font-semibold tracking-tight text-foreground">
                     Support de cours
                   </h2>
                   <p className="text-xs text-muted-foreground">
@@ -1481,7 +1201,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                           className={cn(
                             "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer",
                             active
-                              ? "bg-card text-foreground shadow-2xs"
+                              ? "bg-card text-foreground shadow-sm"
                               : "text-muted-foreground hover:text-foreground"
                           )}
                         >
@@ -1552,6 +1272,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                 <>
                   {sourceTab === "upload" && (
                     <label
+                      htmlFor="summary-source-file"
                       onDragOver={(e) => {
                         e.preventDefault();
                         setIsDraggingFile(true);
@@ -1580,6 +1301,8 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                         PDF, DOCX, PPTX, PPT, TXT · Détection automatique des objectifs
                       </span>
                       <input
+                        id="summary-source-file"
+                        name="summarySourceFile"
                         ref={fileInputRef}
                         type="file"
                         accept=".pdf,.docx,.doc,.pptx,.ppt,.txt,.md"
@@ -1638,6 +1361,9 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
 
                   {sourceTab === "paste" && (
                     <textarea
+                      id="summary-paste-text"
+                      name="summaryPasteText"
+                      aria-label="Texte du cours à synthétiser"
                       rows={6}
                       value={uploadedRawText}
                       onChange={(e) => {
@@ -1656,10 +1382,15 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
               {/* Intitulé & Matière */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <label className="text-xs font-medium text-foreground block">
+                  <label
+                    htmlFor="summary-title-input"
+                    className="text-xs font-medium text-foreground block"
+                  >
                     Intitulé de la synthèse
                   </label>
                   <Input
+                    id="summary-title-input"
+                    name="summaryTitle"
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder="Ex : Anémies, diagnostic et prise en charge"
@@ -1669,7 +1400,12 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-foreground">Matière</label>
+                    <label
+                      htmlFor="summary-subject-field"
+                      className="text-xs font-medium text-foreground"
+                    >
+                      Matière
+                    </label>
                     {newSubject !== "Auto-détection selon le cours" && (
                       <button
                         type="button"
@@ -1697,6 +1433,8 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                     newSubject !== "Auto-détection selon le cours") ? (
                     <div className="flex items-center gap-1.5">
                       <Input
+                        id="summary-subject-field"
+                        name="summarySubject"
                         value={newSubject === "Auto-détection selon le cours" ? "" : newSubject}
                         onChange={(e) => setNewSubject(e.target.value)}
                         placeholder="Ex : Traumatologie, Hématologie…"
@@ -1717,6 +1455,8 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                     </div>
                   ) : (
                     <select
+                      id="summary-subject-field"
+                      name="summarySubject"
                       value={
                         SUBJECT_FILTERS.includes(newSubject)
                           ? newSubject
@@ -1821,6 +1561,9 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                           {String(idx + 1).padStart(2, "0")}
                         </span>
                         <input
+                          id={`summary-objective-${idx}`}
+                          name={`summaryObjective-${idx}`}
+                          aria-label={`Objectif pédagogique ${idx + 1}`}
                           type="text"
                           value={obj}
                           onChange={(e) => handleUpdateObjective(idx, e.target.value)}
@@ -1875,21 +1618,26 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                     : "Les objectifs essentiels de la matière seront générés automatiquement si la liste reste vide."}
                 </p>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-2 shrink-0">
                   <Button
                     type="button"
                     variant="ghost"
                     onClick={() => navigate("/summaries")}
                     disabled={isGenerating}
-                    className="h-10 rounded-xl text-xs"
+                    className="h-11 sm:h-10 rounded-xl text-xs"
                   >
                     Annuler
                   </Button>
                   <Button
                     type="button"
                     onClick={handleGenerateSummary}
-                    disabled={isGenerating || (!uploadedRawText.trim() && !newTitle.trim())}
-                    className="h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-5 text-xs font-semibold active:scale-[0.98]"
+                    disabled={
+                      isGenerating ||
+                      (!uploadedRawText.trim() &&
+                        !uploadedCourseFile &&
+                        !selectedLibraryCourseId)
+                    }
+                    className="flex-1 sm:flex-none w-full sm:w-auto h-11 sm:h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-5 text-xs font-semibold active:scale-[0.98]"
                   >
                     {isGenerating ? (
                       <>
@@ -1899,10 +1647,7 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
                         </span>
                       </>
                     ) : (
-                      <>
-                        <Sparkles className="h-4 w-4" />
-                        <span>Générer la synthèse</span>
-                      </>
+                      <span>Générer la synthèse</span>
                     )}
                   </Button>
                 </div>
@@ -1911,69 +1656,32 @@ Réponds UNIQUEMENT par un tableau JSON de chaînes de caractères :
           </>
         )}
 
-        {/* PROGRESSION EN DIRECT (100% HARMONISÉE AVEC LE THÈME STUDIO) */}
+        {/* STATUT DISCRET EN LIGNE (LA JAUGE FLOTTANTE GLOBALE PREND LE RELAIS SUR TOUT LE STUDIO) */}
         {isGenerating && (
-          <section className="rounded-2xl border border-primary/40 bg-card p-5 sm:p-6 space-y-4 shadow-sm">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    Étape {currentStepIndex} sur {totalStepsCount} · {elapsedSeconds}s
-                  </p>
-                  <h3 className="text-sm font-semibold text-foreground truncate">
-                    {progressLabel || "Rédaction en cours…"}
-                  </h3>
-                </div>
-              </div>
-              <span className="font-mono text-xs font-semibold text-primary tabular-nums">
-                {progressPercentage}%
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-card px-4 py-3 text-xs"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />
+              <span className="truncate font-medium text-foreground">
+                {progressLabel || "Rédaction en cours…"}
               </span>
             </div>
-
-            <div className="w-full h-2 rounded-full bg-muted overflow-hidden">
-              <div
-                className="h-full rounded-full bg-primary transition-[width] duration-500"
-                style={{ width: `${progressPercentage}%` }}
-              />
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="font-mono font-semibold text-primary tabular-nums">
+                {progressPercentage}% · {elapsedSeconds}s
+              </span>
+              <button
+                type="button"
+                onClick={() => abortControllerRef.current?.abort()}
+                className="font-medium text-muted-foreground hover:text-destructive transition-colors"
+              >
+                Annuler
+              </button>
             </div>
-
-            {selectedMode === "objectives_verbatim" && objectivesList.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                {objectivesList.map((obj, idx) => {
-                  const stepNum = idx + 1;
-                  const isDone = stepNum < currentStepIndex;
-                  const isCurrent = stepNum === currentStepIndex;
-                  return (
-                    <div
-                      key={idx}
-                      className={cn(
-                        "px-3 py-2 rounded-xl border text-xs flex items-center gap-2 transition-colors",
-                        isDone
-                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400 font-medium"
-                          : isCurrent
-                          ? "bg-primary/10 border-primary/40 text-foreground font-semibold"
-                          : "bg-background border-border/70 text-muted-foreground"
-                      )}
-                    >
-                      {isDone ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      ) : isCurrent ? (
-                        <Loader2 className="h-3.5 w-3.5 text-primary animate-spin shrink-0" />
-                      ) : (
-                        <span className="w-3.5 h-3.5 rounded-full border border-current shrink-0 inline-block opacity-50" />
-                      )}
-                      <span className="truncate">
-                        {stepNum}. {obj}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          </div>
         )}
       </div>
     </div>

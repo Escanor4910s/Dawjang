@@ -135,10 +135,12 @@ export default function ArvaSyntheseEditor({
 
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-semibold text-muted-foreground block mb-1">
+              <label htmlFor="arva-editor-synth-title" className="text-xs font-semibold text-muted-foreground block mb-1">
                 Titre de la synthèse ARVA :
               </label>
               <input
+                id="arva-editor-synth-title"
+                name="arvaSynthTitle"
                 type="text"
                 className="w-full p-3 bg-muted/30 border border-border rounded-xl text-base sm:text-lg font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 placeholder="Ex: Insuffisance Cardiaque Aiguë — Monographie ARVA"
@@ -149,10 +151,12 @@ export default function ArvaSyntheseEditor({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-muted-foreground block mb-1">
+              <label htmlFor="arva-editor-synth-objectives" className="text-xs font-semibold text-muted-foreground block mb-1">
                 Objectifs & thèmes cliniques (1 par ligne) :
               </label>
               <textarea
+                id="arva-editor-synth-objectives"
+                name="arvaSynthObjectives"
                 className="w-full p-3.5 bg-muted/30 border border-border rounded-xl h-36 font-sans text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-y leading-relaxed"
                 placeholder="1. Définir...&#10;2. Décrire...&#10;3. Identifier..."
                 value={objectives}

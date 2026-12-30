@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, Clock, Activity, Target, ShieldAlert, Award, Brain, Users } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -317,7 +317,7 @@ const DailyCase = () => {
                     const isSelected = answers[currentQuestionIndex] === option;
                     const isCorrect = option === dailyCase.questions[currentQuestionIndex].correctAnswer;
                     
-                    let btnClass = "w-full text-left p-5 rounded-2xl border-2 transition-all duration-300 font-medium text-lg ";
+                    let btnClass = "w-full text-left p-5 rounded-2xl border-2 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 font-medium text-lg ";
                     
                     if (!showExplanation) {
                       btnClass += "bg-[#FAFAF8] dark:bg-[#111] border-black/5 dark:border-white/5 hover:border-[#5B21B6]/50 hover:bg-[#5B21B6]/5";

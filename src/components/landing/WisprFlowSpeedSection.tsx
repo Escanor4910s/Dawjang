@@ -141,72 +141,22 @@ export const WisprFlowSpeedSection: React.FC = () => {
                 </span>
               </div>
 
-              <div className="w-full overflow-hidden py-2 sm:py-3">
-                {/* Desktop/Tablet SVG */}
-                <svg
-                  viewBox="0 0 920 68"
-                  className="hidden sm:block w-full h-[56px]"
-                  aria-hidden="true"
-                >
-                  <path
-                    id="dj-straight-path"
-                    d="M 0 38 H 2200"
-                    fill="none"
-                    stroke="rgba(250, 248, 236, 0.12)"
-                    strokeWidth="1"
-                  />
-                  <text
-                    fill="rgba(250, 248, 236, 0.45)"
-                    fontSize="15"
-                    fontWeight="500"
-                  >
-                    <textPath href="#dj-straight-path" startOffset="0%">
-                      Relire 90 pages à 1 h du matin · Surligner tout le chapitre sans hiérarchie · Oublier les seuils biologiques la veille du partiel · Relire 90 pages à 1 h du matin · Surligner tout le chapitre ·
-                      <animate
-                        attributeName="startOffset"
-                        from="0%"
-                        to="-45%"
-                        dur="38s"
-                        repeatCount="indefinite"
-                      />
-                    </textPath>
-                  </text>
-                </svg>
-
-                {/* Mobile SVG calibrated viewBox so text stays crisp 13.5px on 320px-375px phones */}
-                <svg
-                  viewBox="0 0 420 56"
-                  className="block sm:hidden w-full h-[46px]"
-                  aria-hidden="true"
-                >
-                  <path
-                    id="dj-straight-path-mob"
-                    d="M 0 32 H 1600"
-                    fill="none"
-                    stroke="rgba(250, 248, 236, 0.14)"
-                    strokeWidth="1"
-                  />
-                  <text
-                    fill="rgba(250, 248, 236, 0.5)"
-                    fontSize="14"
-                    fontWeight="500"
-                  >
-                    <textPath href="#dj-straight-path-mob" startOffset="0%">
-                      Relire 90 pages sans filtre · Surligner tout le cours · Oublier les seuils la veille · Relire 90 pages sans filtre ·
-                      <animate
-                        attributeName="startOffset"
-                        from="0%"
-                        to="-50%"
-                        dur="24s"
-                        repeatCount="indefinite"
-                      />
-                    </textPath>
-                  </text>
-                </svg>
+              <div className="dj-wispr-flow-mask py-2 sm:py-3" aria-hidden="true">
+                <div className="relative flex h-[46px] sm:h-[56px] items-center">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-2.5 h-px bg-[rgba(250,248,236,0.14)]" />
+                  <div className="dj-wispr-marquee-track pb-1">
+                    <span className="pr-3 text-[14px] sm:text-[15px] font-medium whitespace-nowrap text-[rgba(250,248,236,0.52)]">
+                      Relire 90 pages à 1 h du matin · Surligner tout le chapitre sans hiérarchie · Oublier les seuils biologiques la veille du partiel ·
+                    </span>
+                    <span className="pr-3 text-[14px] sm:text-[15px] font-medium whitespace-nowrap text-[rgba(250,248,236,0.52)]">
+                      Relire 90 pages à 1 h du matin · Surligner tout le chapitre sans hiérarchie · Oublier les seuils biologiques la veille du partiel ·
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Active DawJang Flow Track (Fast luminous S-curve <textPath>) */}
+            {/* Active DawJang Flow Track (1:1 undistorted 2-period S-curve animated on GPU via CSS) */}
             <div className="dj-wispr-track-card is-fast p-5 sm:p-7 flex flex-col justify-between gap-5 sm:gap-6">
               <div className="flex items-start sm:items-baseline justify-between gap-3">
                 <div className="min-w-0">
@@ -222,65 +172,53 @@ export const WisprFlowSpeedSection: React.FC = () => {
                 </span>
               </div>
 
-              <div className="w-full overflow-hidden py-1">
-                {/* Desktop/Tablet S-curve */}
+              <div className="dj-wispr-flow-mask py-1" aria-hidden="true">
+                {/* Desktop/Tablet 1:1 SVG (1920x68, 2 periods of 960px -> translate3d(-50%) loops seamlessly with 0% glyph distortion) */}
                 <svg
-                  viewBox="0 0 928 84"
-                  className="hidden sm:block w-full h-[68px]"
+                  width="1920"
+                  height="68"
+                  viewBox="0 0 1920 68"
+                  className="hidden sm:block dj-wispr-wave-track h-[68px] w-[1920px]"
                   aria-hidden="true"
                 >
                   <path
                     id="dj-scurve-path"
-                    d="M 0 68 C 216 68, 284 12, 466 12 C 648 12, 652 68, 928 68 C 1144 68, 1212 12, 1394 12 C 1576 12, 1580 68, 1856 68"
+                    d="M 0 56 C 220 56, 280 22, 480 22 C 680 22, 740 56, 960 56 C 1180 56, 1240 22, 1440 22 C 1640 22, 1700 56, 1920 56"
                     fill="none"
-                    stroke="rgba(140, 233, 190, 0.25)"
-                    strokeWidth="2"
+                    stroke="rgba(140, 233, 190, 0.28)"
+                    strokeWidth="1.75"
                   />
-                  <text
-                    fill="#FAF8EC"
-                    fontSize="15.5"
-                    fontWeight="600"
-                  >
+                  <text fill="#FAF8EC" fontSize="14.5" fontWeight="600" dy="-6">
                     <textPath href="#dj-scurve-path" startOffset="0%">
-                      Censure A-E · Groupage optique UCAD · Fiches par objectifs · Clonage du style d&apos;annales · Reprise ciblée FSRS-6 · Censure A-E · Groupage optique UCAD · Fiches par objectifs · Clonage du style d&apos;annales ·
-                      <animate
-                        attributeName="startOffset"
-                        from="0%"
-                        to="-50%"
-                        dur="15s"
-                        repeatCount="indefinite"
-                      />
+                      Censure A-E · Groupage optique UCAD · Fiches par objectifs · Clonage du style d&apos;annales · Reprise FSRS-6 ·
+                    </textPath>
+                    <textPath href="#dj-scurve-path" startOffset="50%">
+                      Censure A-E · Groupage optique UCAD · Fiches par objectifs · Clonage du style d&apos;annales · Reprise FSRS-6 ·
                     </textPath>
                   </text>
                 </svg>
 
-                {/* Mobile S-curve calibrated viewBox so text stays crisp 14px on phones */}
+                {/* Mobile 1:1 SVG (1120x58, 2 periods of 560px -> translate3d(-50%) loops seamlessly with 0% glyph distortion) */}
                 <svg
-                  viewBox="0 0 420 72"
-                  className="block sm:hidden w-full h-[58px]"
+                  width="1120"
+                  height="58"
+                  viewBox="0 0 1120 58"
+                  className="block sm:hidden dj-wispr-wave-track dj-wispr-wave-track--mob h-[58px] w-[1120px]"
                   aria-hidden="true"
                 >
                   <path
                     id="dj-scurve-path-mob"
-                    d="M 0 56 C 95 56, 130 12, 210 12 C 290 12, 315 56, 420 56 C 515 56, 550 12, 630 12 C 710 12, 735 56, 840 56"
+                    d="M 0 48 C 125 48, 165 20, 280 20 C 395 20, 435 48, 560 48 C 685 48, 725 20, 840 20 C 955 20, 995 48, 1120 48"
                     fill="none"
-                    stroke="rgba(140, 233, 190, 0.28)"
-                    strokeWidth="2"
+                    stroke="rgba(140, 233, 190, 0.3)"
+                    strokeWidth="1.75"
                   />
-                  <text
-                    fill="#FAF8EC"
-                    fontSize="14.5"
-                    fontWeight="600"
-                  >
+                  <text fill="#FAF8EC" fontSize="13.5" fontWeight="600" dy="-5">
                     <textPath href="#dj-scurve-path-mob" startOffset="0%">
-                      Censure A-E · Groupage UCAD · Fiches objectifs · Clonage annales · FSRS-6 · Censure A-E · Groupage UCAD ·
-                      <animate
-                        attributeName="startOffset"
-                        from="0%"
-                        to="-50%"
-                        dur="12s"
-                        repeatCount="indefinite"
-                      />
+                      Censure A-E · Groupage UCAD · Fiches objectifs · FSRS-6 ·
+                    </textPath>
+                    <textPath href="#dj-scurve-path-mob" startOffset="50%">
+                      Censure A-E · Groupage UCAD · Fiches objectifs · FSRS-6 ·
                     </textPath>
                   </text>
                 </svg>
@@ -331,7 +269,7 @@ export const WisprFlowSpeedSection: React.FC = () => {
                 className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
               >
                 {/* Left: Raw Source with automatic strikethrough of filler & highlight of medical core */}
-                <div className="lg:col-span-5 rounded-2xl border border-white/12 bg-white/[0.04] p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="lg:col-span-5 rounded-2xl border border-white/15 bg-white/[0.04] p-5 sm:p-6 flex flex-col justify-between gap-4">
                   <span className="font-mono-metric text-[12px] text-[#FAF8EC]/60">
                     {current.rawSourceTitle}
                   </span>

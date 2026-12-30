@@ -138,7 +138,7 @@ export function OnboardingChecklist({
                   </p>
                 </div>
               </div>
-              <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all shrink-0" />
+              <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-[transform,opacity] shrink-0" />
             </div>
           );
         })}

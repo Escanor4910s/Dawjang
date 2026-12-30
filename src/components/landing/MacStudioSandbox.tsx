@@ -463,7 +463,7 @@ export const MacStudioSandbox: React.FC = () => {
     <section
       id="studio-mac"
       ref={stageRef}
-      className="mx-auto max-w-6xl px-4 sm:px-8 pt-6 pb-24 sm:pb-32"
+      className="relative mx-auto max-w-6xl px-4 sm:px-8 pt-6 pb-24 sm:pb-32"
     >
       <div className="text-center max-w-2xl mx-auto mb-10">
         <h2 className="dj-display text-[36px] sm:text-[48px] leading-[1.06] text-[var(--dj-ink)] mb-3">
@@ -836,7 +836,7 @@ export const MacStudioSandbox: React.FC = () => {
                               </div>
                               <div className="h-1.5 w-full rounded-full bg-[var(--dj-surface-soft)] overflow-hidden">
                                 <div
-                                  className="h-full rounded-full bg-[var(--dj-brand)] transition-all duration-500"
+                                  className="h-full rounded-full bg-[var(--dj-brand)] transition-[width] duration-500"
                                   style={{ width: `${pct}%` }}
                                 />
                               </div>
@@ -919,7 +919,7 @@ export const MacStudioSandbox: React.FC = () => {
                                     [blk.clozeId]: !prev[blk.clozeId],
                                   }))
                                 }
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono-metric text-[12.5px] font-semibold border border-[var(--dj-brand)]/30 bg-[var(--dj-surface-sage)] text-[var(--dj-brand)] transition-all ${
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono-metric text-[12.5px] font-semibold border border-[var(--dj-brand)]/30 bg-[var(--dj-surface-sage)] text-[var(--dj-brand)] transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                                   isMasked ? "blur-[4px] select-none" : ""
                                 }`}
                               >

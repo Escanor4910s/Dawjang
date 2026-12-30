@@ -4,7 +4,7 @@
  * et fallback vectoriel navigateur immédiat (DawJang Press).
  */
 
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { saveAs } from "file-saver";
 import { supabase } from "@/integrations/supabase/client";
 import { printDawjangPdf } from "./dawjangPdfTemplate";

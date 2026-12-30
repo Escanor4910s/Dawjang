@@ -1,5 +1,5 @@
 // src/lib/prismeEngine.ts
-// Moteur Docimologique Universel DAWJANG / HIPPOCAMPUS (FMPOS Dakar x Harvard / Oxford)
+// Moteur Docimologique Universel DAWJANG (FMPOS Dakar x Harvard / Oxford)
 // Inclut l'auto-réparation (Self-Healing) des questions d'Association, Groupage, Jumelage, Censure, Élection et Compléments Multiples.
 
 export type AnswerLetter = "A" | "B" | "C" | "D" | "E";

@@ -55,7 +55,7 @@ describe("Sprint 3 — Refonte UI/UX Quiet Chrome & Divulgation Progressive", ()
     expect(src).not.toContain("Approche docimologique");
     expect(src).toContain("Entraînement");
     expect(src).toContain("Niveau Concours");
-    expect(src).toContain("Épreuve Faculté");
+    expect(src).not.toContain("Épreuve Faculté");
   });
 
   test("Divulgation progressive : Personnaliser (Formats & Annale) + onglet Rédiger dédié", () => {

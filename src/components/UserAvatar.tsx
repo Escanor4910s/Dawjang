@@ -53,6 +53,7 @@ export interface PlanBadgeInfo {
 const PUBLIC_LANDING_PATHS = [
   "/",
   "/tarifs",
+  "/refund",
   "/confidentialite",
   "/conditions",
 ];
@@ -503,6 +504,7 @@ export function UserAvatar({
 
     window.addEventListener("hippocampus-profile-updated", syncAll);
     window.addEventListener("hippocampus-stats-updated", syncAll);
+    window.addEventListener("hippocampus_plan_updated", syncAll);
     window.addEventListener("dawjang-auth-changed", syncAll);
     window.addEventListener("dawjang-xp-earned", pulseXp);
 
@@ -511,6 +513,7 @@ export function UserAvatar({
       subscription.unsubscribe();
       window.removeEventListener("hippocampus-profile-updated", syncAll);
       window.removeEventListener("hippocampus-stats-updated", syncAll);
+      window.removeEventListener("hippocampus_plan_updated", syncAll);
       window.removeEventListener("dawjang-auth-changed", syncAll);
       window.removeEventListener("dawjang-xp-earned", pulseXp);
     };
@@ -552,7 +555,7 @@ export function UserAvatar({
     return (
       <Link
         to="/auth"
-        className="inline-flex items-center gap-2 rounded-2xl border border-border/90 bg-card/90 hover:border-primary/50 hover:text-primary px-3.5 py-2 text-[12.5px] font-semibold text-foreground shadow-2xs transition-all"
+        className="inline-flex items-center gap-2 rounded-2xl border border-border/90 bg-card/90 hover:border-primary/50 hover:text-primary px-3.5 py-2 text-[12.5px] font-semibold text-foreground shadow-2xs transition-[color,background-color,border-color,box-shadow,transform,opacity]"
       >
         <LogIn className="h-3.5 w-3.5 text-primary" />
         <span>Se connecter</span>
@@ -585,7 +588,7 @@ export function UserAvatar({
         isCollapsedRail
           ? "h-10 w-10 rounded-full justify-center mx-auto hover:bg-foreground/[0.07] dark:hover:bg-white/[0.09]"
           : inHeader
-          ? "gap-2.5 rounded-2xl border border-border/80 bg-card/90 hover:border-foreground/30 px-2.5 py-1.5 shadow-2xs"
+          ? "gap-2 rounded-full sm:rounded-2xl border border-border/80 bg-card/90 hover:border-foreground/30 p-0.5 sm:px-2.5 sm:py-1.5 shadow-sm"
           : "gap-1.5 rounded-xl p-0.5"
       )}
     >
@@ -593,7 +596,7 @@ export function UserAvatar({
         className={cn(
           "relative flex shrink-0 items-center justify-center bg-foreground text-background font-semibold transition-transform duration-200 group-hover:scale-[1.03]",
           isCollapsedRail
-            ? "h-8 w-8 rounded-full text-[11px] ring-1 ring-foreground/12 dark:ring-white/15"
+            ? "h-8 w-8 rounded-full text-[11px] ring-1 ring-foreground/15 dark:ring-white/15"
             : "h-9 w-9 rounded-xl text-[12px] shadow-xs"
         )}
       >
@@ -616,7 +619,7 @@ export function UserAvatar({
           <>
             <span
               className={cn(
-                "absolute -top-1.5 -right-2 z-10 inline-flex items-center px-1.5 py-[1px] rounded-full border font-mono text-[8.5px] font-bold shadow-2xs transition-all duration-300",
+                "absolute -top-1.5 -right-2 z-10 inline-flex items-center px-1.5 py-[1px] rounded-full border font-mono text-[8.5px] font-bold shadow-2xs transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300",
                 justGainedXp
                   ? "bg-primary border-primary text-primary-foreground scale-110"
                   : "bg-secondary border-border text-foreground"
@@ -661,29 +664,32 @@ export function UserAvatar({
         "flex items-center",
         isCollapsedRail
           ? "flex-col-reverse gap-1 w-full items-center justify-center"
+          : inHeader ? "w-auto gap-1.5"
           : "justify-between w-full min-w-0 gap-1"
       )}
     >
       <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
         {isCollapsedRail ? (
-          <Tooltip open={menuOpen ? false : undefined}>
+          <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
                 {avatarTriggerButton}
               </DropdownMenuTrigger>
             </TooltipTrigger>
-            <TooltipContent
-              side="right"
-              sideOffset={12}
-              className={SIDEBAR_TOOLTIP_CLASS}
-            >
-              <div className="flex flex-col gap-0.5 leading-tight">
-                <span className="font-semibold">{profile.fullName}</span>
-                <span className="text-[11px] opacity-75">
-                  LV.{stats.level} · {planBadge.planName}
-                </span>
-              </div>
-            </TooltipContent>
+            {!menuOpen && (
+              <TooltipContent
+                side="right"
+                sideOffset={12}
+                className={SIDEBAR_TOOLTIP_CLASS}
+              >
+                <div className="flex flex-col gap-0.5 leading-tight">
+                  <span className="font-semibold">{profile.fullName}</span>
+                  <span className="text-[11px] opacity-75">
+                    LV.{stats.level} · {planBadge.planName}
+                  </span>
+                </div>
+              </TooltipContent>
+            )}
           </Tooltip>
         ) : (
           <DropdownMenuTrigger asChild>
@@ -695,7 +701,7 @@ export function UserAvatar({
           side={collapsed && !inHeader ? "right" : "bottom"}
           align={inHeader ? "end" : "start"}
           sideOffset={10}
-          className="w-68 rounded-2xl p-2 shadow-2xl border-border/90 bg-card/95 backdrop-blur-xl z-[80]"
+          className="w-72 rounded-2xl p-2 shadow-2xl border-border/90 bg-card/95 backdrop-blur-xl z-[80]"
         >
           <div className="rounded-xl bg-secondary/50 border border-border/70 p-3 mb-1.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -724,7 +730,7 @@ export function UserAvatar({
               </div>
               <div className="h-1.5 w-full rounded-full bg-background overflow-hidden">
                 <div
-                  className="h-full bg-primary rounded-full transition-all duration-300"
+                  className="h-full bg-primary rounded-full transition-[width] duration-300"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -761,7 +767,11 @@ export function UserAvatar({
             className="cursor-pointer rounded-lg text-[13px] py-2 gap-2.5"
           >
             <CreditCard className="h-4 w-4 text-primary" />
-            <span>Ma Souscription & Crédits ({stats.daysRemaining}j)</span>
+            <span>
+              {planBadge.tier !== "STD" && stats.daysRemaining > 0
+                ? `Mon abonnement (${stats.daysRemaining}j)`
+                : "Abonnement & Crédits"}
+            </span>
           </DropdownMenuItem>
 
           <DropdownMenuItem

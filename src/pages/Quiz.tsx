@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
-import { toast as sonnerToast } from "sonner";
+import { toast as sonnerToast } from "@/components/ui/sonner";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import AskMor from "./AskMor";
@@ -238,17 +238,9 @@ const Quiz = () => {
     });
     
     if (isCorrect) {
-      uiAudio.playSuccessChime();
       setStreak(prev => prev + 1);
-      sonnerToast.success("Réponse exacte", {
-        description: "Raisonnement clinique validé.",
-      });
     } else {
-      uiAudio.playError();
       setStreak(0);
-      sonnerToast.error("Réponse incorrecte", {
-        description: "Consultez la correction détaillée ci-dessous.",
-      });
     }
   };
 
@@ -392,10 +384,10 @@ const Quiz = () => {
             </div>
             <ShareResults score={correct} total={total} title={course.title} />
             <div className="grid sm:grid-cols-2 gap-4 mt-12">
-              <Button onClick={() => window.location.reload()} className="h-14 rounded-full bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 text-[#111111] dark:text-white font-bold uppercase tracking-widest text-xs hover:bg-[#FAFAF8] dark:hover:bg-[#0E0E0C] transition-all">
+              <Button onClick={() => window.location.reload()} className="h-14 rounded-full bg-white dark:bg-[#161614] border border-black/10 dark:border-white/10 text-[#111111] dark:text-white font-bold uppercase tracking-widest text-xs hover:bg-[#FAFAF8] dark:hover:bg-[#0E0E0C] transition-colors">
                 Refaire l'Épreuve
               </Button>
-              <Button onClick={() => navigate("/dashboard")} className="h-12 rounded-xl bg-foreground text-background font-semibold text-sm hover:opacity-90 transition-all">
+              <Button onClick={() => navigate("/dashboard")} className="h-12 rounded-xl bg-foreground text-background font-semibold text-sm hover:opacity-90 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
                 Retour au tableau de bord
               </Button>
             </div>
@@ -538,7 +530,7 @@ const Quiz = () => {
                       setCurrentIndex(qIdx);
                       setShowExplanation(Boolean(selectedAnswers[qIdx] && selectedAnswers[qIdx].length > 0));
                     }}
-                    className={`w-9 h-9 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center relative border ${pillClass}`}
+                    className={`w-9 h-9 rounded-xl text-xs font-extrabold transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-center justify-center relative border ${pillClass}`}
                     title={
                       isAnswered
                         ? isExact
@@ -611,7 +603,7 @@ const Quiz = () => {
                         key={index}
                         whileTap={{ scale: 0.95 }}
                         onClick={() => handleAnswerSelect(index)}
-                        className={`h-16 flex-1 min-w-[60px] rounded-2xl border-[1.5px] font-bold text-xl transition-all duration-300 outline-none ${choiceStyle}`}
+                        className={`h-16 flex-1 min-w-[60px] rounded-2xl border-[1.5px] font-bold text-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 outline-none ${choiceStyle}`}
                       >
                         {letter}
                       </motion.button>
@@ -649,9 +641,9 @@ const Quiz = () => {
                         key={index}
                         whileTap={{ scale: 0.98 }}
                         onClick={() => handleAnswerSelect(index)}
-                        className={`w-full text-left p-6 rounded-2xl border-[1.5px] transition-all duration-300 flex items-start gap-6 outline-none shadow-sm hover:shadow-md ${choiceStyle}`}
+                        className={`w-full text-left p-6 rounded-2xl border-[1.5px] transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 flex items-start gap-6 outline-none shadow-sm hover:shadow-md ${choiceStyle}`}
                     >
-                        <div className={`h-10 w-10 shrink-0 rounded-xl border-[1.5px] flex items-center justify-center text-xl font-bold transition-all duration-300 mt-0.5 ${letterStyle}`}>
+                        <div className={`h-10 w-10 shrink-0 rounded-xl border-[1.5px] flex items-center justify-center text-xl font-bold transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 mt-0.5 ${letterStyle}`}>
                         {String.fromCharCode(65 + index)}
                         </div>
                         <span className="text-lg font-medium leading-relaxed pt-1 flex-1">

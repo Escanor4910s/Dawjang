@@ -74,7 +74,7 @@ export const DragonCompanionMedallion: React.FC<DragonCompanionMedallionProps> =
   const viewBox = size === "sm" ? 36 : 42;
   const center = viewBox / 2;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - Math.max(0.05, clampedPct / 100));
+  const dashOffset = circumference * (1 - clampedPct / 100);
 
   return (
     <motion.button
@@ -117,17 +117,18 @@ export const DragonCompanionMedallion: React.FC<DragonCompanionMedallionProps> =
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
           style={{
-            transition: "stroke-dashoffset 700ms cubic-bezier(0.22,1,0.36,1) 520ms",
+            transition: "stroke-dashoffset 450ms cubic-bezier(0.22,1,0.36,1)",
             filter: absorbPulse ? "drop-shadow(0 0 4px hsl(var(--primary)))" : undefined,
           }}
         />
       </svg>
 
-      {/* Dragon vivant au centre */}
+      {/* Dragon micro-statique au centre (0 instance WASM dans une pastille 24-28 px) */}
       <DawJangDragonMascot
         level={level}
         mood={resolvedMood}
         size="xs"
+        renderMode="micro"
         className={size === "sm" ? "h-6 w-6" : "h-7 w-7"}
       />
 

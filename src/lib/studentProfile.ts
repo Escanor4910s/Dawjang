@@ -44,7 +44,7 @@ export const SENEGAL_UNIVERSITIES: string[] = [
 ];
 
 export const DEFAULT_STUDENT_PROFILE: StudentProfileSN = {
-  fullName: "Étudiant Hippocampus",
+  fullName: "Étudiant DawJang",
   email: "",
   phone: "",
   studyLevel: "Licence 3",
@@ -94,6 +94,12 @@ export function getSavedStudentProfile(): StudentProfileSN {
       const parsed = JSON.parse(raw);
       if (parsed.studyLevel) {
         parsed.studyLevel = formatFullStudyLevel(parsed.studyLevel);
+      }
+      if (
+        typeof parsed.fullName === "string" &&
+        /^étudiant\s+hipp?ocampus$/i.test(parsed.fullName.trim())
+      ) {
+        parsed.fullName = DEFAULT_STUDENT_PROFILE.fullName;
       }
       return {
         ...DEFAULT_STUDENT_PROFILE,

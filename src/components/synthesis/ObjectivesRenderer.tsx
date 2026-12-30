@@ -6,6 +6,24 @@ import {
   Stethoscope,
 } from "lucide-react";
 import { sanitizeAndFormatForDawJang } from "@/lib/coPilotSummaryEngine";
+import { isRemV2UniversalMarkdown } from "@/lib/summaryCompilerClient";
+import {
+  repairInlineAsterisksOnLine,
+  stripSlideAndPageMarkers,
+} from "@/lib/summaryScopeAndSanitizer";
+
+export type HighlightSwatchColor = "amber" | "emerald" | "rose" | "sky";
+
+export const HIGHLIGHT_MARK_CLASSES: Record<HighlightSwatchColor, string> = {
+  amber:
+    "bg-amber-200/85 dark:bg-amber-500/30 text-amber-950 dark:text-amber-100 px-1 py-0.5 rounded-[4px] box-decoration-clone",
+  emerald:
+    "bg-emerald-200/80 dark:bg-emerald-500/30 text-emerald-950 dark:text-emerald-100 px-1 py-0.5 rounded-[4px] box-decoration-clone",
+  rose:
+    "bg-rose-200/80 dark:bg-rose-500/30 text-rose-950 dark:text-rose-100 px-1 py-0.5 rounded-[4px] box-decoration-clone",
+  sky:
+    "bg-sky-200/80 dark:bg-sky-500/30 text-sky-950 dark:text-sky-100 px-1 py-0.5 rounded-[4px] box-decoration-clone",
+};
 
 export interface ObjectivesRendererProps {
   markdown: string;
@@ -37,8 +55,11 @@ export interface ExtractedSyntheseMeta {
 export function extractAndNormalizeSyntheseMarkdown(raw: string): ExtractedSyntheseMeta {
   if (!raw) return { cleanedMarkdown: "" };
 
-  const normalizedWithMeta = normalizeArgonAndObjectivesMarkdown(raw);
-  const rawLines = normalizedWithMeta.split("\n");
+  // Bypass intégral des anciens sanitizers pour les synthèses rem-v2-universal
+  const sourceText = isRemV2UniversalMarkdown(raw)
+    ? raw
+    : normalizeArgonAndObjectivesMarkdown(raw);
+  const rawLines = sourceText.split("\n");
   let kicker: string | undefined;
   let title: string | undefined;
   let subtitle: string | undefined;
@@ -46,6 +67,9 @@ export function extractAndNormalizeSyntheseMarkdown(raw: string): ExtractedSynth
 
   for (const line of rawLines) {
     const t = line.trim();
+    if (t.startsWith("@SYNTHESE_META_SCHEMA:")) {
+      continue;
+    }
     if (t.startsWith("@SYNTHESE_META_KICKER:")) {
       kicker = t.replace("@SYNTHESE_META_KICKER:", "").trim();
       continue;
@@ -56,6 +80,9 @@ export function extractAndNormalizeSyntheseMarkdown(raw: string): ExtractedSynth
     }
     if (t.startsWith("@SYNTHESE_META_SUBTITLE:")) {
       subtitle = t.replace("@SYNTHESE_META_SUBTITLE:", "").trim();
+      continue;
+    }
+    if (t.startsWith("@SYNTHESE_META_")) {
       continue;
     }
     // Pour ReactMarkdown uniquement, convertir `  ◦ ` en `- ◦ ` afin que `li` le détecte comme sous-puce de niveau 2
@@ -88,7 +115,9 @@ export function normalizeArgonAndObjectivesMarkdown(raw: string): string {
     }
   }
 
-  let cleaned = sanitizeAndFormatForDawJang(contentInputLines.join("\n"));
+  let cleaned = sanitizeAndFormatForDawJang(
+    stripSlideAndPageMarkers(contentInputLines.join("\n"))
+  );
 
   const lines = cleaned.split("\n");
   const normalizedLines: string[] = [...metaHeaderLines];
@@ -102,6 +131,14 @@ export function normalizeArgonAndObjectivesMarkdown(raw: string): string {
     const lower = trimmed.toLowerCase();
 
     if (trimmed.startsWith("@SYNTHESE_META_")) {
+      continue;
+    }
+
+    // Ignorer toute ligne de tirets horizontale ou mention "Page N" / "Diapositive N" résiduelle
+    if (
+      /^(?:-{2,}|\*{3,}|_{3,}|—{2,}|–{2,})$/.test(trimmed) ||
+      /^(?:#{1,6}\s*)?(?:page|diapositive|diapo|slide)s?\s*\d+(?:\s*(?:\/|sur)\s*\d+)?$/i.test(trimmed)
+    ) {
       continue;
     }
 
@@ -137,11 +174,15 @@ export function normalizeArgonAndObjectivesMarkdown(raw: string): string {
       continue;
     }
 
-    // -- Sous-titre --
-    const subMatch = trimmed.match(/^--\s*(.+?)\s*--$/);
+    // -- Sous-titre -- (hors tout marqueur Page / Diapositive)
+    const subMatch = trimmed.match(/^--+\s*([^-\n|][^\n|]{1,110}?)\s*--+$/);
     if (subMatch) {
+      const subTitle = subMatch[1].trim();
+      if (/^(?:page|diapositive|diapo|slide)\s*\d+$/i.test(subTitle)) {
+        continue;
+      }
       normalizedLines.push("");
-      normalizedLines.push(`### ${subMatch[1].trim()}`);
+      normalizedLines.push(`### ${subTitle}`);
       normalizedLines.push("");
       continue;
     }
@@ -236,38 +277,121 @@ export function normalizeArgonAndObjectivesMarkdown(raw: string): string {
     normalizedLines.push(line.replace(/\[SUB\]\s*/g, ""));
   }
 
-  cleaned = normalizedLines.join("\n");
+  cleaned = normalizedLines
+    .map((line) => (/^\s*\|\s*[:\-| ]+\|\s*$/.test(line) ? line : repairInlineAsterisksOnLine(line)))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
 
-  return cleaned
-    .replace(/([^\s*])\*{2,}(?=\s*(\n|$))/g, "$1")
-    .replace(/\*{2,}(?=\s*(\n|$))/g, "")
-    .trim();
+  return cleaned.trim();
 }
 
 /**
- * Transforme les séquences ==texte surligné== en éléments <mark> visuels
+ * Transforme les séquences `==texte==` et `==[amber|emerald|rose|sky]texte==` en éléments `<mark>`
+ * même lorsque le surlignage traverse du gras `**...**` ou de l'italique `*...*` (zéro fuite `==` ni `**`).
  */
 function renderInlineHighlights(children: React.ReactNode): React.ReactNode {
-  return React.Children.map(children, (child) => {
-    if (typeof child !== "string") return child;
-    if (!child.includes("==")) return child;
+  const state: { activeColor: HighlightSwatchColor | null; keySeq: number } = {
+    activeColor: null,
+    keySeq: 0,
+  };
 
-    const parts = child.split(/(==[^=\n]+==)/g);
-    return parts.map((part, idx) => {
-      if (part.startsWith("==") && part.endsWith("==") && part.length > 4) {
-        const inner = part.slice(2, -2);
+  const transformNode = (node: React.ReactNode): React.ReactNode => {
+    if (node === null || node === undefined || typeof node === "boolean") return node;
+
+    if (Array.isArray(node)) {
+      return node.map((child, idx) => (
+        <React.Fragment key={`hl-arr-${idx}`}>{transformNode(child)}</React.Fragment>
+      ));
+    }
+
+    if (typeof node === "number") {
+      const str = String(node);
+      if (state.activeColor) {
+        const c = state.activeColor;
         return (
           <mark
-            key={idx}
-            className="bg-amber-200/85 dark:bg-amber-500/30 text-amber-950 dark:text-amber-100 px-1.5 py-0.5 rounded-sm font-semibold"
+            key={`hl-n-${state.keySeq++}`}
+            data-hl-color={c}
+            className={HIGHLIGHT_MARK_CLASSES[c]}
           >
-            {inner}
+            {str}
           </mark>
         );
       }
-      return part;
-    });
-  });
+      return node;
+    }
+
+    if (typeof node === "string") {
+      if (!node.includes("==") && !state.activeColor) return node;
+
+      const tokenRegex = /(==(?:\[(amber|emerald|rose|sky)\])?)/gi;
+      const out: React.ReactNode[] = [];
+      let lastIdx = 0;
+      let match: RegExpExecArray | null;
+
+      while ((match = tokenRegex.exec(node)) !== null) {
+        if (match.index > lastIdx) {
+          const textChunk = node.slice(lastIdx, match.index);
+          if (state.activeColor) {
+            const c = state.activeColor;
+            out.push(
+              <mark
+                key={`hl-s-${state.keySeq++}`}
+                data-hl-color={c}
+                className={HIGHLIGHT_MARK_CLASSES[c]}
+              >
+                {textChunk}
+              </mark>
+            );
+          } else {
+            out.push(textChunk);
+          }
+        }
+
+        const explicitColor = match[2]?.toLowerCase() as HighlightSwatchColor | undefined;
+        if (explicitColor) {
+          state.activeColor = explicitColor;
+        } else if (state.activeColor) {
+          state.activeColor = null;
+        } else {
+          state.activeColor = "amber";
+        }
+
+        lastIdx = tokenRegex.lastIndex;
+      }
+
+      if (lastIdx < node.length) {
+        const tail = node.slice(lastIdx);
+        if (state.activeColor) {
+          const c = state.activeColor;
+          out.push(
+            <mark
+              key={`hl-t-${state.keySeq++}`}
+              data-hl-color={c}
+              className={HIGHLIGHT_MARK_CLASSES[c]}
+            >
+              {tail}
+            </mark>
+          );
+        } else {
+          out.push(tail);
+        }
+      }
+
+      return out.length === 1 ? out[0] : out;
+    }
+
+    if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+      if (node.props && node.props.children !== undefined) {
+        return React.cloneElement(node, {}, transformNode(node.props.children));
+      }
+      return node;
+    }
+
+    return node;
+  };
+
+  return transformNode(children);
 }
 
 /**
@@ -294,14 +418,19 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
   );
 
   const components: Components = {
+    hr: () => null,
+
     h1: ({ children, ...props }) => {
       const rawText = extractTextFromReactNode(children).trim();
 
-      // Bannières PARTIE I, PARTIE II, PARTIE III, PARTIE IV ou VOLET 1 / 2
+      // Bannières PARTIE I, PARTIE II, PARTIE III, PARTIE IV ou VOLET 1 / 2 — séparateur architectural sobre
       if (/^(?:PARTIE\s*(?:I{1,3}V?|[1-4])|VOLET\s*[12])\b/i.test(rawText)) {
         return (
-          <div className="my-7 bg-foreground text-background px-4 py-2.5 rounded-lg">
-            <h1 className="text-[13px] sm:text-[14px] font-sans font-bold uppercase tracking-[0.04em] text-background leading-snug m-0">
+          <div
+            data-summary-block="partie-banner"
+            className="mt-11 mb-6 border-b border-border pb-3"
+          >
+            <h1 className="m-0 font-display text-[18px] sm:text-[20px] font-bold tracking-tight text-foreground leading-snug [text-wrap:balance]">
               {rawText}
             </h1>
           </div>
@@ -310,10 +439,10 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
 
       return (
         <h1
-          className="text-xl sm:text-2xl font-serif font-semibold text-foreground border-b border-border pb-3 mb-5 tracking-tight"
+          className="text-xl sm:text-2xl font-display font-bold text-foreground border-b border-border pb-3 mb-5 tracking-tight [text-wrap:balance]"
           {...props}
         >
-          {children}
+          {renderInlineHighlights(children)}
         </h1>
       );
     },
@@ -325,20 +454,20 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
       return (
         <h2
           id={headingId}
-          className="scroll-mt-24 text-[17px] sm:text-[19px] font-serif font-semibold text-primary border-b border-border/80 pb-2 mt-8 mb-3 tracking-tight leading-snug"
+          className="scroll-mt-24 text-[19px] sm:text-[21px] font-display font-bold text-primary border-b border-border pb-2.5 mt-10 first:mt-2 mb-4 tracking-tight leading-snug [text-wrap:balance]"
           {...props}
         >
-          {children}
+          {renderInlineHighlights(children)}
         </h2>
       );
     },
 
     h3: ({ children, ...props }) => (
       <h3
-        className="text-[15px] sm:text-[16px] font-sans font-semibold text-foreground mt-5 mb-2 tracking-tight"
+        className="text-[16px] sm:text-[17px] font-display font-semibold text-teal-800 dark:text-teal-300 mt-7 mb-2.5 pl-3 sm:pl-5 tracking-tight leading-snug [text-wrap:balance]"
         {...props}
       >
-        {children}
+        {renderInlineHighlights(children)}
       </h3>
     ),
 
@@ -351,36 +480,45 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
         /^[*•-]?\s*Probabilit[ée]\s+de\s+sortie\s*:/i.test(rawText)
       ) {
         return (
-          <p className="text-[13px] font-sans font-semibold text-rose-700 dark:text-rose-400 mt-0.5 mb-3 leading-snug">
+          <p
+            data-summary-block="probabilite"
+            className="text-[13px] font-sans font-semibold text-rose-700 dark:text-rose-400 mt-0.5 mb-3 leading-snug"
+          >
             {rawText.startsWith("★") ? rawText : `★ ${rawText}`}
           </p>
         );
       }
 
-      // Cartouche [ RAPPEL CLINIQUE ]
+      // Cartouche [ RAPPEL CLINIQUE ] — sobre 1px (zéro barre latérale AI-slop)
       if (
         /^\[?\s*(?:RAPPEL\s+CLINIQUE|RAPPEL\s+S[ÉE]MIOLOGIQUE|RAPPEL\s+PHYSIOPATHOLOGIQUE|NOTE\s+CLINIQUE)\b/i.test(
           rawText
         )
       ) {
         return (
-          <div className="bg-rose-50/75 dark:bg-rose-950/30 border border-rose-200/90 dark:border-rose-900/60 border-l-[3px] border-l-rose-600 dark:border-l-rose-400 rounded-xl p-3.5 my-4 text-foreground flex items-start gap-2.5">
-            <Stethoscope className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-1" />
-            <div className="flex-1 text-[0.95em] leading-relaxed">
+          <div
+            data-summary-block="rappel-box"
+            className="bg-rose-500/[0.04] border border-rose-500/25 rounded-xl px-4 py-3.5 my-5 text-foreground flex items-start gap-2.5"
+          >
+            <Stethoscope className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0 mt-1" />
+            <div data-summary-box-body="true" className="flex-1 text-[15px] leading-[1.75]">
               {renderInlineHighlights(children)}
             </div>
           </div>
         );
       }
 
-      // Cartouche [ RÈGLE D'OR ]
+      // Cartouche [ RÈGLE D'OR ] — carte parchemin académique sobre (zéro vert AI-slop)
       if (
         /^\[?\s*(?:CONSEIL STRAT[ÉE]GIQUE|R[ÈE]GLE D'OR|RENDEMENT\s*EXAMEN)/i.test(rawText)
       ) {
         return (
-          <div className="bg-emerald-50/75 dark:bg-emerald-950/30 border border-emerald-200/90 dark:border-emerald-900/60 border-l-[3px] border-l-emerald-600 dark:border-l-emerald-400 rounded-xl p-3.5 my-4 text-foreground flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-1" />
-            <div className="flex-1 text-[0.95em] leading-relaxed font-medium">
+          <div
+            data-summary-block="regle-box"
+            className="bg-secondary/45 border border-border rounded-xl px-4 py-3.5 my-5 text-foreground flex items-start gap-2.5"
+          >
+            <CheckCircle2 className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0 mt-1" />
+            <div data-summary-box-body="true" className="flex-1 text-[15px] leading-[1.75] font-medium">
               {renderInlineHighlights(children)}
             </div>
           </div>
@@ -388,21 +526,21 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
       }
 
       return (
-        <p className="mb-3 text-foreground/90 leading-[1.72] text-[0.95em]">
+        <p className="mb-3.5 pl-3 sm:pl-5 max-w-[68ch] text-foreground/90 leading-[1.82] text-[15.5px]">
           {renderInlineHighlights(children)}
         </p>
       );
     },
 
     ul: ({ children, ...props }) => (
-      <ul className="list-none ml-0.5 mb-4 space-y-1.5 text-[0.95em]" {...props}>
+      <ul className="list-none pl-4 sm:pl-7 mb-4 space-y-2 text-[15px]" {...props}>
         {children}
       </ul>
     ),
 
     ol: ({ children, ...props }) => (
       <ol
-        className="list-decimal list-outside ml-6 mb-4 space-y-1.5 text-[0.95em] text-foreground/90 marker:font-semibold marker:text-foreground"
+        className="list-decimal list-outside ml-8 sm:ml-11 mb-4 space-y-2 text-[15px] text-foreground/90 marker:font-semibold marker:text-foreground"
         {...props}
       >
         {children}
@@ -428,9 +566,13 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
 
       if (isSubBullet) {
         return (
-          <li className="flex items-start leading-[1.68] text-foreground/90 pl-7 py-0.5">
-            <span className="inline-block w-1.5 h-1.5 rounded-full border border-muted-foreground bg-transparent mr-2.5 mt-2 shrink-0" />
-            <div className="flex-1 min-w-0">
+          <li data-sub-bullet="true" className="flex items-start leading-[1.7] text-foreground/90 pl-7 py-0.5">
+            <span
+              data-bullet-dot="true"
+              contentEditable={false}
+              className="inline-block w-1.5 h-1.5 rounded-full border border-muted-foreground bg-transparent mr-2.5 mt-2 shrink-0 select-none"
+            />
+            <div data-li-body="true" className="flex-1 min-w-0">
               {renderInlineHighlights(cleanedChildren)}
             </div>
           </li>
@@ -438,9 +580,13 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
       }
 
       return (
-        <li className="flex items-start leading-[1.68] text-foreground/90 pl-1 py-0.5">
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-primary/80 mr-2.5 mt-2 shrink-0" />
-          <div className="flex-1 min-w-0">
+        <li className="flex items-start leading-[1.7] text-foreground/90 pl-1 py-0.5">
+          <span
+            data-bullet-dot="true"
+            contentEditable={false}
+            className="inline-block w-1.5 h-1.5 rounded-full bg-primary/80 mr-2.5 mt-2 shrink-0 select-none"
+          />
+          <div data-li-body="true" className="flex-1 min-w-0">
             {renderInlineHighlights(cleanedChildren)}
           </div>
         </li>
@@ -448,7 +594,7 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
     },
 
     strong: ({ children, ...props }) => (
-      <strong className="font-semibold text-foreground" {...props}>
+      <strong className="font-bold text-foreground" {...props}>
         {children}
       </strong>
     ),
@@ -472,7 +618,7 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
         className="px-3.5 py-2.5 font-semibold text-foreground border-r border-border/70 last:border-r-0 text-[12px] text-left align-top leading-snug"
         {...props}
       >
-        {children}
+        {renderInlineHighlights(children)}
       </th>
     ),
 
@@ -523,26 +669,32 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
 
       if (isStepBox) {
         return (
-          <div className="bg-emerald-50/75 dark:bg-emerald-950/30 border border-emerald-200/90 dark:border-emerald-900/60 border-l-[3px] border-l-emerald-600 dark:border-l-emerald-400 rounded-xl px-4 py-3.5 my-4 text-[0.94em] text-foreground leading-relaxed [&_p]:mb-1.5 [&_p:last-child]:mb-0 [&_p:first-child_strong:first-child]:text-emerald-800 dark:[&_p:first-child_strong:first-child]:text-emerald-300">
-            {cleanTagInChildren(children)}
+          <div
+            data-summary-block="step-box"
+            className="bg-secondary/40 border border-border rounded-xl px-5 py-4 my-5 text-[14.5px] text-foreground leading-[1.74] [&_p]:mb-2 [&_p:last-child]:mb-0 [&_p:first-child_strong:first-child]:text-teal-800 dark:[&_p:first-child_strong:first-child]:text-teal-300"
+          >
+            {renderInlineHighlights(cleanTagInChildren(children))}
           </div>
         );
       }
 
       if (isTrapBox) {
         return (
-          <div className="bg-rose-50/75 dark:bg-rose-950/30 border border-rose-200/90 dark:border-rose-900/60 border-l-[3px] border-l-rose-600 dark:border-l-rose-400 rounded-xl px-4 py-3.5 my-4 text-[0.94em] text-foreground leading-relaxed [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-            {cleanTagInChildren(children)}
+          <div
+            data-summary-block="trap-box"
+            className="bg-rose-500/[0.04] border border-rose-500/25 rounded-xl px-5 py-4 my-5 text-[14.5px] text-foreground leading-[1.74] [&_p]:mb-2 [&_p:last-child]:mb-0"
+          >
+            {renderInlineHighlights(cleanTagInChildren(children))}
           </div>
         );
       }
 
       return (
         <blockquote
-          className="border-l-[3px] border-primary/70 bg-muted/40 px-4 py-3 my-4 rounded-r-xl text-[0.95em] text-foreground/90"
+          className="border border-border bg-secondary/35 px-5 py-3.5 my-5 rounded-xl text-[14.5px] text-foreground/90 leading-[1.74]"
           {...props}
         >
-          {children}
+          {renderInlineHighlights(children)}
         </blockquote>
       );
     },
@@ -551,14 +703,9 @@ export const ObjectivesRenderer: React.FC<ObjectivesRendererProps> = ({
   return (
     <div className={`objectives-verbatim-prose font-sans ${className}`}>
       {(kicker || title || subtitle) && (
-        <div className="mb-6 pb-4 border-b border-border">
-          {kicker && (
-            <div className="text-xs font-semibold text-primary mb-1.5">
-              {kicker}
-            </div>
-          )}
+        <div data-summary-meta-banner="true" contentEditable={false} className="mb-6 pb-4 border-b border-border">
           {title && (
-            <h1 className="text-xl sm:text-2xl font-serif font-semibold text-foreground leading-tight mb-1.5">
+            <h1 className="text-xl sm:text-2xl font-display font-semibold text-foreground leading-tight mb-1.5">
               {title}
             </h1>
           )}

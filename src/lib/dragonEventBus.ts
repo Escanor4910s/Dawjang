@@ -3,6 +3,12 @@
 
 import type { DragonSoundCue } from "@/lib/dragonAudio";
 import { getDragonPreferences } from "@/lib/dragonPreferences";
+import {
+  DRAGON_STAGE_THRESHOLDS,
+  resolveDragonAscension,
+  resolveDragonStage,
+  type DragonStageNumber,
+} from "@/gamification/tokens";
 
 export type DragonTier = 1 | 2 | 3;
 
@@ -41,34 +47,14 @@ export type DragonPresentationMode =
   | "celebration"
   | "micro";
 
-export type DragonStageNumber = 1 | 2 | 3 | 4 | 5;
+export type { DragonStageNumber };
 
 /**
- * Courbe d'évolution visuelle recalibrée (niveaux 1 / 3 / 7 / 12 / 18) :
- * - Dissocie l'évolution vivante du Dragon des 30 grades académiques honorifiques.
- * - Offre la première métamorphose dès la première semaine active (LV.3 = 800 XP).
+ * Courbe d'évolution visuelle recalibrée (niveaux 1 / 3 / 7 / 12 / 18) — source unique dans tokens.ts.
  */
-export const DRAGON_STAGE_LEVEL_THRESHOLDS: readonly [number, number, number, number, number] = [
-  1, 3, 7, 12, 18,
-];
-
-export function resolveDragonStageNumber(level: number): DragonStageNumber {
-  const safe = Math.max(1, Math.floor(Number(level) || 1));
-  if (safe >= 18) return 5;
-  if (safe >= 12) return 4;
-  if (safe >= 7) return 3;
-  if (safe >= 3) return 2;
-  return 1;
-}
-
-/**
- * Évolution infinie : passé le stade 5 (niveau 18), un nouveau rang d'Ascension s'ouvre tous les
- * 6 niveaux, sans plafond. Chaque rang ajoute une gemme en orbite autour du dragon.
- */
-export function resolveDragonAscension(level: number): number {
-  const safe = Math.max(1, Math.floor(Number(level) || 1));
-  return safe >= 18 ? Math.floor((safe - 18) / 6) + 1 : 0;
-}
+export const DRAGON_STAGE_LEVEL_THRESHOLDS = DRAGON_STAGE_THRESHOLDS;
+export const resolveDragonStageNumber = resolveDragonStage;
+export { resolveDragonAscension };
 
 /** Normalise une humeur V1 ou V2 vers les 10 stances canoniques de DragonStateV2 */
 export function normalizeDragonStance(mood: DragonMood): Exclude<DragonStance, "trumpetFanfare"> {

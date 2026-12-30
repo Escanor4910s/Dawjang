@@ -1,23 +1,82 @@
 export type QuestionArchetype =
-  | 'election'
-  | 'censure'
-  | 'complement_multiple'
-  | 'groupage'
-  | 'jumelage'
-  | 'association'
-  | 'cas_clinique'
-  | 'election_censure'; // alias historique conservé uniquement pour lecture rétrocompatible
+  | "election"
+  | "censure"
+  | "complement_multiple"
+  | "groupage"
+  | "jumelage"
+  | "association"
+  | "cas_clinique"
+  | "cas_applique"
+  | "election_censure"; // alias historique conservé pour lecture rétrocompatible
 
-export type CognitiveTier = 'ancrage' | 'mecanismes' | 'discernement';
+export type QcmModeV2 = "entrainement" | "concours";
 
-export type OptionLetter = 'A' | 'B' | 'C' | 'D' | 'E';
+export type CognitiveTier = "ancrage" | "mecanismes" | "discernement";
+
+export type OptionLetter = "A" | "B" | "C" | "D" | "E";
 
 export type SubjectFamily =
-  | 'clinique'
-  | 'biologie_fondamentale'
-  | 'morphologie_anatomie'
-  | 'pharmacologie_toxicologie'
-  | 'sante_publique';
+  | "universal"
+  | "clinique"
+  | "biologie_fondamentale"
+  | "morphologie_anatomie"
+  | "pharmacologie_toxicologie"
+  | "sante_publique"
+  | "droit_gouvernance"
+  | "sciences_ingenierie"
+  | "economie_gestion"
+  | "lettres_sciences_humaines";
+
+export type AtomRole =
+  | "definition_seuil"
+  | "mecanisme_causal"
+  | "differentiel_comparaison"
+  | "exception_piege"
+  | "procedure_decision"
+  | "classification_association";
+
+export type CognitiveAngle =
+  | "seuil_borne"
+  | "causalite_mecanisme"
+  | "differentiel_piege"
+  | "exception_limite"
+  | "application_situation"
+  | "synthese_croisee";
+
+export interface DomainProfileV2 {
+  adapterId:
+    | "universal"
+    | "health_sciences"
+    | "law_governance"
+    | "stem_quantitative"
+    | "economics_management"
+    | "humanities_social";
+  disciplineLabel: string;
+  caseScenarioLabel: string;
+  evaluatorPersona: string;
+  numericUnitHints: string[];
+}
+
+export interface CourseDocumentUnit {
+  unitIndex: number;
+  kind: "slide" | "page" | "section";
+  label: string;
+  heading?: string;
+  text: string;
+  wordCount: number;
+}
+
+export interface KnowledgeAtom {
+  atomId: string;
+  segmentId: string;
+  role: AtomRole;
+  concept: string;
+  coreFact: string;
+  criticalDetail?: string;
+  confusableWith?: string[];
+  unitIndex?: number;
+  verbatimQuote: string;
+}
 
 export interface MatchingColumnItem {
   id: string;
@@ -32,7 +91,7 @@ export interface MatchingColumnsPayload {
 }
 
 export interface GroupageStatement {
-  numeral: '1' | '2' | '3' | '4' | '5' | 'I' | 'II' | 'III' | 'IV' | 'V';
+  numeral: "1" | "2" | "3" | "4" | "5" | "I" | "II" | "III" | "IV" | "V";
   num?: number;
   text: string;
   isTrue?: boolean;
@@ -40,7 +99,7 @@ export interface GroupageStatement {
 
 export interface JumelagePayload {
   statementOne: string;
-  connector: 'PARCE QUE' | 'D’OÙ' | 'ALORS QUE';
+  connector: "PARCE QUE" | "D’OÙ" | "ALORS QUE";
   statementTwo: string;
 }
 
@@ -48,7 +107,7 @@ export interface ClinicalCasePayload {
   caseId: string;
   caseTitle: string;
   family: SubjectFamily;
-  mode: 'isole' | 'progressif';
+  mode: "isole" | "progressif";
   stepIndex: number;
   totalSteps: number;
   stepLabel: string;
@@ -65,14 +124,18 @@ export interface QuizOption {
 export interface SourceAnchor {
   pageOrSlide?: string;
   exactQuote: string;
+  segmentId?: string;
+  unitIndex?: number;
+  unitLabel?: string;
+  atomIds?: string[];
 }
 
 export type CognitiveErrorCause =
-  | 'notion_inconnue'
-  | 'enonce_mal_lu'
-  | 'hesitation_2'
-  | 'changement_avis'
-  | 'devine';
+  | "notion_inconnue"
+  | "enonce_mal_lu"
+  | "hesitation_2"
+  | "changement_avis"
+  | "devine";
 
 export interface QuizQuestion {
   id: string;
@@ -91,11 +154,17 @@ export interface QuizQuestion {
   globalExplanation: string;
   courseExcerpt?: string;
   sourceAnchor?: SourceAnchor | null;
+  sourceRef?: { page: number; quote: string; label?: string } | null;
   clinicalHint?: string | null;
   pivotClues?: string[];
   r2cUnacceptable?: boolean;
   originFingerprint?: string;
   chapterIndex?: number;
+  /** Métadonnées moteur QCM v2 universel */
+  segmentId?: string;
+  atomIds?: string[];
+  cognitiveAngle?: CognitiveAngle;
+  rigorScore?: number;
 }
 
 export interface CourseChapterBlock {
@@ -106,6 +175,17 @@ export interface CourseChapterBlock {
   wordCount: number;
   factDensity: number;
   maxQuestions: number;
+  /** Champs v2 persistés (prêts pour la sidebar PowerPoint/PDF & cache puces) */
+  segmentId?: string;
+  thematicSummary?: string;
+  contentHash?: string;
+  sourceRange?: {
+    kind: "slide" | "page" | "section";
+    startUnit: number;
+    endUnit: number;
+  };
+  recommendedInitialCount?: 5 | 7 | 10;
+  atoms?: KnowledgeAtom[];
 }
 
 export interface CourseSourceItem {
@@ -113,12 +193,20 @@ export interface CourseSourceItem {
   title: string;
   cleanRootName: string;
   content: string;
-  sourceType: 'library' | 'upload' | 'text' | 'annales';
+  sourceType: "library" | "upload" | "text" | "annales";
   wordCount: number;
   subject?: string;
   updatedAt?: string;
   code?: string;
   chapters?: CourseChapterBlock[];
+  /** Manifeste v2 persisté (unités slides/pages + hash stable + profil disciplinaire) */
+  courseHash?: string;
+  domainProfile?: DomainProfileV2;
+  documentUnits?: CourseDocumentUnit[];
+  segmentsHydrated?: boolean;
+  /** URL Blob en session pour afficher le PDF original synchronisé page par page */
+  sourceFileUrl?: string;
+  sourceFileMime?: string;
 }
 
 export interface UserQuestionAnswerState {
@@ -143,6 +231,7 @@ export interface QuizSeriesSession {
   questions: QuizQuestion[];
   userAnswers?: Record<string, UserQuestionAnswerState>;
   examTimeLimitSec?: number | null;
+  /** @deprecated Conservé optionnel uniquement pour compatibilité de lecture avant refonte UI */
   isFacultyExamPreset?: boolean;
   isCompetitionLevel?: boolean;
   isFsrsReviewSession?: boolean;
@@ -156,4 +245,22 @@ export interface QuizSeriesSession {
   rewardedQuestionIds?: string[];
   /** Empêche le double octroi du bonus de fin de série après Refaire à zéro */
   seriesRewarded?: boolean;
+  /** Ancrage moteur QCM v2 (survit au changement d'ID temporaire après upload) */
+  courseHash?: string;
+  segmentId?: string;
+  domainLabel?: string;
+  engineVersion?: "qcm-v2-universal";
+  avgRigorScore?: number;
+  /** Métadonnées QCM v3 Track, Multi-Couvertures (C1..CN) & Reprise opt-in */
+  trackId?: string;
+  trackSessionId?: string;
+  cycleNumber?: number;
+  sessionNumber?: number;
+  sessionKind?: "inedite" | "rattrapage_erreurs" | "mixte_demande" | "concours";
+  traversalOrder?: "progressive" | "reverse" | "random";
+  coverageBeforePct?: number;
+  coverageAfterPct?: number;
+  badgeUnlockedNow?: boolean;
+  pendingMissedCount?: number;
+  injectedMissedCount?: number;
 }

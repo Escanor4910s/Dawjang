@@ -286,7 +286,7 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
           <button
             type="button"
             onClick={() => setSelectedSectionId("all")}
-            className={`px-3 py-1.5 rounded-xl text-[11.5px] font-semibold transition-all whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-xl text-[11.5px] font-semibold transition-[color,background-color,border-color,box-shadow,transform,opacity] whitespace-nowrap ${
               selectedSectionId === "all"
                 ? "bg-foreground text-background shadow-2xs"
                 : "bg-background dark:bg-zinc-800 text-[#52525B] dark:text-zinc-300 border border-border dark:border-zinc-700 hover:border-primary/50"
@@ -299,7 +299,7 @@ export const RemNoteStructuredRenderer: React.FC<RemNoteStructuredRendererProps>
               key={sec.id}
               type="button"
               onClick={() => setSelectedSectionId(sec.id)}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-all whitespace-nowrap ${
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] whitespace-nowrap ${
                 selectedSectionId === sec.id
                   ? "bg-primary text-primary-foreground shadow-2xs"
                   : "bg-white dark:bg-zinc-900 text-[#52525B] dark:text-zinc-400 border border-border dark:border-zinc-800 hover:border-primary/50"

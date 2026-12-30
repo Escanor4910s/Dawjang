@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Plus, Trash2, Download, Info } from 'lucide-react';
 import html2canvas from 'html2canvas';
-import { toast } from 'sonner';
+import { toast } from "@/components/ui/sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 interface CourseMindMapProps {

@@ -6,7 +6,13 @@ import {
   handleVisionOcrExtract,
 } from "../_shared/examen-blanc-ai.ts";
 import { getAiPoolSummary } from "../_shared/sonnet-pool.ts";
-import { getUserPlanInfo, checkExamAiActionAccess } from "../_shared/plan-utils.ts";
+import {
+  canUseSonnetPriority,
+  getUserPlanInfo,
+  checkExamAiActionAccess,
+  finalizeExamAiAction,
+  logPersistentAiRequest,
+} from "../_shared/plan-utils.ts";
 
 declare const EdgeRuntime:
   | {
@@ -65,7 +71,32 @@ serve(async (req) => {
     }
 
     if (body?.action === "generate_examen_blanc_block") {
-      if (body?.stream === true) {
+      // Verrou serveur : Sonnet 4.6 Critic réservé exclusivement aux plans Napoléon (pro) et admin
+      const gatedBody = {
+        ...body,
+        enableSonnetCritic: canUseSonnetPriority(userInfo.plan),
+      };
+      const inputChars =
+        typeof body.lessonContent === "string"
+          ? body.lessonContent.length
+          : typeof body.courseContent === "string"
+          ? body.courseContent.length
+          : 0;
+      const finalizeBlock = async (res: { error?: unknown; status?: number; block?: { items?: unknown[] } } | null) => {
+        const failed = !res || Boolean(res.error);
+        const actualUnits = Array.isArray(res?.block?.items) && res.block.items.length > 0
+          ? res.block.items.length
+          : undefined;
+        await finalizeExamAiAction(userInfo, body, failed ? "refunded" : "committed", actualUnits);
+        await logPersistentAiRequest({
+          userId: userInfo.userId,
+          functionName: "dawjang-exam-ai",
+          inputChars,
+          status: failed ? (res?.status || 500) : 200,
+        });
+      };
+
+      if (gatedBody?.stream === true) {
         const encoder = new TextEncoder();
         const stream = new ReadableStream({
           start(controller) {
@@ -79,15 +110,17 @@ serve(async (req) => {
             const work = (async () => {
               try {
                 emit("progress", { stage: "start", message: "Initialisation du pipeline docimologique…" });
-                const res = await handleGenerateExamenBlancBlock(body, {
+                const res = await handleGenerateExamenBlancBlock(gatedBody, {
                   onStageProgress: (stage, message) => emit("progress", { stage, message }),
                 });
+                await finalizeBlock(res);
                 if (res.error) {
                   emit("error", { error: res.error, status: res.status || 500, issues: res.issues });
                 } else {
                   emit("block", res);
                 }
               } catch (err) {
+                await finalizeBlock(null);
                 emit("error", {
                   error: err instanceof Error ? err.message : "Erreur de composition en continu.",
                   status: 500,
@@ -116,8 +149,14 @@ serve(async (req) => {
           },
         });
       }
-      const res = await handleGenerateExamenBlancBlock(body);
-      return jsonResponse(res, res.error ? res.status || 500 : 200);
+      try {
+        const res = await handleGenerateExamenBlancBlock(gatedBody);
+        await finalizeBlock(res);
+        return jsonResponse(res, res.error ? res.status || 500 : 200);
+      } catch (err) {
+        await finalizeBlock(null);
+        throw err;
+      }
     }
 
     if (body?.action === "audit_exam_annale") {

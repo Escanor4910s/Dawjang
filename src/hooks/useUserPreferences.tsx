@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useTheme } from "@/components/ThemeProvider";
 import i18n from "@/lib/i18n";
@@ -72,7 +72,8 @@ export const UserPreferencesProvider = ({ children }: { children: React.ReactNod
 
   const fetchPreferences = useCallback(async () => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
       
       if (!user) {
         setLoading(false);
@@ -137,7 +138,8 @@ export const UserPreferencesProvider = ({ children }: { children: React.ReactNod
 
   const updatePreferences = useCallback(async (updates: Partial<UserPreferences>) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
+      const user = session?.user ?? null;
       
       if (!user) return;
 
@@ -204,8 +206,18 @@ export const UserPreferencesProvider = ({ children }: { children: React.ReactNod
     return () => subscription.unsubscribe();
   }, [fetchPreferences]);
 
+  const contextValue = useMemo(
+    () => ({
+      preferences,
+      loading,
+      updatePreferences,
+      refreshPreferences: fetchPreferences,
+    }),
+    [preferences, loading, updatePreferences, fetchPreferences]
+  );
+
   return (
-    <UserPreferencesContext.Provider value={{ preferences, loading, updatePreferences, refreshPreferences: fetchPreferences }}>
+    <UserPreferencesContext.Provider value={contextValue}>
       {children}
     </UserPreferencesContext.Provider>
   );

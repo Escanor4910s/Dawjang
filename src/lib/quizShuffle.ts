@@ -1,6 +1,6 @@
 // src/lib/quizShuffle.ts
 /**
- * Algorithme de mélange intelligent Hippocampus / DawJang :
+ * Algorithme de mélange intelligent DawJang :
  * - Mélange l'ordre des questions (sauf si elles font partie d'un Cas Clinique progressif lié ou lockOrder).
  * - Pour les questions d'Élection, Censure et Compléments Multiples : mélange les propositions A-E avec une distribution anti-séries (interdit A, A, A, A, B, B, B).
  * - Pour les questions à Grille Optique Fixe (Groupage A=1+2+3, Jumelage A=VV lié, Association Appariement 1-A•2-B...) :

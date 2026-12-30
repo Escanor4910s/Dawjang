@@ -5,13 +5,40 @@ import { cn } from "@/lib/utils"
 
 const Drawer = ({
   shouldScaleBackground = true,
+  onOpenChange,
   ...props
-}: React.ComponentProps<typeof DrawerPrimitive.Root>) => (
-  <DrawerPrimitive.Root
-    shouldScaleBackground={shouldScaleBackground}
-    {...props}
-  />
-)
+}: React.ComponentProps<typeof DrawerPrimitive.Root>) => {
+  // Libère le focus d'un déclencheur en arrière-plan avant que Vaul/Radix ne pose aria-hidden="true"
+  // sur ses ancêtres (évite l'erreur Chrome "Blocked aria-hidden on an element because its descendant retained focus").
+  const evictBackgroundFocus = React.useCallback(() => {
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('[data-mobile-sheet="true"]')) {
+      active.blur();
+    }
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!props.open) return;
+    evictBackgroundFocus();
+  }, [props.open, evictBackgroundFocus]);
+
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) evictBackgroundFocus();
+      onOpenChange?.(nextOpen);
+    },
+    [evictBackgroundFocus, onOpenChange]
+  );
+
+  return (
+    <DrawerPrimitive.Root
+      shouldScaleBackground={shouldScaleBackground}
+      onOpenChange={handleOpenChange}
+      {...props}
+    />
+  );
+}
 Drawer.displayName = "Drawer"
 
 const DrawerTrigger = DrawerPrimitive.Trigger
@@ -40,6 +67,7 @@ const DrawerContent = React.forwardRef<
     <DrawerOverlay />
     <DrawerPrimitive.Content
       ref={ref}
+      data-mobile-sheet="true"
       className={cn(
         "fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[10px] border bg-background",
         className

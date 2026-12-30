@@ -328,6 +328,7 @@ i18n
     resources,
     lng: localStorage.getItem('hippocampus-language') || 'fr',
     fallbackLng: 'fr',
+    showSupportNotice: false,
     interpolation: {
       escapeValue: false,
     },

@@ -327,6 +327,16 @@ function buildUniversalClinicalCaseDirective(
       "CAS THÉRAPEUTIQUE & IATROGÉNIQUE : Ordonnance sur terrain à risque (insuffisance rénale/hépatique, grossesse, polymédication) -> 1) Cible & mécanisme d'action -> 2) Interaction ou toxicité attendue -> 3) Examen de surveillance biologique -> 4) Adaptation posologique ou antidote.",
     sante_publique:
       "CAS D'ENQUÊTE SANITAIRE / ÉPIDÉMIOLOGIE : Foyer épidémique ou protocole d'étude clinique -> 1) Type d'étude ou d'indicateur -> 2) Calcul ou interprétation du risque / biais méthodologique -> 3) Mesure de prévention primaire/secondaire ou décision sanitaire.",
+    universal:
+      "MISE EN SITUATION APPLIQUÉE UNIVERSITAIRE : Contexte concret issu du cours -> 1) Identification du problème clé -> 2) Mécanisme ou règle applicable -> 3) Arbitrage et décision justifiée.",
+    droit_gouvernance:
+      "CAS PRATIQUE JURIDIQUE : Faits précis et chronologiques -> 1) Qualification juridique -> 2) Règle de droit et jurisprudence applicables -> 3) Solution contentieuse et voies de recours.",
+    sciences_ingenierie:
+      "PROBLÈME APPLIQUÉ / SYSTÈME : Hypothèses, paramètres chiffrés et contraintes -> 1) Modèle ou théorème pertinent -> 2) Calcul ou comportement aux limites -> 3) Validation de l'architecture ou du résultat.",
+    economie_gestion:
+      "ÉTUDE DE CAS ÉCONOMIQUE / FINANCIÈRE : Indicateurs, bilan ou choc macroéconomique -> 1) Diagnostic des ratios/mécanismes -> 2) Effet attendu -> 3) Décision stratégique ou arbitrage.",
+    lettres_sciences_humaines:
+      "ÉTUDE DE CORPUS / SITUATION PROBLÉMATISÉE : Extrait, période ou courant -> 1) Contextualisation exacte -> 2) Distinction conceptuelle et auteurs -> 3) Interprétation argumentée.",
   };
 
   if (mode === "progressif") {

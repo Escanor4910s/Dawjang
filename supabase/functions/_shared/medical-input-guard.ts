@@ -15,7 +15,7 @@ export const MEDICAL_INPUT_LIMITS = {
   /** Nombre maximal de flashcards demandées par requête */
   FLASHCARDS_MAX_COUNT: 50,
   /** Nombre maximal de questions précédentes envoyées */
-  PREVIOUS_QUESTIONS_MAX: 25,
+  PREVIOUS_QUESTIONS_MAX: 80,
   /** Nombre maximal d'objectifs pédagogiques */
   OBJECTIVES_MAX: 30,
   /** Nombre maximal de questions dans une session QCM */
@@ -169,11 +169,11 @@ export function validateFlashcardsInputs(body: any):
     return { error: "Titre refusé : contenu non autorisé.", status: 400 };
   }
 
-  // count : entier borné entre 5 et 50
+  // count : entier borné entre 1 et 50 (autorise 4 cartes initiales et compléments +4/+8)
   const rawCount = Number(body.count);
-  const count = Number.isFinite(rawCount) 
-    ? Math.max(5, Math.min(MEDICAL_INPUT_LIMITS.FLASHCARDS_MAX_COUNT, Math.floor(rawCount)))
-    : 15;
+  const count = Number.isFinite(rawCount)
+    ? Math.max(1, Math.min(MEDICAL_INPUT_LIMITS.FLASHCARDS_MAX_COUNT, Math.floor(rawCount)))
+    : 8;
 
   // targetDifficulty : 1, 2 ou 3 uniquement
   const rawDiff = Number(body.targetDifficulty);
@@ -186,7 +186,7 @@ export function validateFlashcardsInputs(body: any):
     .map((o: unknown) => sanitizeUserString(o, 200))
     .filter((o: string) => o.length > 0);
 
-  // previousQuestions : tableau de strings, max 25, chaque string max 500 chars
+  // previousQuestions : tableau de strings, max 80, chaque string max 500 chars
   const rawPrev = Array.isArray(body.previousQuestions) ? body.previousQuestions : [];
   const previousQuestions = rawPrev
     .slice(0, MEDICAL_INPUT_LIMITS.PREVIOUS_QUESTIONS_MAX)

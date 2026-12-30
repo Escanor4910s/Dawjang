@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { motion, useReducedMotion } from "framer-motion";
 import { useTheme } from "@/components/ThemeProvider";
 import { STUDIO_THEMES, type StudioThemeId } from "@/lib/studioThemes";
 import { supabase } from "@/integrations/supabase/client";
@@ -122,36 +123,42 @@ type SettingsSectionId =
 const SETTINGS_NAV: Array<{
   id: SettingsSectionId;
   label: string;
+  shortLabel: string;
   sub: string;
   icon: React.ElementType;
 }> = [
   {
     id: "profile",
     label: "Identité & Cursus",
+    shortLabel: "Identité",
     sub: "Photo, téléphone & faculté",
     icon: User,
   },
   {
     id: "study",
     label: "Moteur d'Étude & IA",
+    shortLabel: "Étude",
     sub: "FSRS, Flashcards & Duels",
     icon: Sliders,
   },
   {
     id: "appearance",
     label: "Apparence & Notifications",
+    shortLabel: "Apparence",
     sub: "Thème, confort & alertes",
     icon: Sun,
   },
   {
     id: "data",
     label: "Données & Sauvegarde",
+    shortLabel: "Données",
     sub: "Export JSON & nettoyage",
     icon: Database,
   },
   {
     id: "security",
     label: "Sécurité & Accès",
+    shortLabel: "Sécurité",
     sub: "Mot de passe & session",
     icon: Shield,
   },
@@ -161,9 +168,21 @@ export default function Settings() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const reducedMotion = Boolean(useReducedMotion());
   const { theme, setTheme, resolvedMode, studioTheme, setStudioTheme } = useTheme();
   const { preferences, updatePreferences } = useUserPreferences();
   const [systemNotifPerm, setSystemNotifPerm] = useState(getNotificationPermissionStatus);
+  const contentTopRef = useRef<HTMLDivElement>(null);
+
+  const handleSelectMobileSection = (id: SettingsSectionId) => {
+    setActiveSection(id);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      contentTopRef.current?.scrollIntoView({
+        behavior: reducedMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    }
+  };
 
   const handleToggleDbNotif = async (
     key:
@@ -660,11 +679,11 @@ export default function Settings() {
   const planBadge = resolveUserPlanBadge(displayStats);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 pb-20">
+    <div className="max-w-5xl mx-auto space-y-5 lg:space-y-8 pb-16 lg:pb-20">
       {/* =====================================================================
-          EN-TÊTE DAWJANG : IDENTITÉ, CARTE DE PRESTIGE & SAUVEGARDE RAPIDE
+          EN-TÊTE DAWJANG DESKTOP (lg+) : IDENTITÉ, CARTE DE PRESTIGE & SAUVEGARDE RAPIDE
          ===================================================================== */}
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/80 pb-6">
+      <header className="hidden lg:flex flex-row items-end justify-between gap-4 border-b border-border/80 pb-6">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <DawJangDragonIcon className="h-6 w-6 text-foreground" />
@@ -674,7 +693,7 @@ export default function Settings() {
               Centre de Configuration
             </span>
           </div>
-          <h1 className="font-serif text-3xl sm:text-4xl text-foreground tracking-tight">
+          <h1 className="font-serif text-4xl text-foreground tracking-tight">
             Paramètres & Préférences
           </h1>
         </div>
@@ -708,12 +727,118 @@ export default function Settings() {
         </div>
       </header>
 
+      {/* EN-TÊTE COMPACT MOBILE & TABLETTE (< lg) */}
+      <div className="lg:hidden space-y-3">
+        <div className="rounded-2xl border border-border/85 bg-card p-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative h-11 w-11 shrink-0">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={profile.fullName}
+                  className="h-11 w-11 rounded-xl object-cover border border-border"
+                />
+              ) : (
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-foreground text-background font-bold text-xs">
+                  {initials}
+                </div>
+              )}
+              <span className="absolute -top-1.5 -right-1.5 rounded-full bg-secondary border border-border px-1.5 py-[1px] font-mono text-[8.5px] font-bold text-foreground">
+                LV.{displayStats.level}
+              </span>
+            </div>
+
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold text-foreground truncate leading-tight">
+                {profile.fullName}
+              </p>
+              <p className="text-[11.5px] text-muted-foreground truncate mt-0.5 tabular-nums">
+                {formatFullStudyLevel(profile.studyLevel)} ·{" "}
+                {(Number(stats.credits ?? 0) || 0).toLocaleString("fr-FR")} crédits
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setStats(getStoredUserStats());
+                refetchGamification();
+                setRewardsModalOpen(true);
+              }}
+              aria-label={`Récompenses (${unlockedBadges.length}/${totalBadgesCount})`}
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-border bg-secondary/55 px-2.5 font-mono text-[11px] font-semibold text-foreground tabular-nums active:scale-95 transition-transform"
+            >
+              <Trophy className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>{unlockedBadges.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate("/subscription")}
+              className={cn(
+                "shrink-0 rounded-xl h-8 px-2.5 font-mono text-[10px] font-bold uppercase tracking-wider active:scale-95 transition-transform",
+                planBadge.colorClass.replace("ring-2 ring-background", "")
+              )}
+              title="Gérer mon abonnement"
+            >
+              {planBadge.label}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* RUBAN HORIZONTAL COLLANT MOBILE (< lg) — 0 SCROLL POUR CHANGER DE SECTION */}
+      <div
+        role="tablist"
+        aria-label="Sections des paramètres"
+        className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] md:top-0 z-20 -mx-3.5 sm:-mx-6 flex items-center gap-1.5 overflow-x-auto border-b border-border/75 bg-background/95 px-3.5 sm:px-6 py-2 backdrop-blur-xl scrollbar-none lg:hidden"
+      >
+        {SETTINGS_NAV.map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleSelectMobileSection(item.id)}
+              className={cn(
+                "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "text-background font-semibold"
+                  : "border border-border/75 bg-card text-muted-foreground"
+              )}
+            >
+              {active && (
+                <motion.span
+                  layoutId="dawjangSettingsMobilePill"
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : { type: "spring", stiffness: 420, damping: 32 }
+                  }
+                  className="pointer-events-none absolute inset-0 rounded-xl bg-foreground"
+                />
+              )}
+              <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="relative z-10 whitespace-nowrap">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* =====================================================================
-          ARCHITECTURE SPLIT-VIEW : RAIL DE NAVIGATION (3 COL) + PANNEAU ACTIF (9 COL)
+          ARCHITECTURE SPLIT-VIEW : RAIL DESKTOP (4 COL) + PANNEAU ACTIF (8 COL)
          ===================================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-        {/* COLONNE GAUCHE : NAVIGATION DES PARAMÈTRES + RÉSUMÉ DU PROFIL */}
-        <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
+      <div
+        ref={contentTopRef}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start scroll-mt-28"
+      >
+        {/* COLONNE GAUCHE : NAVIGATION DES PARAMÈTRES + RÉSUMÉ DU PROFIL (DESKTOP) */}
+        <aside className="hidden lg:block lg:col-span-4 space-y-4 lg:sticky lg:top-6">
           {/* Mini-carte d'identité en direct */}
           <div className="rounded-2xl border border-border/85 bg-card p-4 flex items-center justify-between gap-3 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
             <div className="flex items-center gap-3 min-w-0">
@@ -748,7 +873,7 @@ export default function Settings() {
               type="button"
               onClick={() => navigate("/subscription")}
               className={cn(
-                "shrink-0 rounded-xl px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider transition-all shadow-sm",
+                "shrink-0 rounded-xl px-2.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider transition-[color,background-color,border-color,box-shadow,transform,opacity] shadow-sm",
                 planBadge.colorClass.replace("ring-2 ring-background", "")
               )}
               title="Gérer mon abonnement et mes crédits"
@@ -768,7 +893,7 @@ export default function Settings() {
                   type="button"
                   onClick={() => setActiveSection(item.id)}
                   className={cn(
-                    "group w-full flex items-center justify-between rounded-xl border p-3.5 text-left transition-all duration-200",
+                    "group w-full flex items-center justify-between rounded-xl border p-3.5 text-left transition-colors duration-200",
                     active
                       ? "border-primary/50 bg-card shadow-sm"
                       : "border-transparent bg-transparent hover:bg-card/70 hover:border-border/70"
@@ -811,7 +936,7 @@ export default function Settings() {
             href={WHATSAPP_CHANNEL_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="group flex items-center justify-between rounded-2xl border border-[#25D366]/35 bg-[#25D366]/[0.08] hover:bg-[#128C7E] p-4 transition-all duration-200"
+            className="group flex items-center justify-between rounded-2xl border border-[#25D366]/35 bg-[#25D366]/[0.08] hover:bg-[#128C7E] p-4 transition-colors duration-200"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#25D366]/20 text-[#075E54] dark:text-[#25D366] group-hover:bg-white/20 group-hover:text-white">
@@ -874,8 +999,11 @@ export default function Settings() {
                   <div className="flex items-center gap-2">
                     <input
                       ref={avatarInputRef}
+                      id="settings-avatar-file"
+                      name="avatarFile"
                       type="file"
                       accept="image/*"
+                      aria-label="Choisir une photo de profil"
                       onChange={handleAvatarFileChange}
                       className="hidden"
                     />
@@ -923,11 +1051,17 @@ export default function Settings() {
                 <CardContent className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5">
+                      <label
+                        htmlFor="settings-full-name"
+                        className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5"
+                      >
                         <User className="h-3.5 w-3.5 text-primary" />
                         Nom complet
                       </label>
                       <Input
+                        id="settings-full-name"
+                        name="fullName"
+                        autoComplete="name"
                         value={profile.fullName}
                         onChange={(e) =>
                           setProfile({ ...profile, fullName: e.target.value })
@@ -937,12 +1071,18 @@ export default function Settings() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5">
+                      <label
+                        htmlFor="settings-email"
+                        className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5"
+                      >
                         <Mail className="h-3.5 w-3.5 text-primary" />
                         Adresse e-mail
                       </label>
                       <Input
+                        id="settings-email"
+                        name="email"
                         type="email"
+                        autoComplete="email"
                         value={profile.email}
                         onChange={(e) =>
                           setProfile({ ...profile, email: e.target.value })
@@ -954,12 +1094,18 @@ export default function Settings() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                     <div className="space-y-1.5">
-                      <label className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5">
+                      <label
+                        htmlFor="settings-phone"
+                        className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5"
+                      >
                         <Phone className="h-3.5 w-3.5 text-primary" />
                         Numéro de téléphone (Wave / Orange Money)
                       </label>
                       <Input
+                        id="settings-phone"
+                        name="phone"
                         type="tel"
+                        autoComplete="tel"
                         value={profile.phone}
                         onChange={(e) =>
                           setProfile({ ...profile, phone: e.target.value })
@@ -969,11 +1115,16 @@ export default function Settings() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5">
+                      <label
+                        htmlFor="settings-study-level"
+                        className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5"
+                      >
                         <GraduationCap className="h-3.5 w-3.5 text-primary" />
                         Niveau d'étude (Licence 1 à Doctorat / Interne)
                       </label>
                       <select
+                        id="settings-study-level"
+                        name="studyLevel"
                         value={profile.studyLevel}
                         onChange={(e) =>
                           setProfile({ ...profile, studyLevel: e.target.value })
@@ -991,11 +1142,16 @@ export default function Settings() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                     <div className="space-y-1.5">
-                      <label className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5">
+                      <label
+                        htmlFor="settings-university"
+                        className="text-[12px] font-medium text-muted-foreground flex items-center gap-1.5"
+                      >
                         <Building2 className="h-3.5 w-3.5 text-primary" />
                         Université / Établissement
                       </label>
                       <select
+                        id="settings-university"
+                        name="university"
                         value={profile.university}
                         onChange={(e) =>
                           setProfile({ ...profile, university: e.target.value })
@@ -1011,10 +1167,15 @@ export default function Settings() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-[12px] font-medium text-muted-foreground">
+                      <label
+                        htmlFor="settings-specialty"
+                        className="text-[12px] font-medium text-muted-foreground block"
+                      >
                         Filière / Spécialité principale
                       </label>
                       <Input
+                        id="settings-specialty"
+                        name="specialty"
                         value={profile.specialty || ""}
                         onChange={(e) =>
                           setProfile({ ...profile, specialty: e.target.value })
@@ -1025,6 +1186,16 @@ export default function Settings() {
                   </div>
                 </CardContent>
               </Card>
+
+              <Button
+                type="button"
+                onClick={() => handleSaveAll()}
+                disabled={isSaving}
+                className="w-full h-11 rounded-xl font-semibold lg:hidden"
+              >
+                <Save className="h-4 w-4" />
+                <span>{isSaving ? "Enregistrement…" : "Enregistrer mon profil"}</span>
+              </Button>
             </div>
           )}
 
@@ -1048,14 +1219,19 @@ export default function Settings() {
                   {/* Rétention cible */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-[13.5px]">
-                      <span className="font-semibold text-foreground">
+                      <label
+                        htmlFor="settings-target-retention"
+                        className="font-semibold text-foreground"
+                      >
                         Taux de rétention mémorielle cible
-                      </span>
+                      </label>
                       <span className="font-mono font-bold text-primary">
                         {profile.targetRetention}%
                       </span>
                     </div>
                     <input
+                      id="settings-target-retention"
+                      name="targetRetention"
                       type="range"
                       min={80}
                       max={97}
@@ -1076,14 +1252,19 @@ export default function Settings() {
                   {/* Plafond quotidien */}
                   <div className="space-y-2 pt-4 border-t border-border/60">
                     <div className="flex items-center justify-between text-[13.5px]">
-                      <span className="font-semibold text-foreground">
+                      <label
+                        htmlFor="settings-daily-cap"
+                        className="font-semibold text-foreground"
+                      >
                         Objectif quotidien de flashcards
-                      </span>
+                      </label>
                       <span className="font-mono font-bold text-foreground">
                         {profile.dailyCap} cartes / jour
                       </span>
                     </div>
                     <input
+                      id="settings-daily-cap"
+                      name="dailyCap"
                       type="range"
                       min={15}
                       max={150}
@@ -1101,11 +1282,18 @@ export default function Settings() {
 
                   {/* Mode de calibrage IA par défaut */}
                   <div className="space-y-2.5 pt-4 border-t border-border/60">
-                    <label className="text-[13px] font-semibold text-foreground flex items-center gap-1.5">
+                    <p
+                      id="settings-flashcard-mode-label"
+                      className="text-[13px] font-semibold text-foreground flex items-center gap-1.5"
+                    >
                       <Target className="h-4 w-4 text-primary" />
                       Mode de calibrage IA par défaut (Flashcards & Résumés)
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="settings-flashcard-mode-label"
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                    >
                       {[
                         {
                           id: "objectives" as const,
@@ -1133,7 +1321,7 @@ export default function Settings() {
                             })
                           }
                           className={cn(
-                            "rounded-xl border p-3 text-left transition-all",
+                            "rounded-xl border p-3 text-left transition-colors",
                             profile.defaultFlashcardMode === mode.id
                               ? "border-primary bg-primary/10"
                               : "border-border bg-background hover:border-foreground/30"
@@ -1152,11 +1340,18 @@ export default function Settings() {
 
                   {/* Cadence par défaut du Chronomètre Duel / Examen */}
                   <div className="space-y-2.5 pt-4 border-t border-border/60">
-                    <label className="text-[13px] font-semibold text-foreground flex items-center gap-1.5">
+                    <p
+                      id="settings-duel-timer-label"
+                      className="text-[13px] font-semibold text-foreground flex items-center gap-1.5"
+                    >
                       <Timer className="h-4 w-4 text-primary" />
                       Temps par défaut en Duel & Mode Examen
-                    </label>
-                    <div className="grid grid-cols-4 gap-2">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="settings-duel-timer-label"
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                    >
                       {[15, 30, 45, 60].map((sec) => (
                         <button
                           key={sec}
@@ -1165,9 +1360,9 @@ export default function Settings() {
                             setProfile({ ...profile, defaultDuelTimer: sec })
                           }
                           className={cn(
-                            "rounded-xl border py-2.5 px-3 font-mono text-[13px] font-bold transition-all",
+                            "rounded-xl border h-10 px-3 font-mono text-[13px] font-bold transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.98] tabular-nums",
                             profile.defaultDuelTimer === sec
-                              ? "border-primary bg-primary/12 text-primary"
+                              ? "border-primary bg-primary/15 text-primary"
                               : "border-border bg-background text-muted-foreground hover:text-foreground"
                           )}
                         >
@@ -1178,6 +1373,16 @@ export default function Settings() {
                   </div>
                 </CardContent>
               </Card>
+
+              <Button
+                type="button"
+                onClick={() => handleSaveAll()}
+                disabled={isSaving}
+                className="w-full h-11 rounded-xl font-semibold lg:hidden"
+              >
+                <Save className="h-4 w-4" />
+                <span>{isSaving ? "Enregistrement…" : "Enregistrer mes réglages"}</span>
+              </Button>
             </div>
           )}
 
@@ -1204,10 +1409,17 @@ export default function Settings() {
                 <CardContent className="space-y-6">
                   {/* 1. Mode d'éclairage (Clair / Sombre / Système) */}
                   <div className="space-y-2.5">
-                    <label className="text-[13px] font-semibold text-foreground block">
+                    <p
+                      id="settings-theme-mode-label"
+                      className="text-[13px] font-semibold text-foreground block"
+                    >
                       Mode d'éclairage
-                    </label>
-                    <div className="grid grid-cols-3 gap-3">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="settings-theme-mode-label"
+                      className="grid grid-cols-3 gap-3"
+                    >
                       {(
                         [
                           { id: "light", label: "Clair", icon: Sun },
@@ -1242,9 +1454,12 @@ export default function Settings() {
                   <div className="space-y-3 pt-4 border-t border-border/60">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <div>
-                        <label className="text-[13.5px] font-semibold text-foreground block">
+                        <p
+                          id="settings-studio-theme-label"
+                          className="text-[13.5px] font-semibold text-foreground block"
+                        >
                           Palette de couleur du Studio
-                        </label>
+                        </p>
                         <p className="text-[12px] text-muted-foreground mt-0.5">
                           Aperçu en direct en mode {resolvedMode === "dark" ? "sombre" : "clair"}. S'applique instantanément à chaque page du Studio.
                         </p>
@@ -1256,7 +1471,7 @@ export default function Settings() {
 
                     <div
                       role="radiogroup"
-                      aria-label="Palette de couleur du Studio"
+                      aria-labelledby="settings-studio-theme-label"
                       className="grid grid-cols-1 sm:grid-cols-2 gap-3.5"
                     >
                       {STUDIO_THEMES.map((item) => {
@@ -1421,10 +1636,17 @@ export default function Settings() {
 
                   {/* Taille typographique du Rédacteur & des Résumés */}
                   <div className="space-y-2 pt-4 border-t border-border/60">
-                    <label className="text-[13px] font-semibold text-foreground block">
+                    <p
+                      id="settings-font-size-label"
+                      className="text-[13px] font-semibold text-foreground block"
+                    >
                       Confort typographique (Résumés & Énoncés QCM)
-                    </label>
-                    <div className="grid grid-cols-3 gap-2.5">
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="settings-font-size-label"
+                      className="grid grid-cols-3 gap-2.5"
+                    >
                       {[
                         { id: "normal" as const, label: "Standard (14px)" },
                         { id: "confort" as const, label: "Confort (15.5px)" },
@@ -1437,7 +1659,7 @@ export default function Settings() {
                             setProfile({ ...profile, readerFontSize: sz.id })
                           }
                           className={cn(
-                            "rounded-xl border py-2.5 px-3 text-[12.5px] font-medium transition-all",
+                            "rounded-xl border py-2.5 px-3 text-[12.5px] font-medium transition-colors",
                             profile.readerFontSize === sz.id
                               ? "border-primary bg-primary/10 text-primary font-semibold"
                               : "border-border bg-background text-muted-foreground hover:text-foreground"
@@ -1825,8 +2047,11 @@ export default function Settings() {
 
                     <input
                       ref={backupInputRef}
+                      id="settings-backup-file"
+                      name="backupFile"
                       type="file"
                       accept=".json"
+                      aria-label="Importer une sauvegarde JSON"
                       onChange={handleImportBackup}
                       className="hidden"
                     />
@@ -1907,22 +2132,34 @@ export default function Settings() {
                   <form onSubmit={handlePasswordUpdate} className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <label className="text-[12px] font-medium text-muted-foreground">
+                        <label
+                          htmlFor="settings-new-password"
+                          className="text-[12px] font-medium text-muted-foreground block"
+                        >
                           Nouveau mot de passe
                         </label>
                         <Input
+                          id="settings-new-password"
+                          name="newPassword"
                           type="password"
+                          autoComplete="new-password"
                           value={newPassword}
                           onChange={(e) => setNewPassword(e.target.value)}
                           placeholder="Minimum 6 caractères…"
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <label className="text-[12px] font-medium text-muted-foreground">
+                        <label
+                          htmlFor="settings-confirm-password"
+                          className="text-[12px] font-medium text-muted-foreground block"
+                        >
                           Confirmer le mot de passe
                         </label>
                         <Input
+                          id="settings-confirm-password"
+                          name="confirmPassword"
                           type="password"
+                          autoComplete="new-password"
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           placeholder="Retapez le mot de passe…"
@@ -1980,6 +2217,29 @@ export default function Settings() {
           )}
         </div>
       </div>
+
+      {/* Raccourci Chaîne WhatsApp Officielle DawJang (Pied de page mobile < lg) */}
+      <a
+        href={WHATSAPP_CHANNEL_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-6 lg:hidden group flex items-center justify-between rounded-2xl border border-[#25D366]/35 bg-[#25D366]/[0.08] hover:bg-[#128C7E] p-4 transition-colors duration-200"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#25D366]/20 text-[#075E54] dark:text-[#25D366] group-hover:bg-white/20 group-hover:text-white">
+            <OfficialWhatsAppLogo className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <span className="text-[13px] font-semibold text-[#075E54] dark:text-[#25D366] group-hover:text-white block truncate">
+              Chaîne WhatsApp DawJang
+            </span>
+            <span className="text-[11px] text-muted-foreground group-hover:text-white/80 block truncate">
+              Alertes mises à jour & nouveaux QCM
+            </span>
+          </div>
+        </div>
+        <ArrowUpRight className="h-4 w-4 text-[#075E54] dark:text-[#25D366] group-hover:text-white shrink-0" />
+      </a>
 
       {/* =====================================================================
           MODALE "VOIR MES RÉCOMPENSES" — CARTE DE PRESTIGE DAWJANG + MÉDAILLES MILITAIRES

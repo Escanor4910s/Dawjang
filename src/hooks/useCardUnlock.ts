@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { untypedTable } from "@/lib/untypedDb";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { Sparkles, Crown } from "lucide-react";
 
 // On importe les cartes depuis un fichier de configuration, ou on les définit ici.

@@ -38,10 +38,14 @@ import {
   Flag,
   Keyboard,
 } from "lucide-react";
-import { ThemeToolbar, type EbThemeId } from "@/components/examen-blanc/ThemeToolbar";
 import { CorpusHealthDrawer } from "@/components/examen-blanc/CorpusHealthDrawer";
 import { HighlightableVignette } from "@/components/examen-blanc/HighlightableVignette";
 import { DebriefAnalytics } from "@/components/examen-blanc/DebriefAnalytics";
+import { MobileExamGridDrawer } from "@/components/examen-blanc/MobileExamGridDrawer";
+import { useHideMobileBottomNav } from "@/contexts/MobileChromeContext";
+import { MobileActionDock } from "@/components/mobile/MobileActionDock";
+import { ShareVictoryCard } from "@/components/mobile/ShareVictoryCard";
+import { generationTracker } from "@/contexts/GenerationTrackerContext";
 import { useToast } from "@/hooks/use-toast";
 import { notify } from "@/lib/notificationHub";
 import { getStoredUserStats, recordStudyAction } from "@/hooks/useGamification";
@@ -52,6 +56,15 @@ import { exportQuizToPDF } from "@/utils/pdfExport";
 import type { QuizData } from "@/utils/QuizPDF";
 import { getSavedCourses, type StoredCourse } from "@/pages/Library";
 import { getSavedStudentProfile } from "@/lib/studentProfile";
+import { supabase } from "@/integrations/supabase/client";
+import { untypedTable } from "@/lib/untypedDb";
+import { CourseViewerWorkspace } from "@/components/viewer/CourseViewerWorkspace";
+import {
+  useOptionalCourseViewer,
+  useSyncCourseSource,
+} from "@/contexts/CourseViewerContext";
+import { ensureCloudCourseAndConvert } from "@/lib/pdf/courseUploadPipeline";
+import { isCourseUuid, normalizeCourseTitleKey } from "@/lib/pdf/courseSourceRef";
 import {
   EB_FORMAT_LABELS,
   EB_FORMAT_SHORT_LABELS,
@@ -199,9 +212,11 @@ export const ExamenBlanc: React.FC = () => {
   const studioHydratedRef = useRef(false);
   const studentProfile = useMemo(() => getSavedStudentProfile(), []);
   const [activeSession, setActiveSession] = useState<ExamSession | null>(null);
+  useHideMobileBottomNav(activeView === "exam" && Boolean(activeSession));
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const [correctionMode, setCorrectionMode] = useState(false);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
+  const [mobileGridOpen, setMobileGridOpen] = useState(false);
   const [timerRemainingSec, setTimerRemainingSec] = useState(60 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerDetached, setTimerDetached] = useState(false);
@@ -209,16 +224,7 @@ export const ExamenBlanc: React.FC = () => {
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
 
-  // Thème 2026 (Studio Lumière / Obsidienne / Sépia Calme) + Police Atkinson Hyperlegible + UX AMBOSS/UWorld
-  const [ebTheme, setEbTheme] = useState<EbThemeId>(() => {
-    try {
-      const saved = localStorage.getItem("dawjang_eb_theme_v1");
-      if (saved === "lumiere" || saved === "obsidienne" || saved === "sepia") return saved;
-    } catch {
-      // ignore
-    }
-    return "lumiere";
-  });
+  // Police Atkinson Hyperlegible optionnelle en lecture d'épreuve (le thème suit les 7 thèmes Studio)
   const [atkinsonEnabled, setAtkinsonEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("dawjang_eb_atkinson_v1") === "1";
@@ -229,15 +235,8 @@ export const ExamenBlanc: React.FC = () => {
   const [eliminatedOptions, setEliminatedOptions] = useState<Record<string, string[]>>({});
   const [flaggedItemIds, setFlaggedItemIds] = useState<Set<string>>(() => new Set());
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
-
-  const handleEbThemeChange = useCallback((next: EbThemeId) => {
-    setEbTheme(next);
-    try {
-      localStorage.setItem("dawjang_eb_theme_v1", next);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const activeSessionRef = useRef<ExamSession | null>(null);
+  activeSessionRef.current = activeSession;
 
   const handleToggleAtkinson = useCallback(() => {
     setAtkinsonEnabled((prev) => {
@@ -596,17 +595,89 @@ export const ExamenBlanc: React.FC = () => {
   }, [activeSession, answers]);
 
   const revealed = correctionMode || !!activeSession?.finished;
+  const pdfViewer = useOptionalCourseViewer();
 
-  const persistTimerForActive = useCallback(
-    (sec: number) => {
-      if (!activeSession || activeSession.finished) return;
-      setActiveSession((curr) => (curr ? { ...curr, timerRemainingSec: sec } : curr));
-      setSessions((prev) =>
-        prev.map((x) => (x.id === activeSession.id ? { ...x, timerRemainingSec: sec } : x))
+  const resolveExamCourseRef = useCallback(
+    (lessonTitle?: string, lessonId?: string, quote?: string) => {
+      const strippedId = lessonId?.startsWith("lib-") ? lessonId.slice(4) : lessonId;
+      let docId = isCourseUuid(strippedId) ? strippedId : "";
+      const targetTitle = cleanLessonTitle(
+        lessonTitle || activeSession?.lessonTitles?.[0] || activeSession?.subjectName || ""
       );
+      if (!docId && targetTitle) {
+        const targetKey = normalizeCourseTitleKey(targetTitle);
+        const match = lessons.find((l) => {
+          const cleanId = l.id.startsWith("lib-") ? l.id.slice(4) : l.id;
+          return isCourseUuid(cleanId) && normalizeCourseTitleKey(l.title) === targetKey;
+        });
+        if (match) {
+          docId = match.id.startsWith("lib-") ? match.id.slice(4) : match.id;
+        }
+      }
+      return {
+        documentId: docId,
+        title: targetTitle || "Support de cours",
+        quote,
+      };
     },
-    [activeSession]
+    [activeSession, lessons]
   );
+
+  // Intégrité examen : le lecteur de diapositives est strictement fermé pendant une épreuve non corrigée
+  useEffect(() => {
+    if (activeView === "exam" && activeSession && !revealed) {
+      pdfViewer?.closeViewer();
+      pdfViewer?.syncActiveItem(null);
+    }
+  }, [activeView, activeSession, revealed, pdfViewer]);
+
+  const syncedExamCourseRef = useMemo(() => {
+    if (!pdfViewer || activeView !== "exam" || !activeSession || !revealed) return null;
+    const focusedItem = focusedItemId
+      ? activeSession.blocks.flatMap((b) => b.items).find((it) => it.id === focusedItemId)
+      : activeSession.blocks[0]?.items[0];
+    return resolveExamCourseRef(
+      focusedItem?.lessonTitle || activeSession.lessonTitles[0],
+      focusedItem?.lessonId,
+      focusedItem?.sourceQuotes?.[0]
+    );
+  }, [pdfViewer, activeView, activeSession, revealed, focusedItemId, resolveExamCourseRef]);
+
+  useSyncCourseSource(syncedExamCourseRef);
+
+  const handleOpenExamCourse = useCallback(
+    (lessonTitle?: string, lessonId?: string, quote?: string, toggleIfOpen = false) => {
+      if (!pdfViewer) return;
+      if (toggleIfOpen && pdfViewer.isOpen) {
+        pdfViewer.closeViewer();
+        return;
+      }
+      void pdfViewer.openCourseAt(resolveExamCourseRef(lessonTitle, lessonId, quote));
+    },
+    [pdfViewer, resolveExamCourseRef]
+  );
+
+  const persistTimerForActive = useCallback((sec: number) => {
+    const currActive = activeSessionRef.current;
+    if (!currActive || currActive.finished) return;
+    setActiveSession((curr) => (curr ? { ...curr, timerRemainingSec: sec } : curr));
+    setSessions((prev) =>
+      prev.map((x) => (x.id === currActive.id ? { ...x, timerRemainingSec: sec } : x))
+    );
+  }, []);
+
+  // Fermeture des modales à la touche Échap
+  useEffect(() => {
+    if (!showDnaModal && !libraryPickerOpen && !howItWorksOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showDnaModal) setShowDnaModal(false);
+      else if (libraryPickerOpen) setLibraryPickerOpen(false);
+      else if (howItWorksOpen) setHowItWorksOpen(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [showDnaModal, libraryPickerOpen, howItWorksOpen]);
 
   // ------------------------------------------------------------------ minuteur
   useEffect(() => {
@@ -727,6 +798,17 @@ export const ExamenBlanc: React.FC = () => {
 
             if (target === "courses") {
               newLessons.push(buildLesson(id, file.name, res.content, file.size, subjectInput));
+              // Archive et convertit le fichier original (PDF / Word / PowerPoint) en tâche non bloquante
+              void ensureCloudCourseAndConvert({
+                title: cleanLessonTitle(file.name),
+                content: res.content,
+                file,
+              }).then((cloudId) => {
+                if (!cloudId) return;
+                setLessons((prev) =>
+                  prev.map((l) => (l.id === id ? { ...l, id: `lib-${cloudId}` } : l))
+                );
+              });
             } else {
               newAnnales.push({
                 id,
@@ -804,15 +886,75 @@ export const ExamenBlanc: React.FC = () => {
     }
   };
 
-  const openLibraryPicker = () => {
+  const openLibraryPicker = async () => {
+    const merged: StoredCourse[] = [];
+    const seenIds = new Set<string>();
+    const seenTitles = new Set<string>();
+    const pushUnique = (c: StoredCourse) => {
+      if (!c?.id || !c?.title || !c?.content) return;
+      const tKey = normalizeCourseTitleKey(c.title);
+      if (seenIds.has(c.id) || (tKey && seenTitles.has(tKey))) return;
+      seenIds.add(c.id);
+      if (tKey) seenTitles.add(tKey);
+      merged.push(c);
+    };
+
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      if (authData?.user) {
+        const { data } = await untypedTable("courses")
+          .select(
+            "id, title, content, created_at, viewer_pdf_path, conversion_status, original_file_path"
+          )
+          .eq("user_id", authData.user.id)
+          .order("created_at", { ascending: false })
+          .limit(80);
+        if (Array.isArray(data)) {
+          const rows = (
+            data as Array<{
+              id: string;
+              title?: string | null;
+              content?: string | null;
+              created_at?: string | null;
+              viewer_pdf_path?: string | null;
+              conversion_status?: string | null;
+              original_file_path?: string | null;
+            }>
+          ).slice();
+          const rankRow = (r: (typeof rows)[number]) => {
+            if (r.conversion_status === "ready" && r.viewer_pdf_path) return 3;
+            if (r.original_file_path) return 2;
+            return 1;
+          };
+          rows.sort((a, b) => rankRow(b) - rankRow(a));
+          for (const row of rows) {
+            if (!row.content || row.content.trim().length < 20) continue;
+            pushUnique({
+              id: row.id,
+              code: "COURS",
+              title: row.title || "Cours sans titre",
+              subject: subjectInput.trim() || "Bibliothèque",
+              updatedAt: row.created_at || "Récent",
+              wordCount: row.content.trim().split(/\s+/).filter(Boolean).length,
+              content: row.content,
+            });
+          }
+        }
+      }
+    } catch {
+      // hors-ligne : repli localStorage ci-dessous
+    }
+
     try {
       const saved = getSavedCourses();
-      setLibraryCourses(
-        Array.isArray(saved) ? saved.filter((c) => Boolean(c?.title && c?.content)) : []
-      );
+      if (Array.isArray(saved)) {
+        saved.forEach(pushUnique);
+      }
     } catch {
-      setLibraryCourses([]);
+      // ignore
     }
+
+    setLibraryCourses(merged);
     setLibraryPicked([]);
     setLibraryPickerOpen(true);
   };
@@ -1091,13 +1233,29 @@ export const ExamenBlanc: React.FC = () => {
 
     cancelRef.current = false;
     setGenerating(true);
+    const examJobId = `exam-${Date.now()}`;
+    const initialExamMsg = remediationMode
+      ? "Préparation de la micro-session de remédiation ciblée (5 QCM)…"
+      : "Ouverture du cahier d'épreuve et calibrage des formats…";
     setGenProgress({
       phase: "redaction",
-      message: remediationMode
-        ? "Préparation de la micro-session de remédiation ciblée (5 QCM)…"
-        : "Ouverture du cahier d'épreuve et calibrage des formats…",
+      message: initialExamMsg,
       current: 0,
       total: selected.length + 1,
+    });
+    generationTracker.startJob({
+      id: examJobId,
+      kind: "exam",
+      title: `Examen Blanc · ${subjectInput.trim()}`,
+      stepLabel: initialExamMsg,
+      pct: 12,
+      targetRoute: "/examen-blanc",
+      onCancel: () => {
+        cancelRef.current = true;
+      },
+      onRetry: () => {
+        void handleGenerate(overrideLessonIds, remediationMode);
+      },
     });
     try {
       const priorLedger = await loadInfiniteMemoryLedger();
@@ -1111,16 +1269,27 @@ export const ExamenBlanc: React.FC = () => {
         selected,
         analysis: generationAnalysis,
         sessionSeed: priorCount + 1,
-        onProgress: setGenProgress,
+        onProgress: (p) => {
+          setGenProgress(p);
+          generationTracker.updateJob(examJobId, {
+            pct: Math.min(95, Math.max(12, Math.round((p.current / Math.max(1, p.total)) * 92))),
+            stepLabel: p.message,
+          });
+        },
         isCancelled: () => cancelRef.current,
       });
       const updatedLedger = await loadInfiniteMemoryLedger();
       setInfiniteStats(getInfiniteMemoryStats(updatedLedger));
       if (cancelRef.current) {
+        generationTracker.dismissJob(examJobId);
         toast({ title: "Composition interrompue" });
         return;
       }
       if (blocks.length === 0) {
+        generationTracker.failJob(
+          examJobId,
+          "Aucune question n'a pu être retenue sur cette sélection."
+        );
         toast({
           title: "Composition interrompue",
           description: "Aucune question n'a pu être retenue sur cette sélection.",
@@ -1145,6 +1314,13 @@ export const ExamenBlanc: React.FC = () => {
       setSessions((prev) => [session, ...prev]);
       openSession(session);
       const totalGeneratedQcm = blocks.reduce((s, b) => s + b.items.length, 0);
+      generationTracker.completeJob(examJobId, {
+        title: session.title,
+        stepLabel: `${totalGeneratedQcm} QCM prêts en salle d'épreuve`,
+        readyCount: totalGeneratedQcm,
+        targetCount: totalGeneratedQcm,
+        targetRoute: "/examen-blanc",
+      });
       notify.success(
         `Cahier d'épreuve prêt — ${subjectInput.trim()}`,
         warnings.length
@@ -1153,15 +1329,22 @@ export const ExamenBlanc: React.FC = () => {
         {
           category: "study",
           persistToDb: true,
-          notifyIfHidden: true,
+          notifyIfHidden: false,
           action: { label: "Ouvrir la copie", to: "/examen-blanc" },
         }
       );
     } catch (err: unknown) {
+      if (cancelRef.current) {
+        generationTracker.dismissJob(examJobId);
+        return;
+      }
       console.error(err);
+      const msg =
+        err instanceof Error ? err.message : "La composition du sujet n'a pas abouti.";
+      generationTracker.failJob(examJobId, msg);
       toast({
         title: "Échec de composition",
-        description: err instanceof Error ? err.message : "La composition du sujet n'a pas abouti.",
+        description: msg,
         variant: "destructive",
       });
     } finally {
@@ -1173,7 +1356,7 @@ export const ExamenBlanc: React.FC = () => {
   const openSession = useCallback((s: ExamSession) => {
     setActiveSession(s);
     setAnswers(s.answers || {});
-    setCorrectionMode(false);
+    setCorrectionMode(Boolean(s.finished));
     setTimerRemainingSec(
       typeof s.timerRemainingSec === "number" ? s.timerRemainingSec : s.durationMin * 60
     );
@@ -1211,14 +1394,15 @@ export const ExamenBlanc: React.FC = () => {
     });
   };
 
-  // Silence clinique actif UNIQUEMENT pendant la composition en cours (et non dans le studio / archives)
+  // Silence clinique actif UNIQUEMENT pendant une épreuve en cours non clôturée
   useEffect(() => {
-    const running = activeView === "exam" && !correctionMode;
-    setExamSilentMode(running);
+    const running =
+      activeView === "exam" && Boolean(activeSession && !activeSession.finished && !correctionMode);
+    setExamSilentMode(running ? true : null);
     return () => {
       setExamSilentMode(null);
     };
-  }, [activeView, correctionMode]);
+  }, [activeView, activeSession, correctionMode]);
 
   const finishAndSave = () => {
     if (!activeSession) return;
@@ -1234,7 +1418,7 @@ export const ExamenBlanc: React.FC = () => {
     setActiveSession(updated);
     setTimerRunning(false);
     setCorrectionMode(true);
-    setExamSilentMode(false);
+    setExamSilentMode(null);
     const pct = Math.round((s.found / Math.max(1, s.total)) * 100);
     const preStats = getStoredUserStats();
     const expectedXp = pct >= 80 ? 220 : pct >= 60 ? 160 : 120;
@@ -1420,7 +1604,7 @@ export const ExamenBlanc: React.FC = () => {
         key={item.id}
         id={`q-${item.id}`}
         onClick={() => setFocusedItemId(item.id)}
-        className={`group rounded-2xl border p-5 sm:p-6 space-y-4 shadow-xs transition-colors scroll-mt-28 ${
+        className={`group rounded-2xl border p-4 sm:p-6 space-y-4 shadow-sm transition-colors scroll-mt-28 ${
           isFocused
             ? "ring-2 ring-[var(--eb-accent)]/35 border-[var(--eb-accent)]/50"
             : "border-[#141413]/[0.08] dark:border-white/[0.08] hover:border-border dark:hover:border-white/20"
@@ -1528,7 +1712,7 @@ export const ExamenBlanc: React.FC = () => {
                   </p>
                 </div>
                 <div className="text-center py-0.5">
-                  <span className="px-3 py-0.5 rounded-full bg-primary/12 text-primary font-mono font-semibold text-[10px] tracking-[0.18em] uppercase">
+                  <span className="px-3 py-0.5 rounded-full bg-primary/10 text-primary font-mono font-semibold text-[10px] tracking-[0.18em] uppercase">
                     PARCE QUE
                   </span>
                 </div>
@@ -1558,6 +1742,9 @@ export const ExamenBlanc: React.FC = () => {
         {item.format === "QNS" ? (
           <>
             <textarea
+              id={`exam-qns-${item.id}`}
+              name={`qns-${item.id}`}
+              aria-label="Votre réponse rédigée"
               value={chosen[0] || ""}
               disabled={!!activeSession?.finished}
               onChange={(e) => {
@@ -1607,7 +1794,9 @@ export const ExamenBlanc: React.FC = () => {
                   <button
                     type="button"
                     key={opt.letter}
+                    disabled={revealed}
                     onClick={() => {
+                      if (revealed) return;
                       setFocusedItemId(item.id);
                       setAnswer(item, opt.letter);
                     }}
@@ -1617,7 +1806,7 @@ export const ExamenBlanc: React.FC = () => {
                       toggleOptionElimination(item.id, opt.letter);
                     }}
                     title={revealed ? undefined : "Clic gauche : sélectionner · Clic droit : barrer ce distracteur"}
-                    className={`w-full text-left p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm transition-all cursor-pointer ${style}`}
+                    className={`w-full text-left p-3.5 rounded-xl border flex items-center justify-between gap-3 text-sm transition-colors ${revealed ? "cursor-default" : "cursor-pointer"} ${style}`}
                   >
                     <span className="flex items-start gap-3 min-w-0">
                       <span
@@ -1672,11 +1861,31 @@ export const ExamenBlanc: React.FC = () => {
                       : "✗ Réponse erronée"}{" "}
                     — Clé officielle : {item.correct.join(", ")}
                   </strong>
-                  {item.trapHighlight && (
-                    <span className="px-2 py-0.5 rounded bg-primary/12 text-primary font-mono text-[10.5px] font-medium">
-                      Point de vigilance : {item.trapHighlight}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {item.trapHighlight && (
+                      <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-mono text-[10.5px] font-medium">
+                        Point de vigilance : {item.trapHighlight}
+                      </span>
+                    )}
+                    {pdfViewer && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenExamCourse(
+                            item.lessonTitle || activeSession?.lessonTitles?.[0],
+                            item.lessonId,
+                            item.sourceQuotes?.[0],
+                            false
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-primary/60 hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Voir le cours</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className="text-[#2A2C32] dark:text-[#E5E3DC]">{item.explanation}</p>
                 {!!item.sourceQuotes?.length && (
@@ -1703,15 +1912,15 @@ export const ExamenBlanc: React.FC = () => {
   };
 
   return (
+    <CourseViewerWorkspace>
     <div
       ref={pageRootRef}
-      data-eb-theme={ebTheme}
       data-eb-font={atkinsonEnabled ? "atkinson" : "jakarta"}
-      className={`eb-studio-root min-h-screen flex flex-col antialiased transition-colors duration-200 ${
-        ebTheme === "obsidienne" ? "dark" : ""
-      }`}
+      className="eb-studio-root min-h-screen flex flex-col bg-background text-foreground antialiased transition-colors duration-200"
     >
       <input
+        id="exam-courses-upload"
+        name="examCoursesFiles"
         ref={coursesInputRef}
         type="file"
         multiple
@@ -1723,6 +1932,8 @@ export const ExamenBlanc: React.FC = () => {
         className="hidden"
       />
       <input
+        id="exam-annales-upload"
+        name="examAnnalesFiles"
         ref={annalesInputRef}
         type="file"
         multiple
@@ -1734,68 +1945,48 @@ export const ExamenBlanc: React.FC = () => {
         className="hidden"
       />
 
-      {/* BARRE SUPÉRIEURE STUDIO 2026 */}
-      <header
-        className="sticky top-0 z-30 backdrop-blur-xl border-b px-4 sm:px-8 h-16 flex items-center justify-between gap-3 transition-colors"
-        style={{
-          backgroundColor:
-            ebTheme === "obsidienne"
-              ? "rgba(9, 10, 12, 0.90)"
-              : ebTheme === "sepia"
-              ? "rgba(250, 249, 245, 0.90)"
-              : "rgba(248, 249, 251, 0.90)",
-          borderColor: "var(--eb-border)",
-        }}
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center eb-display text-base leading-none shrink-0 text-white"
-            style={{ backgroundColor: "var(--eb-accent)" }}
-          >
-            E
-          </div>
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <span className="eb-display text-lg sm:text-xl tracking-tight whitespace-nowrap">
-              Examen Blanc
-            </span>
-            <span className="text-[#141413]/20 dark:text-white/20 hidden sm:inline">/</span>
-            <span className="text-xs font-medium text-muted-foreground truncate max-w-[180px] sm:max-w-[280px] hidden sm:inline">
-              {activeView === "studio"
-                ? subjectInput.trim()
-                  ? `Atelier · ${subjectInput.trim()}`
-                  : "Atelier de calibrage docimologique"
-                : activeView === "library"
-                ? "Archives & copies"
-                : activeSession?.title || "Salle d'épreuve"}
-            </span>
-          </div>
+      {/* BARRE SUPÉRIEURE HARMONISÉE AUX 7 THÈMES STUDIO */}
+      <header className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] md:top-0 z-30 bg-background/95 backdrop-blur-xl border-b border-border/80 px-3 sm:px-8 h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-3 transition-colors">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="hidden sm:inline font-display text-base sm:text-lg font-semibold tracking-tight whitespace-nowrap text-foreground">
+            {activeView === "studio"
+              ? subjectInput.trim()
+                ? `Atelier · ${subjectInput.trim()}`
+                : "Atelier d'examen"
+              : activeView === "library"
+              ? "Copies & archives"
+              : activeSession?.finished
+              ? "Corrigé d'archive"
+              : activeSession?.title || "Salle d'épreuve"}
+          </span>
           <button
             type="button"
             onClick={() => setHowItWorksOpen(true)}
-            className="w-7 h-7 rounded-full border border-border dark:border-white/12 bg-white dark:bg-background text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+            className="w-7 h-7 rounded-full border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
             title="Méthodologie docimologique et protocole de vérification"
           >
             <HelpCircle className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <ThemeToolbar
-            theme={ebTheme}
-            onThemeChange={handleEbThemeChange}
-            atkinsonEnabled={atkinsonEnabled}
-            onToggleAtkinson={handleToggleAtkinson}
-            showFontToggle={activeView === "exam"}
-          />
+        <div className="flex items-center gap-2 shrink-0">
+          {activeView === "exam" && (
+            <button
+              type="button"
+              onClick={handleToggleAtkinson}
+              className={`hidden sm:inline-flex items-center px-2.5 py-1.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+                atkinsonEnabled
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground"
+              }`}
+              title="Activer la police haute lisibilité Atkinson Hyperlegible"
+            >
+              Aa+
+            </button>
+          )}
 
           {/* SÉLECTEUR DE VUE À RESSORT PARTAGÉ */}
-          <nav
-            className="flex items-center p-1 rounded-full border text-xs font-medium shrink-0"
-            style={{
-              backgroundColor: "var(--eb-surface-alt)",
-              borderColor: "var(--eb-border)",
-            }}
-          >
+          <nav className="flex items-center p-1 rounded-full border border-border/80 bg-secondary/60 text-xs font-medium shrink-0">
           {(
             [
               { id: "studio", label: "Atelier" },
@@ -1804,22 +1995,28 @@ export const ExamenBlanc: React.FC = () => {
             ] as const
           ).map((tab) => {
             const isActive = activeView === tab.id;
+            const hasOngoingExam = Boolean(activeSession && !activeSession.finished);
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => {
-                  if (tab.id === "exam" && !activeSession) {
+                  if (tab.id !== "exam" && activeSession?.finished) {
+                    setActiveSession(null);
+                    setCorrectionMode(false);
+                  }
+                  if (tab.id === "exam" && !hasOngoingExam) {
                     toast({
-                      title: "Aucune copie active",
-                      description: "Composez un sujet depuis l'Atelier ou ouvrez une archive.",
+                      title: "Aucune épreuve en cours",
+                      description:
+                        "Composez un nouveau sujet depuis l'Atelier ou consultez un corrigé dans Copies.",
                     });
-                    if (sessions.length > 0) setActiveView("library");
+                    setActiveView(sessions.length > 0 ? "library" : "studio");
                     return;
                   }
                   setActiveView(tab.id);
                 }}
-                className={`relative px-3.5 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                className={`relative px-2.5 sm:px-3.5 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap ${
                   isActive
                     ? "text-foreground font-semibold"
                     : "text-muted-foreground hover:text-foreground"
@@ -1829,10 +2026,15 @@ export const ExamenBlanc: React.FC = () => {
                   <motion.span
                     layoutId="eb-view-pill"
                     transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-full bg-card shadow-xs border border-[#141413]/[0.06] dark:border-white/[0.08]"
+                    className="absolute inset-0 rounded-full bg-card shadow-sm border border-border/80"
                   />
                 )}
-                <span className="relative z-10">{tab.label}</span>
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <span>{tab.label}</span>
+                  {tab.id === "exam" && hasOngoingExam && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  )}
+                </span>
               </button>
             );
           })}
@@ -1840,15 +2042,15 @@ export const ExamenBlanc: React.FC = () => {
         </div>
       </header>
 
-      {/* CAPSULE FLOTTANTE DU CHRONOMÈTRE AU SCROLL */}
+      {/* CAPSULE FLOTTANTE DU CHRONOMÈTRE AU SCROLL (MASQUÉE SI COPIE CLÔTURÉE !) */}
       <AnimatePresence>
-        {activeView === "exam" && activeSession && timerDetached && (
+        {activeView === "exam" && activeSession && !activeSession.finished && timerDetached && (
           <motion.div
             initial={{ opacity: 0, y: -16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 380, damping: 30 }}
-            className="fixed top-20 right-6 z-40 rounded-full bg-[#141413]/95 dark:bg-card/95 text-[#FAF9F5] px-4 py-2 flex items-center gap-3 shadow-2xl border border-white/12 backdrop-blur-xl"
+            className="hidden md:flex fixed top-20 right-6 z-40 rounded-full bg-[#141413]/95 dark:bg-card/95 text-[#FAF9F5] px-4 py-2 items-center gap-3 shadow-2xl border border-white/10 backdrop-blur-xl"
           >
             <button
               type="button"
@@ -1902,7 +2104,7 @@ export const ExamenBlanc: React.FC = () => {
               left: `${sidebarBoundaryLeft}px`,
               transform: `translate(${leftDrawerOpen ? 288 : 0}px, -50%)`,
             }}
-            className="fixed top-1/2 z-40 pl-2 pr-3 py-3 rounded-r-2xl bg-[#141413] dark:bg-card text-[#FAF9F5] shadow-xl border-y border-r border-white/15 flex flex-col items-center gap-1 text-xs font-semibold cursor-pointer hover:bg-primary transition-[transform,colors] duration-300"
+            className="hidden md:flex fixed top-1/2 z-40 pl-2 pr-3 py-3 rounded-r-2xl bg-[#141413] dark:bg-card text-[#FAF9F5] shadow-xl border-y border-r border-white/15 flex-col items-center gap-1 text-xs font-semibold cursor-pointer hover:bg-primary transition-[transform,background-color,color] duration-300"
             title="Ouvrir ou refermer la grille optique"
           >
             <span>{leftDrawerOpen ? "‹" : "›"}</span>
@@ -1912,7 +2114,7 @@ export const ExamenBlanc: React.FC = () => {
           </button>
           <aside
             style={{ left: `${sidebarBoundaryLeft}px` }}
-            className={`fixed top-20 bottom-6 w-72 z-40 rounded-r-3xl bg-white/95 dark:bg-background/95 backdrop-blur-xl border-y border-r border-border dark:border-white/10 shadow-2xl p-5 flex flex-col justify-between transition-all duration-300 ${
+            className={`hidden md:flex fixed top-20 bottom-6 w-72 z-40 rounded-r-3xl bg-white/95 dark:bg-background/95 backdrop-blur-xl border-y border-r border-border dark:border-white/10 shadow-2xl p-5 flex-col justify-between transition-[transform,opacity] duration-300 ${
               leftDrawerOpen
                 ? "translate-x-0 opacity-100"
                 : "-translate-x-full opacity-0 pointer-events-none"
@@ -1936,24 +2138,24 @@ export const ExamenBlanc: React.FC = () => {
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-[#141413]/10 dark:bg-white/10 overflow-hidden">
                   <div
-                    className="bg-primary h-full transition-all duration-300"
+                    className="bg-primary h-full transition-[width] duration-300"
                     style={{ width: `${examStats.pct}%` }} /> </div> <div className="grid grid-cols-3 gap-1.5 pt-1 text-center font-mono tabular-nums text-[11px]"> <div className="p-1.5 rounded-lg bg-white dark:bg-background font-semibold border border-[#141413]/[0.06] dark:border-white/[0.06]"> {examStats.answered} rép. </div> <div className="p-1.5 rounded-lg bg-white dark:bg-background font-semibold border border-[#141413]/[0.06] dark:border-white/[0.06]"> {examStats.remaining} rest. </div> <div className={`p-1.5 rounded-lg bg-white dark:bg-[#151513] font-semibold border border-[#141413]/[0.06] dark:border-white/[0.06] ${
                       revealed ? "text-[#1B7354] dark:text-[#4ADE80]" : "opacity-40"
                     }`}
                   >
-                    {revealed ? `✓ ${examStats.found}` : "✓ —"} </div> </div> </div> <div className="grid grid-cols-5 gap-1.5"> {activeSession.blocks.flatMap((b) => b.items.map((it) => { const a = answers[it.id]; const has = a && a.length > 0 && a[0] !== ""; let cls = "bg-card text-[#141413] dark:text-[#E5E3DC] border-border dark:border-white/12 hover:border-primary"; if (revealed && has && it.format !== "QNS") { cls = isItemCorrect(it, a) ? "bg-[#1B7354] text-white border-[#1B7354]" : "bg-[#BA392D] text-white border-[#BA392D]"; } else if (has) { cls = "bg-foreground text-white dark:text-[#141413] border-foreground"; } const isItemFlagged = flaggedItemIds.has(it.id); return ( <button type="button" key={it.id} onClick={() => { setFocusedItemId(it.id); document .getElementById(`q-${it.id}`)
+                    {revealed ? `✓ ${examStats.found}` : "✓ —"} </div> </div> </div> <div className="grid grid-cols-5 gap-1.5"> {activeSession.blocks.flatMap((b) => b.items.map((it) => { const a = answers[it.id]; const has = a && a.length > 0 && a[0] !== ""; let cls = "bg-card text-[#141413] dark:text-[#E5E3DC] border-border dark:border-white/10 hover:border-primary"; if (revealed && has && it.format !== "QNS") { cls = isItemCorrect(it, a) ? "bg-[#1B7354] text-white border-[#1B7354]" : "bg-[#BA392D] text-white border-[#BA392D]"; } else if (has) { cls = "bg-foreground text-white dark:text-[#141413] border-foreground"; } const isItemFlagged = flaggedItemIds.has(it.id); return ( <button type="button" key={it.id} onClick={() => { setFocusedItemId(it.id); document .getElementById(`q-${it.id}`)
                             ?.scrollIntoView({ behavior: "smooth", block: "center" });
                           setLeftDrawerOpen(false);
                         }}
-                        className={`relative h-8 rounded-lg font-mono tabular-nums text-xs font-semibold transition-all border cursor-pointer ${cls}`} > {it.number} {isItemFlagged && ( <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 border border-white dark:border-slate-900" title="Question marquée à revoir" /> )} </button> ); }) )} </div> </div> <div className="pt-3 border-t border-border dark:border-white/10 space-y-2"> <button type="button" onClick={() => void exportSessionPdf(activeSession)} className="w-full py-2 rounded-xl border dark:border-white/15 bg-card hover:bg-background dark:hover:bg-secondary text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors" > <Download className="w-3.5 h-3.5" /> Imprimer en PDF </button> {!activeSession.finished && ( <button type="button" onClick={finishAndSave} className="w-full py-2.5 rounded-xl bg-primary hover:bg-primary text-primary-foreground text-xs font-semibold transition-colors cursor-pointer" > Clôturer & Corriger la copie </button> )} </div> </aside> </> )} <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-8 py-8 sm:py-10"> <AnimatePresence mode="wait"> {/* ================= VUE 1 : ATELIER DE COMPOSITION ================= */} {activeView === "studio" && ( <motion.div key="view-studio" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.28, ease: EASE_EDITORIAL }} className="space-y-8" > {/* EN-TÊTE ÉDITORIAL */} <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#141413]/[0.08] dark:border-white/[0.08]"> <div className="space-y-2 max-w-2xl"> <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-primary font-medium"> <Compass className="w-3.5 h-3.5" /> Calibrage sur annales & référentiel de cours </div> <h1 className="eb-display text-3xl sm:text-4xl tracking-tight text-foreground leading-[1.08]"> Atelier de composition d&apos;épreuves </h1> <p className="text-sm text-[#5C5B56] dark:text-[#A6A49C] leading-relaxed"> Déposez vos chapitres de cours et vos sujets d&apos;annales : la structure docimologique, les formats rares et la fréquence par chapitre sont mesurés instantanément pour composer un cahier d&apos;examen fidèle à votre faculté. </p> </div> {(lessons.length > 0 || annales.length > 0 || subjectInput.trim()) && ( <button type="button" onClick={resetStudio} className="px-3.5 py-2 rounded-full border dark:border-white/12 bg-white hover:border-primary/50 text-xs font-medium text-[#5C5B56] dark:text-[#B8B6AE] hover:text-foreground flex items-center gap-1.5 shrink-0 self-start sm:self-end cursor-pointer transition-colors" > <RotateCcw className="w-3.5 h-3.5" /> Nouvel atelier </button> )} </div> {/* 01 · CADRE DISCIPLINAIRE */} <section className="rounded-3xl bg-white border border-[#141413]/[0.08] dark:border-white/[0.08] p-6 sm:p-7 space-y-5 shadow-xs"> <div className="flex flex-wrap items-baseline justify-between gap-2"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">01</span> <h2 className="eb-display text-2xl tracking-tight"> Cadre disciplinaire & durée réglementaire </h2> </div> <span className="text-[11px] font-mono text-muted-foreground"> Isole automatiquement chaque matière au sein d&apos;une UE commune </span> </div> <div className="grid grid-cols-1 md:grid-cols-3 gap-4"> <div> <label className="block text-xs font-medium text-[#5C5B56] dark:text-[#A6A49C] mb-1.5"> Unité d&apos;enseignement (UE / Module) </label> <input value={ueInput} onChange={(e) => setUeInput(e.target.value)} placeholder="Ex. : Appareil locomoteur, Droit privé…" className="w-full px-3.5 py-2.5 rounded-xl bg-background border dark:border-white/12 text-sm font-medium text-foreground placeholder:text-[#9C9A92] focus:outline-none focus:bg-white dark:focus:bg-background focus:border-primary transition-colors" /> </div> <div> <label className="block text-xs font-medium text-[#5C5B56] dark:text-[#A6A49C] mb-1.5"> Discipline évaluée <span className="text-primary">*</span> </label> <input value={subjectInput} onChange={(e) => setSubjectInput(e.target.value)} onBlur={() => { if (subjectInput.trim() && !activeWorkspaceKeyRef.current) { switchOrInitSubjectWorkspace(ueInput, subjectInput); } }} placeholder="Ex. : Rhumatologie, Cardiologie, Droit civil…" className="w-full px-3.5 py-2.5 rounded-xl border dark:border-white/12 text-sm font-medium text-foreground placeholder:text-[#9C9A92] focus:outline-none focus:bg-white dark:focus:bg-background focus:border-primary transition-colors" /> </div> <div> <label className="block text-xs font-medium text-[#5C5B56] dark:text-[#A6A49C] mb-1.5"> Durée de l&apos;épreuve </label> <select value={durationMin} onChange={(e) => setDurationMin(parseInt(e.target.value, 10))} className="w-full px-3.5 py-2.5 rounded-xl border dark:border-white/12 text-sm font-mono tabular-nums font-medium text-foreground focus:outline-none focus:border-primary cursor-pointer transition-colors" > {Array.from(new Set([...DURATION_CHOICES, durationMin])) .sort((a, b) => a - b) .map((d) => ( <option key={d} value={d}> {Math.floor(d / 60) > 0 ? `${Math.floor(d / 60)}h${String(d % 60).padStart(2, "0")}`
+                        className={`relative h-8 rounded-lg font-mono tabular-nums text-xs font-semibold transition-colors border cursor-pointer ${cls}`} > {it.number} {isItemFlagged && ( <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 border border-white dark:border-slate-900" title="Question marquée à revoir" /> )} </button> ); }) )} </div> </div> <div className="pt-3 border-t border-border dark:border-white/10 space-y-2"> <button type="button" onClick={() => void exportSessionPdf(activeSession)} className="w-full py-2 rounded-xl border dark:border-white/15 bg-card hover:bg-background dark:hover:bg-secondary text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors" > <Download className="w-3.5 h-3.5" /> Imprimer en PDF </button> {!activeSession.finished && ( <button type="button" onClick={finishAndSave} className="w-full py-2.5 rounded-xl bg-primary hover:bg-primary text-primary-foreground text-xs font-semibold transition-colors cursor-pointer" > Clôturer & Corriger la copie </button> )} </div> </aside> </> )} <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-8 py-5 sm:py-10"> <AnimatePresence mode="wait"> {/* ================= VUE 1 : ATELIER DE COMPOSITION ================= */} {activeView === "studio" && ( <motion.div key="view-studio" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.28, ease: EASE_EDITORIAL }} className="space-y-8" > {/* EN-TÊTE ÉDITORIAL */} <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#141413]/[0.08] dark:border-white/[0.08]"> <div className="space-y-2 max-w-2xl"> <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-primary font-medium"> <Compass className="w-3.5 h-3.5" /> Calibrage sur annales & référentiel de cours </div> <h1 className="eb-display text-3xl sm:text-4xl tracking-tight text-foreground leading-[1.08]"> Atelier de composition d&apos;épreuves </h1> <p className="text-sm text-[#5C5B56] dark:text-[#A6A49C] leading-relaxed"> Déposez vos chapitres de cours et vos sujets d&apos;annales : la structure docimologique, les formats rares et la fréquence par chapitre sont mesurés instantanément pour composer un cahier d&apos;examen fidèle à votre faculté. </p> </div> {(lessons.length > 0 || annales.length > 0 || subjectInput.trim()) && ( <button type="button" onClick={resetStudio} className="px-3.5 py-2 rounded-full border dark:border-white/10 bg-white hover:border-primary/50 text-xs font-medium text-[#5C5B56] dark:text-[#B8B6AE] hover:text-foreground flex items-center gap-1.5 shrink-0 self-start sm:self-end cursor-pointer transition-colors" > <RotateCcw className="w-3.5 h-3.5" /> Nouvel atelier </button> )} </div> {/* 01 · CADRE DISCIPLINAIRE */} <section className="rounded-3xl bg-white border border-[#141413]/[0.08] dark:border-white/[0.08] p-6 sm:p-7 space-y-5 shadow-sm"> <div className="flex flex-wrap items-baseline justify-between gap-2"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">01</span> <h2 className="eb-display text-2xl tracking-tight"> Cadre disciplinaire & durée réglementaire </h2> </div> <span className="text-[11px] font-mono text-muted-foreground"> Isole automatiquement chaque matière au sein d&apos;une UE commune </span> </div> <div className="grid grid-cols-1 md:grid-cols-3 gap-4"> <div> <label htmlFor="exam-ue-input" className="block text-xs font-medium text-[#5C5B56] dark:text-[#A6A49C] mb-1.5"> Unité d&apos;enseignement (UE / Module) </label> <input id="exam-ue-input" name="ueInput" value={ueInput} onChange={(e) => setUeInput(e.target.value)} placeholder="Ex. : Appareil locomoteur, Droit privé…" className="w-full px-3.5 py-2.5 rounded-xl bg-background border dark:border-white/10 text-sm font-medium text-foreground placeholder:text-[#9C9A92] focus:outline-none focus:bg-white dark:focus:bg-background focus:border-primary transition-colors" /> </div> <div> <label htmlFor="exam-subject-input" className="block text-xs font-medium text-[#5C5B56] dark:text-[#A6A49C] mb-1.5"> Discipline évaluée <span className="text-primary">*</span> </label> <input id="exam-subject-input" name="subjectInput" value={subjectInput} onChange={(e) => setSubjectInput(e.target.value)} onBlur={() => { if (subjectInput.trim() && !activeWorkspaceKeyRef.current) { switchOrInitSubjectWorkspace(ueInput, subjectInput); } }} placeholder="Ex. : Rhumatologie, Cardiologie, Droit civil…" className="w-full px-3.5 py-2.5 rounded-xl border dark:border-white/10 text-sm font-medium text-foreground placeholder:text-[#9C9A92] focus:outline-none focus:bg-white dark:focus:bg-background focus:border-primary transition-colors" /> </div> <div> <label htmlFor="exam-duration-select" className="block text-xs font-medium text-[#5C5B56] dark:text-[#A6A49C] mb-1.5"> Durée de l&apos;épreuve </label> <select id="exam-duration-select" name="durationMin" value={durationMin} onChange={(e) => setDurationMin(parseInt(e.target.value, 10))} className="w-full px-3.5 py-2.5 rounded-xl border dark:border-white/10 text-sm font-mono tabular-nums font-medium text-foreground focus:outline-none focus:border-primary cursor-pointer transition-colors" > {Array.from(new Set([...DURATION_CHOICES, durationMin])) .sort((a, b) => a - b) .map((d) => ( <option key={d} value={d}> {Math.floor(d / 60) > 0 ? `${Math.floor(d / 60)}h${String(d % 60).padStart(2, "0")}`
                               : `${d} minutes`} </option> ))} </select> </div> </div> {(detectedUeSubjects.length > 1 || workspacePendingSwitch) && ( <div className="pt-3 border-t border-[#141413]/[0.07] dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3"> <div className="flex flex-wrap items-center gap-1.5"> <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground mr-1"> Disciplines de l&apos;UE : </span> {detectedUeSubjects.map((subj) => { const targetKey = buildSubjectWorkspaceKey(ueInput, subj); const isCurrent = normalizeWsPart(subjectInput) === normalizeWsPart(subj) && !workspacePendingSwitch; const savedCount = targetKey === activeWorkspaceKeyRef.current ? lessons.length : subjectWorkspaces[targetKey]?.lessons?.length || 0; return ( <button key={subj} type="button" onClick={() => { switchOrInitSubjectWorkspace(ueInput, subj); toast({ title: `Espace actif : ${subj}`,
                                 description: `Référentiel isolé pour « ${subj} » · ${annales.length} annale(s) d'UE partagée(s).`,
                               });
                             }}
-                            className={`px-3 py-1 rounded-full text-xs font-medium border transition-all cursor-pointer flex items-center gap-1.5 ${
+                            className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
                               isCurrent
                                 ? "bg-foreground text-white dark:text-[#141413] border-foreground"
-                                : "bg-background dark:bg-card text-[#5C5B56] dark:text-[#B8B6AE] border-border dark:border-white/12 hover:border-primary"
+                                : "bg-background dark:bg-card text-[#5C5B56] dark:text-[#B8B6AE] border-border dark:border-white/10 hover:border-primary"
                             }`}
                           >
                             <span>{subj}</span>
@@ -1985,7 +2187,7 @@ export const ExamenBlanc: React.FC = () => {
                     exit={{ opacity: 0, height: 0 }}
                     className="overflow-hidden"
                   >
-                    <div className="p-4 rounded-2xl bg-white dark:bg-background border border-primary/35 space-y-2 shadow-xs">
+                    <div className="p-4 rounded-2xl bg-white dark:bg-background border border-primary/35 space-y-2 shadow-sm">
                       <div className="flex items-center justify-between gap-3 text-xs font-medium">
                         <span className="flex items-center gap-2.5 min-w-0">
                           <Loader2 className="w-4 h-4 animate-spin text-primary shrink-0" />
@@ -2007,16 +2209,16 @@ export const ExamenBlanc: React.FC = () => {
                       </div>
                       <div className="h-1 rounded-full bg-[#141413]/10 dark:bg-white/10 overflow-hidden">
                         <div
-                          className="h-full bg-primary transition-all duration-200"
-                          style={{ width: `${readingProgress?.pct ?? 50}%` }} /> </div> </div> </motion.div> )} </AnimatePresence> {/* 02 · CORPUS DOCUMENTAIRE (DOUBLE PÔLE GLISSER-DÉPOSER) */} <section className="space-y-3"> <div className="flex flex-wrap items-center justify-between gap-2 px-1"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">02</span> <h2 className="eb-display text-2xl tracking-tight">Corpus documentaire</h2> </div> <label className="inline-flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer select-none"> <input type="checkbox" checked={forceOpticalScan} onChange={(e) => setForceOpticalScan(e.target.checked)} className="rounded border-border accent-primary" /> Forcer la lecture optique sur les PDF mixtes </label> </div> <div className="grid grid-cols-1 md:grid-cols-2 gap-5"> {/* PÔLE A : COURS */} <div onDragOver={(e) => { e.preventDefault(); setDragTarget("courses"); }} onDragLeave={() => setDragTarget(null)} onDrop={(e) => { e.preventDefault(); setDragTarget(null); void ingestFiles(e.dataTransfer.files, "courses"); }} className={`rounded-3xl bg-white dark:bg-[#151513] border p-6 flex flex-col justify-between gap-4 transition-colors shadow-xs ${
+                          className="h-full bg-primary transition-[width] duration-200"
+                          style={{ width: `${readingProgress?.pct ?? 50}%` }} /> </div> </div> </motion.div> )} </AnimatePresence> {/* 02 · CORPUS DOCUMENTAIRE (DOUBLE PÔLE GLISSER-DÉPOSER) */} <section className="space-y-3"> <div className="flex flex-wrap items-center justify-between gap-2 px-1"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">02</span> <h2 className="eb-display text-2xl tracking-tight">Corpus documentaire</h2> </div> <label htmlFor="exam-force-optical-scan" className="inline-flex items-center gap-2 text-[11px] text-muted-foreground cursor-pointer select-none"> <input id="exam-force-optical-scan" name="forceOpticalScan" type="checkbox" checked={forceOpticalScan} onChange={(e) => setForceOpticalScan(e.target.checked)} className="rounded border-border accent-primary" /> Forcer la lecture optique sur les PDF mixtes </label> </div> <div className="grid grid-cols-1 md:grid-cols-2 gap-5"> {/* PÔLE A : COURS */} <div onDragOver={(e) => { e.preventDefault(); setDragTarget("courses"); }} onDragLeave={() => setDragTarget(null)} onDrop={(e) => { e.preventDefault(); setDragTarget(null); void ingestFiles(e.dataTransfer.files, "courses"); }} className={`rounded-3xl bg-white dark:bg-[#151513] border p-6 flex flex-col justify-between gap-4 transition-colors shadow-sm ${
                       dragTarget === "courses"
                         ? "border-primary bg-primary/[0.03]"
                         : "border-[#141413]/[0.08] dark:border-white/[0.08]"
-                    }`} > <div className="space-y-4"> <div className="flex items-start justify-between gap-2"> <div> <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground block"> Référentiel de vérité </span> <h3 className="font-semibold text-base mt-0.5">Chapitres de cours</h3> <p className="text-xs text-muted-foreground mt-0.5"> Source unique des faits, valeurs seuils et corrigés </p> </div> <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-full bg-background dark:bg-card border border-border dark:border-white/10"> {usableLessons.length} cours </span> </div> <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1"> {activeLessons.length === 0 ? ( <div onClick={() => coursesInputRef.current?.click()} className="py-9 px-4 text-center border border-dashed dark:border-white/15 rounded-2xl bg-background/60 dark:bg-card/50 hover:border-primary/50 transition-colors cursor-pointer space-y-1.5" > <FileText className="w-5 h-5 mx-auto text-muted-foreground" /> <p className="text-xs font-medium text-[#5C5B56] dark:text-[#B8B6AE]"> Glissez vos polycopiés ou diaporamas ici </p> <p className="text-[11px] font-mono text-[#8C8B85]"> PDF, DOCX, PPTX, ODT, RTF, TXT </p> </div> ) : ( activeLessons.map((c) => ( <div key={c.id} className="px-3 py-2.5 rounded-xl dark:bg-card border border-[#141413]/[0.06] dark:border-white/[0.06] flex justify-between items-center text-xs gap-2 group" > <div className="min-w-0 flex-1"> <span className="font-medium block truncate" title={c.title}> {cleanLessonTitle(c.title)} </span> <span className="text-[10.5px] text-muted-foreground font-mono tabular-nums"> {c.wordCount.toLocaleString("fr-FR")} mots · {c.sizeLabel} {c.duplicateOf ? " · doublon ignoré" : ""} </span> </div> <button type="button" onClick={() => removeLesson(c.id)} className="text-[#8C8B85] hover:text-[#BA392D] p-1 cursor-pointer shrink-0 transition-colors" title="Retirer ce cours" > <X className="w-3.5 h-3.5" /> </button> </div> )) )} </div> </div> <div className="grid grid-cols-2 gap-2.5 pt-1"> <button type="button" disabled={isReading} onClick={() => coursesInputRef.current?.click()} className="py-2.5 px-3 rounded-xl bg-foreground hover:bg-primary text-primary-foreground dark:text-[#141413] dark:hover:text-primary-foreground text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors" > <Upload className="w-3.5 h-3.5" /> Importer </button> <button type="button" onClick={openLibraryPicker} className="py-2.5 px-3 rounded-xl border dark:border-white/15 dark:bg-card hover:border-primary/60 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors" > <LibraryIcon className="w-3.5 h-3.5" /> Bibliothèque </button> </div> </div> {/* PÔLE B : ANNALES */} <div onDragOver={(e) => { e.preventDefault(); setDragTarget("annales"); }} onDragLeave={() => setDragTarget(null)} onDrop={(e) => { e.preventDefault(); setDragTarget(null); void ingestFiles(e.dataTransfer.files, "annales"); }} className={`rounded-3xl bg-white dark:bg-[#151513] border p-6 flex flex-col justify-between gap-4 transition-colors shadow-xs ${
+                    }`} > <div className="space-y-4"> <div className="flex items-start justify-between gap-2"> <div> <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground block"> Référentiel de vérité </span> <h3 className="font-semibold text-base mt-0.5">Chapitres de cours</h3> <p className="text-xs text-muted-foreground mt-0.5"> Source unique des faits, valeurs seuils et corrigés </p> </div> <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-full bg-background dark:bg-card border border-border dark:border-white/10"> {usableLessons.length} cours </span> </div> <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1"> {activeLessons.length === 0 ? ( <div onClick={() => coursesInputRef.current?.click()} className="py-9 px-4 text-center border border-dashed dark:border-white/15 rounded-2xl bg-background/60 dark:bg-card/50 hover:border-primary/50 transition-colors cursor-pointer space-y-1.5" > <FileText className="w-5 h-5 mx-auto text-muted-foreground" /> <p className="text-xs font-medium text-[#5C5B56] dark:text-[#B8B6AE]"> Glissez vos polycopiés ou diaporamas ici </p> <p className="text-[11px] font-mono text-[#8C8B85]"> PDF, DOCX, PPTX, ODT, RTF, TXT </p> </div> ) : ( activeLessons.map((c) => ( <div key={c.id} className="px-3 py-2.5 rounded-xl dark:bg-card border border-[#141413]/[0.06] dark:border-white/[0.06] flex justify-between items-center text-xs gap-2 group" > <div className="min-w-0 flex-1"> <span className="font-medium block truncate" title={c.title}> {cleanLessonTitle(c.title)} </span> <span className="text-[10.5px] text-muted-foreground font-mono tabular-nums"> {c.wordCount.toLocaleString("fr-FR")} mots · {c.sizeLabel} {c.duplicateOf ? " · doublon ignoré" : ""} </span> </div> <div className="flex items-center gap-1 shrink-0"> {pdfViewer && ( <button type="button" onClick={() => handleOpenExamCourse(c.title, c.id, undefined, false)} className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:border-primary/60 hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Voir le cours" > <BookOpen className="w-3 h-3" aria-hidden="true" /> <span className="hidden sm:inline">Voir le cours</span> </button> )} <button type="button" onClick={() => removeLesson(c.id)} className="text-[#8C8B85] hover:text-[#BA392D] p-1 cursor-pointer shrink-0 transition-colors" title="Retirer ce cours" > <X className="w-3.5 h-3.5" /> </button> </div> </div> )) )} </div> </div> <div className="grid grid-cols-2 gap-2.5 pt-1"> <button type="button" disabled={isReading} onClick={() => coursesInputRef.current?.click()} className="py-2.5 px-3 rounded-xl bg-foreground hover:bg-primary text-primary-foreground dark:text-[#141413] dark:hover:text-primary-foreground text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors" > <Upload className="w-3.5 h-3.5" /> Importer </button> <button type="button" onClick={() => void openLibraryPicker()} className="py-2.5 px-3 rounded-xl border dark:border-white/15 dark:bg-card hover:border-primary/60 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors" > <LibraryIcon className="w-3.5 h-3.5" /> Bibliothèque </button> </div> </div> {/* PÔLE B : ANNALES */} <div onDragOver={(e) => { e.preventDefault(); setDragTarget("annales"); }} onDragLeave={() => setDragTarget(null)} onDrop={(e) => { e.preventDefault(); setDragTarget(null); void ingestFiles(e.dataTransfer.files, "annales"); }} className={`rounded-3xl bg-white dark:bg-[#151513] border p-6 flex flex-col justify-between gap-4 transition-colors shadow-sm ${
                       dragTarget === "annales"
                         ? "border-primary bg-primary/[0.03]"
                         : "border-[#141413]/[0.08] dark:border-white/[0.08]"
-                    }`} > <div className="space-y-4"> <div className="flex items-start justify-between gap-2"> <div> <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary block"> Empreinte docimologique </span> <h3 className="font-semibold text-base mt-0.5"> Annales & sujets d&apos;évaluation </h3> <p className="text-xs text-muted-foreground mt-0.5"> Calibre le volume, les formats rares et le style des énoncés </p> </div> <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 border border-primary/20"> {annales.length} sujet{annales.length > 1 ? "s" : ""} </span> </div> <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1"> {annales.length === 0 ? ( <div onClick={() => annalesInputRef.current?.click()} className="py-9 px-4 text-center border border-dashed border-primary/30 rounded-2xl bg-primary/[0.03] hover:bg-primary/[0.06] transition-colors cursor-pointer space-y-1.5" > <Fingerprint className="w-5 h-5 mx-auto text-primary" /> <p className="text-xs font-medium text-[#5C5B56] dark:text-[#B8B6AE]"> Déposez vos sujets passés (optionnel mais recommandé) </p> <p className="text-[11px] font-mono text-[#8C8B85]"> Sans annale, un calibre standard de 12 QCM est appliqué </p> </div> ) : ( annales.map((a) => ( <div key={a.id} className="px-3 py-2.5 rounded-xl bg-background dark:bg-card border border-[#141413]/[0.06] dark:border-white/[0.06] flex justify-between items-center text-xs gap-2" > <div className="min-w-0 flex-1"> <span className="font-medium block truncate" title={a.title}> {a.title} </span> <span className="text-[10.5px] text-muted-foreground font-mono tabular-nums"> {a.year ? `Session ${a.year}` : "Session non datée"} ·{" "} {a.wordCount.toLocaleString("fr-FR")} mots ·{" "} {sanitizeSizeBadge(a.sizeLabel)} </span> </div> <button type="button" onClick={() => setAnnales((prev) => prev.filter((x) => x.id !== a.id)) } className="text-[#8C8B85] hover:text-[#BA392D] p-1 cursor-pointer shrink-0 transition-colors" title="Retirer cette annale" > <X className="w-3.5 h-3.5" /> </button> </div> )) )} </div> </div> <button type="button" disabled={isReading} onClick={() => annalesInputRef.current?.click()} className="w-full py-2.5 px-3 rounded-xl border border-primary/35 bg-primary/[0.07] hover:bg-primary text-primary hover:text-primary-foreground text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors" > <Upload className="w-3.5 h-3.5" /> Ajouter des annales ou évaluations </button> </div> </div> </section> {/* 03 · CALIBRAGE DOCIMOLOGIQUE & MATRICE D'INCIDENCE */} {(usableLessons.length > 0 || !!analysis) && ( <section className="rounded-3xl bg-white dark:bg-background border border-[#141413]/[0.08] dark:border-white/[0.08] p-6 sm:p-7 space-y-6 shadow-xs"> <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"> <div className="space-y-1"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">03</span> <h2 className="eb-display text-2xl tracking-tight"> Calibrage docimologique & empreinte des sujets </h2> </div> <p className="text-xs text-muted-foreground max-w-2xl"> {subjectInput.trim() ? `Mesure directe sur « ${subjectInput.trim()} » : isolation des sections d'UE, décompte exact des formats et corrélation lexicale aux chapitres.`
+                    }`} > <div className="space-y-4"> <div className="flex items-start justify-between gap-2"> <div> <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary block"> Empreinte docimologique </span> <h3 className="font-semibold text-base mt-0.5"> Annales & sujets d&apos;évaluation </h3> <p className="text-xs text-muted-foreground mt-0.5"> Calibre le volume, les formats rares et le style des énoncés </p> </div> <span className="font-mono tabular-nums text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 border border-primary/20"> {annales.length} sujet{annales.length > 1 ? "s" : ""} </span> </div> <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1"> {annales.length === 0 ? ( <div onClick={() => annalesInputRef.current?.click()} className="py-9 px-4 text-center border border-dashed border-primary/30 rounded-2xl bg-primary/[0.03] hover:bg-primary/[0.06] transition-colors cursor-pointer space-y-1.5" > <Fingerprint className="w-5 h-5 mx-auto text-primary" /> <p className="text-xs font-medium text-[#5C5B56] dark:text-[#B8B6AE]"> Déposez vos sujets passés (optionnel mais recommandé) </p> <p className="text-[11px] font-mono text-[#8C8B85]"> Sans annale, un calibre standard de 12 QCM est appliqué </p> </div> ) : ( annales.map((a) => ( <div key={a.id} className="px-3 py-2.5 rounded-xl bg-background dark:bg-card border border-[#141413]/[0.06] dark:border-white/[0.06] flex justify-between items-center text-xs gap-2" > <div className="min-w-0 flex-1"> <span className="font-medium block truncate" title={a.title}> {a.title} </span> <span className="text-[10.5px] text-muted-foreground font-mono tabular-nums"> {a.year ? `Session ${a.year}` : "Session non datée"} ·{" "} {a.wordCount.toLocaleString("fr-FR")} mots ·{" "} {sanitizeSizeBadge(a.sizeLabel)} </span> </div> <button type="button" onClick={() => setAnnales((prev) => prev.filter((x) => x.id !== a.id)) } className="text-[#8C8B85] hover:text-[#BA392D] p-1 cursor-pointer shrink-0 transition-colors" title="Retirer cette annale" > <X className="w-3.5 h-3.5" /> </button> </div> )) )} </div> </div> <button type="button" disabled={isReading} onClick={() => annalesInputRef.current?.click()} className="w-full py-2.5 px-3 rounded-xl border border-primary/35 bg-primary/[0.07] hover:bg-primary text-primary hover:text-primary-foreground text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors" > <Upload className="w-3.5 h-3.5" /> Ajouter des annales ou évaluations </button> </div> </div> </section> {/* 03 · CALIBRAGE DOCIMOLOGIQUE & MATRICE D'INCIDENCE */} {(usableLessons.length > 0 || !!analysis) && ( <section className="rounded-3xl bg-white dark:bg-background border border-[#141413]/[0.08] dark:border-white/[0.08] p-6 sm:p-7 space-y-6 shadow-sm"> <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"> <div className="space-y-1"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">03</span> <h2 className="eb-display text-2xl tracking-tight"> Calibrage docimologique & empreinte des sujets </h2> </div> <p className="text-xs text-muted-foreground max-w-2xl"> {subjectInput.trim() ? `Mesure directe sur « ${subjectInput.trim()} » : isolation des sections d'UE, décompte exact des formats et corrélation lexicale aux chapitres.`
                           : "Saisissez l'intitulé de la discipline à l'étape 01 pour activer le calibrage automatique."}
                       </p>
                     </div>
@@ -2058,7 +2260,7 @@ export const ExamenBlanc: React.FC = () => {
                       </div>
                       <div className="h-1 rounded-full bg-[#141413]/10 dark:bg-white/10 overflow-hidden">
                         <div
-                          className="h-full bg-primary transition-all duration-300"
+                          className="h-full bg-primary transition-[width] duration-300"
                           style={{ width: `${progressPct(analysisProgress)}%` }}
                         />
                       </div>
@@ -2111,17 +2313,17 @@ export const ExamenBlanc: React.FC = () => {
                           {
                             k: "Chapitres ciblés",
                             v: `${selectedLessonIds.length} / ${quota}`,
-                            sub: `Sur ${usableLessons.length} cours indexé(s)`, }, ].map((metric) => ( <div key={metric.k} className="p-4 rounded-2xl bg-background dark:bg-card border border-[#141413]/[0.07] dark:border-white/[0.07] space-y-1" > <div className="text-[11px] font-medium text-muted-foreground"> {metric.k} </div> <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-foreground"> {metric.v} </div> <div className="text-[10.5px] font-mono text-[#8C8B85] truncate"> {metric.sub} </div> </div> ))} </div> {/* SYNTHÈSE STYLISTIQUE & RÉPARTITION DES FORMATS */} <div className="p-5 rounded-2xl dark:bg-card border border-[#141413]/[0.07] dark:border-white/[0.07] space-y-4"> <div className="flex flex-wrap items-center justify-between gap-2"> <span className="font-mono text-[10.5px] uppercase tracking-[0.15em] font-semibold text-primary"> Architecture docimologique observée </span> {(analysis.style?.measuredProfile?.tracedCount || 0) > 0 && ( <button type="button" onClick={() => setShowDnaModal(true)} className="px-3 py-1 rounded-full bg-white border border-border dark:border-white/12 hover:border-primary text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors" > <Eye className="w-3.5 h-3.5 text-primary" /> Spécimens & métriques </button> )} </div> <p className="text-xs sm:text-[13px] text-[#2A2C32] dark:text-[#E5E3DC] leading-relaxed"> {analysis.style?.professorSignatureSummary} </p> {(() => { const entries = Object.entries(analysis.formatDistribution || {}) .filter(([f, n]) => Boolean(EB_FORMAT_LABELS[f as EBFormat]) && (n || 0) > 0) .sort((a, b) => (b[1] || 0) - (a[1] || 0)); const totalFmtCount = entries.reduce((s, [, n]) => s + (n || 0), 0); const perExamStats = analysis.formatStatsPerExam || []; if (entries.length === 0) return null; return ( <div className="flex flex-wrap gap-2 pt-1"> {entries.map(([f, n], idx) => { const fmtKey = f as EBFormat; const stat = perExamStats.find((s) => s.format === fmtKey); const pct = analysis.formatPercentages?.[fmtKey] !== undefined ? analysis.formatPercentages[fmtKey]! : Math.round(((n || 0) / Math.max(1, totalFmtCount)) * 100); const isRare = stat ? stat.isRare : pct < 15; const isDominant = stat ? stat.isDominant : idx === 0; const plannedQuota = stat?.plannedInExamBlanc ?? analysis.plannedExamFormatCounts?.[fmtKey] ?? stat?.maxInSingleExam ?? 1; return ( <span key={f} className={`px-3 py-1.5 rounded-xl border font-mono tabular-nums text-[11px] flex items-center gap-2 ${
+                            sub: `Sur ${usableLessons.length} cours indexé(s)`, }, ].map((metric) => ( <div key={metric.k} className="p-4 rounded-2xl bg-background dark:bg-card border border-[#141413]/[0.07] dark:border-white/[0.07] space-y-1" > <div className="text-[11px] font-medium text-muted-foreground"> {metric.k} </div> <div className="text-2xl font-mono tabular-nums font-semibold tracking-tight text-foreground"> {metric.v} </div> <div className="text-[10.5px] font-mono text-[#8C8B85] truncate"> {metric.sub} </div> </div> ))} </div> {/* SYNTHÈSE STYLISTIQUE & RÉPARTITION DES FORMATS */} <div className="p-5 rounded-2xl dark:bg-card border border-[#141413]/[0.07] dark:border-white/[0.07] space-y-4"> <div className="flex flex-wrap items-center justify-between gap-2"> <span className="font-mono text-[10.5px] uppercase tracking-[0.15em] font-semibold text-primary"> Architecture docimologique observée </span> {(analysis.style?.measuredProfile?.tracedCount || 0) > 0 && ( <button type="button" onClick={() => setShowDnaModal(true)} className="px-3 py-1 rounded-full bg-white border border-border dark:border-white/10 hover:border-primary text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors" > <Eye className="w-3.5 h-3.5 text-primary" /> Spécimens & métriques </button> )} </div> <p className="text-xs sm:text-[13px] text-[#2A2C32] dark:text-[#E5E3DC] leading-relaxed"> {analysis.style?.professorSignatureSummary} </p> {(() => { const entries = Object.entries(analysis.formatDistribution || {}) .filter(([f, n]) => Boolean(EB_FORMAT_LABELS[f as EBFormat]) && (n || 0) > 0) .sort((a, b) => (b[1] || 0) - (a[1] || 0)); const totalFmtCount = entries.reduce((s, [, n]) => s + (n || 0), 0); const perExamStats = analysis.formatStatsPerExam || []; if (entries.length === 0) return null; return ( <div className="flex flex-wrap gap-2 pt-1"> {entries.map(([f, n], idx) => { const fmtKey = f as EBFormat; const stat = perExamStats.find((s) => s.format === fmtKey); const pct = analysis.formatPercentages?.[fmtKey] !== undefined ? analysis.formatPercentages[fmtKey]! : Math.round(((n || 0) / Math.max(1, totalFmtCount)) * 100); const isRare = stat ? stat.isRare : pct < 15; const isDominant = stat ? stat.isDominant : idx === 0; const plannedQuota = stat?.plannedInExamBlanc ?? analysis.plannedExamFormatCounts?.[fmtKey] ?? stat?.maxInSingleExam ?? 1; return ( <span key={f} className={`px-3 py-1.5 rounded-xl border font-mono tabular-nums text-[11px] flex items-center gap-2 ${
                                       isDominant
                                         ? "bg-foreground border-foreground text-white dark:text-[#141413]"
                                         : isRare
                                         ? "bg-primary/[0.08] border-primary/30 text-primary"
-                                        : "bg-white dark:bg-background border-border dark:border-white/12 text-[#141413] dark:text-[#E5E3DC]"
+                                        : "bg-white dark:bg-background border-border dark:border-white/10 text-[#141413] dark:text-[#E5E3DC]"
                                     }`} > <span className="font-semibold"> {EB_FORMAT_SHORT_LABELS[fmtKey]} </span> <span className="opacity-80"> {plannedQuota} QCM ({pct}%) </span> </span> ); })} </div> ); })()} {analysis.style?.detectedGroupageCode && ( <div className="text-[11px] font-mono text-[#5C5B56] dark:text-[#B8B6AE] bg-white dark:bg-background px-3 py-1.5 rounded-lg border border-border dark:border-white/10 inline-block"> <strong className="text-foreground"> Code de groupage : </strong>{" "} {analysis.style.detectedGroupageCode} </div> )} </div> <CorpusHealthDrawer analysis={analysis} programGaps={programGaps} onRerunOpticalOcr={(examTitle) => { setForceOpticalScan(true); toast({ title: "Mode OCR haute précision armé", description: `Ré-importez « ${examTitle} » dans la zone Annales pour déclencher Mistral OCR 3.`, }); annalesInputRef.current?.click(); }} /> {/* TRAÇABILITÉ ÉPREUVE PAR ÉPREUVE */} {analysis.exams.length > 0 && ( <div className="space-y-2"> <h4 className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground"> Détail par sujet d&apos;annale ({analysis.exams.length}) </h4> <div className="space-y-1.5"> {analysis.exams.map((e) => { const open = expandedExamId === e.examId; return ( <div key={e.examId} className="rounded-2xl border border-[#141413]/[0.08] dark:border-white/[0.08] overflow-hidden" > <button type="button" onClick={() => setExpandedExamId(open ? null : e.examId)} className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-background dark:bg-card hover:bg-secondary dark:hover:bg-secondary transition-colors cursor-pointer" > <span className="min-w-0"> <span className="flex items-center gap-2"> <span className="block text-xs font-semibold truncate"> {e.title} </span> {e.ignoredReason === "OTHER_SUBJECT" && ( <span className="px-2 py-0.5 rounded-full bg-[#141413]/10 dark:bg-white/10 text-[10px] font-mono shrink-0"> Autre discipline </span> )} {e.ignoredReason === "DUPLICATE_EXAM" && ( <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-mono shrink-0"> Doublon fusionné </span> )} </span> <span className="block text-[10.5px] text-muted-foreground font-mono tabular-nums mt-0.5"> {e.ignoredReason ? e.ignoredReason === "DUPLICATE_EXAM" ? `Fusionné avec « ${e.duplicateOfTitle || "sujet précédent"} »`
                                             : "Section hors discipline cible"
-                                          : `${e.questionCount} QCM retenus · ${e.caseCount} dossier(s) · ${e.lessonsUsed.length} chapitre(s) corrélé(s)`} </span> </span> {open ? ( <ChevronDown className="w-4 h-4 shrink-0 text-[#6E6D68]" /> ) : ( <ChevronRight className="w-4 h-4 shrink-0 text-[#6E6D68]" /> )} </button> {open && ( <div className="p-4 space-y-2 text-xs bg-white border-t border-[#141413]/[0.06] dark:border-white/[0.06]"> {!e.ignoredReason && ( <> <div className="flex flex-wrap gap-1.5"> {Object.entries(e.formatCounts) .filter( ([f, n]) => Boolean(EB_FORMAT_LABELS[f as EBFormat]) && (n || 0) > 0 ) .map(([f, n]) => ( <span key={f} className="px-2.5 py-0.5 rounded-md bg-background dark:bg-card border border-border dark:border-white/10 font-mono tabular-nums text-[10.5px]" > {EB_FORMAT_SHORT_LABELS[f as EBFormat]} × {n} </span> ))} </div> <p className="text-[#5C5B56] dark:text-[#B8B6AE]"> <strong className="text-foreground"> Chapitres sollicités : </strong>{" "} {e.lessonsUsed.length ? e.lessonsUsed .map( (id) => analysis.lessonStats.find( (s) => s.lessonId === id )?.title || id ) .join(" · ") : "aucune correspondance lexicale directe avec les cours chargés"} </p> </> )} {Array.isArray(e.summaryNotes) && e.summaryNotes.length > 0 && ( <ul className="space-y-0.5 text-[11px] text-muted-foreground list-disc list-inside"> {e.summaryNotes.map((note, idx) => ( <li key={idx}>{note}</li> ))} </ul> )} </div> )} </div> ); })} </div> </div> )} </div> ) : ( <div className="p-6 rounded-2xl dark:bg-card border border-dashed dark:border-white/15 text-center text-xs text-muted-foreground"> Renseignez l&apos;intitulé exact de la discipline à l&apos;étape 01 pour afficher instantanément le calibrage docimologique. </div> )} </section> )} {/* 04 · SÉLECTION DES CHAPITRES & COMPOSITION DU CAHIER */} {analysis && usableLessons.length > 0 && ( <section className="rounded-3xl bg-white border border-[#141413]/[0.08] dark:border-white/[0.08] p-6 sm:p-7 space-y-6 shadow-xs"> <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#141413]/[0.08] dark:border-white/[0.08]"> <div className="space-y-1"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">04</span> <h2 className="eb-display text-2xl tracking-tight"> Programme de la session ({selectedLessonIds.length} / {quota} chapitre {quota > 1 ? "s" : ""}) </h2> </div> <p className="text-xs text-muted-foreground"> Fréquence historique relevée sur les annales importées (indicative, sans prédiction du prochain sujet). </p> </div> <div className="flex flex-wrap items-center gap-2"> <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full dark:bg-card border dark:border-white/12 text-xs"> <SlidersHorizontal className="w-3.5 h-3.5 text-[#6E6D68]" /> <span className="text-[#5C5B56] dark:text-[#B8B6AE]">Quota :</span> <input type="number" min={1} max={Math.max(1, usableLessons.length)} value={quota} onChange={(e) => { const val = Math.max( 1, Math.min(usableLessons.length, parseInt(e.target.value, 10) || 1) ); setCustomQuota(val); setSelectedLessonIds((prev) => prev.slice(0, val)); }} className="w-12 bg-transparent font-mono tabular-nums font-semibold text-center focus:outline-none" /> </div> <button type="button" onClick={selectMostFrequentLessons} className="px-3.5 py-1.5 rounded-full bg-foreground text-primary-foreground dark:text-[#141413] hover:bg-primary dark:hover:text-primary-foreground text-xs font-semibold cursor-pointer transition-colors" > Top {quota} observé </button> <button type="button" onClick={() => setProbSortOrder(probSortOrder === "desc" ? "asc" : "desc")} className="px-3 py-1.5 rounded-full border dark:border-white/12 dark:bg-card text-xs font-medium flex items-center gap-1.5 cursor-pointer hover:border-primary/50 transition-colors" > <ArrowUpDown className="w-3 h-3" /> {probSortOrder === "desc" ? "Plus fréquents" : "Moins fréquents"} </button> </div> </div> <div className="grid grid-cols-1 md:grid-cols-2 gap-3"> {rankedLessons.map((st) => { const isSel = selectedLessonIds.includes(st.lessonId); const expanded = expandedLessonId === st.lessonId; return ( <div key={st.lessonId} className={`rounded-2xl border transition-all ${
+                                          : `${e.questionCount} QCM retenus · ${e.caseCount} dossier(s) · ${e.lessonsUsed.length} chapitre(s) corrélé(s)`} </span> </span> {open ? ( <ChevronDown className="w-4 h-4 shrink-0 text-[#6E6D68]" /> ) : ( <ChevronRight className="w-4 h-4 shrink-0 text-[#6E6D68]" /> )} </button> {open && ( <div className="p-4 space-y-2 text-xs bg-white border-t border-[#141413]/[0.06] dark:border-white/[0.06]"> {!e.ignoredReason && ( <> <div className="flex flex-wrap gap-1.5"> {Object.entries(e.formatCounts) .filter( ([f, n]) => Boolean(EB_FORMAT_LABELS[f as EBFormat]) && (n || 0) > 0 ) .map(([f, n]) => ( <span key={f} className="px-2.5 py-0.5 rounded-md bg-background dark:bg-card border border-border dark:border-white/10 font-mono tabular-nums text-[10.5px]" > {EB_FORMAT_SHORT_LABELS[f as EBFormat]} × {n} </span> ))} </div> <p className="text-[#5C5B56] dark:text-[#B8B6AE]"> <strong className="text-foreground"> Chapitres sollicités : </strong>{" "} {e.lessonsUsed.length ? e.lessonsUsed .map( (id) => analysis.lessonStats.find( (s) => s.lessonId === id )?.title || id ) .join(" · ") : "aucune correspondance lexicale directe avec les cours chargés"} </p> </> )} {Array.isArray(e.summaryNotes) && e.summaryNotes.length > 0 && ( <ul className="space-y-0.5 text-[11px] text-muted-foreground list-disc list-inside"> {e.summaryNotes.map((note, idx) => ( <li key={idx}>{note}</li> ))} </ul> )} </div> )} </div> ); })} </div> </div> )} </div> ) : ( <div className="p-6 rounded-2xl dark:bg-card border border-dashed dark:border-white/15 text-center text-xs text-muted-foreground"> Renseignez l&apos;intitulé exact de la discipline à l&apos;étape 01 pour afficher instantanément le calibrage docimologique. </div> )} </section> )} {/* 04 · SÉLECTION DES CHAPITRES & COMPOSITION DU CAHIER */} {analysis && usableLessons.length > 0 && ( <section className="rounded-3xl bg-white border border-[#141413]/[0.08] dark:border-white/[0.08] p-6 sm:p-7 space-y-6 shadow-sm"> <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#141413]/[0.08] dark:border-white/[0.08]"> <div className="space-y-1"> <div className="flex items-baseline gap-3"> <span className="font-mono text-xs font-semibold text-primary">04</span> <h2 className="eb-display text-2xl tracking-tight"> Programme de la session ({selectedLessonIds.length} / {quota} chapitre {quota > 1 ? "s" : ""}) </h2> </div> <p className="text-xs text-muted-foreground"> Fréquence historique relevée sur les annales importées (indicative, sans prédiction du prochain sujet). </p> </div> <div className="flex flex-wrap items-center gap-2"> <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full dark:bg-card border dark:border-white/10 text-xs"> <SlidersHorizontal className="w-3.5 h-3.5 text-[#6E6D68]" /> <label htmlFor="exam-quota-input" className="text-[#5C5B56] dark:text-[#B8B6AE]">Quota :</label> <input id="exam-quota-input" name="lessonQuota" type="number" min={1} max={Math.max(1, usableLessons.length)} value={quota} onChange={(e) => { const val = Math.max( 1, Math.min(usableLessons.length, parseInt(e.target.value, 10) || 1) ); setCustomQuota(val); setSelectedLessonIds((prev) => prev.slice(0, val)); }} className="w-12 bg-transparent font-mono tabular-nums font-semibold text-center focus:outline-none" /> </div> <button type="button" onClick={selectMostFrequentLessons} className="px-3.5 py-1.5 rounded-full bg-foreground text-primary-foreground dark:text-[#141413] hover:bg-primary dark:hover:text-primary-foreground text-xs font-semibold cursor-pointer transition-colors" > Top {quota} observé </button> <button type="button" onClick={() => setProbSortOrder(probSortOrder === "desc" ? "asc" : "desc")} className="px-3 py-1.5 rounded-full border dark:border-white/10 dark:bg-card text-xs font-medium flex items-center gap-1.5 cursor-pointer hover:border-primary/50 transition-colors" > <ArrowUpDown className="w-3 h-3" /> {probSortOrder === "desc" ? "Plus fréquents" : "Moins fréquents"} </button> </div> </div> <div className="grid grid-cols-1 md:grid-cols-2 gap-3"> {rankedLessons.map((st) => { const isSel = selectedLessonIds.includes(st.lessonId); const expanded = expandedLessonId === st.lessonId; return ( <div key={st.lessonId} className={`rounded-2xl border transition-colors ${
                             isSel
-                              ? "bg-card border-foreground shadow-xs"
+                              ? "bg-card border-foreground shadow-sm"
                               : "bg-background/80 dark:bg-card hover:bg-white dark:hover:bg-secondary border-[#141413]/[0.08] dark:border-white/[0.08]"
                           }`}
                         >
@@ -2151,14 +2353,14 @@ export const ExamenBlanc: React.FC = () => {
                                   <span>·</span>
                                   <span>{st.totalQcm} QCM</span>
                                   {(st.tracedAnnaleQuestions || 0) > 0 && (
-                                    <span className="px-1.5 py-0.2 rounded bg-primary/12 text-primary text-[9.5px] font-semibold">
+                                    <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[9.5px] font-semibold">
                                       {st.tracedAnnaleQuestions} réf.
                                     </span>
                                   )}
                                 </div>
                                 <div className="h-1 rounded-full bg-[#141413]/10 dark:bg-white/10 overflow-hidden">
                                   <div
-                                    className="h-full bg-primary transition-all duration-500"
+                                    className="h-full bg-primary transition-[width] duration-500"
                                     style={{ width: `${st.percent ?? 0}%` }}
                                   />
                                 </div>
@@ -2193,7 +2395,7 @@ export const ExamenBlanc: React.FC = () => {
                           type="button"
                           onClick={() => void handleGenerate()}
                           disabled={!canComposeExam}
-                          className={`px-7 py-4 rounded-full font-semibold text-sm transition-all flex items-center justify-center gap-2.5 shrink-0 ${
+                          className={`px-7 py-4 rounded-full font-semibold text-sm transition-colors flex items-center justify-center gap-2.5 shrink-0 ${
                             canComposeExam
                               ? "bg-primary hover:bg-primary text-primary-foreground shadow-lg shadow-primary/20 cursor-pointer"
                               : "bg-[#141413]/10 dark:bg-white/10 text-[#6E6D68] cursor-not-allowed"
@@ -2226,10 +2428,10 @@ export const ExamenBlanc: React.FC = () => {
                         </div>
                         <div className="h-1.5 rounded-full bg-[#141413]/10 dark:bg-white/10 overflow-hidden">
                           <div
-                            className="h-full bg-primary transition-all duration-300"
-                            style={{ width: `${progressPct(genProgress)}%` }} /> </div> <button type="button" onClick={() => (cancelRef.current = true)} className="text-[11px] text-[#6E6D68] hover:text-foreground underline cursor-pointer" > Interrompre la composition </button> </div> )} </div> </section> )} </motion.div> )} {/* ================= VUE 2 : ARCHIVES & COPIES ================= */} {activeView === "library" && ( <motion.div key="view-library" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.26, ease: EASE_EDITORIAL }} className="space-y-6" > <div className="flex flex-wrap justify-between items-end gap-4 pb-5 border-b border-[#141413]/[0.08] dark:border-white/[0.08]"> <div className="space-y-1"> <span className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-primary font-semibold"> Conservation locale intégrale </span> <h2 className="eb-display text-3xl tracking-tight"> Archives & copies d&apos;examen </h2> <p className="text-xs text-muted-foreground"> Reprenez une épreuve en cours, consultez vos corrigés détaillés ou imprimez un cahier PDF officiel. </p> </div> <button type="button" onClick={() => setActiveView("studio")} className="px-4 py-2.5 rounded-full bg-foreground hover:bg-primary text-primary-foreground dark:text-[#141413] dark:hover:text-primary-foreground text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors" > <Plus className="w-3.5 h-3.5" /> Nouveau sujet </button> </div> {sessions.length === 0 ? ( <div className="p-14 text-center bg-white rounded-3xl border border-[#141413]/[0.08] dark:border-white/[0.08] space-y-3"> <BookOpen className="w-9 h-9 mx-auto text-[#8C8B85]" /> <h3 className="eb-display text-2xl">Aucune copie archivée</h3> <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed"> Rendez-vous dans l&apos;Atelier pour importer vos cours et composer votre premier sujet calibré. </p> <button type="button" onClick={() => setActiveView("studio")} className="px-5 py-2.5 rounded-full bg-primary text-xs font-semibold cursor-pointer" > Ouvrir l&apos;Atelier </button> </div> ) : ( <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"> {sessions.map((s) => { const total = s.blocks.reduce((n, b) => n + b.items.length, 0); return ( <div key={s.id} onClick={() => openSession(s)} className="p-5 rounded-3xl bg-white border border-[#141413]/[0.08] dark:border-white/[0.08] hover:border-primary/60 shadow-xs cursor-pointer flex flex-col justify-between gap-4 group transition-all min-w-0" > <div className="space-y-2.5 min-w-0"> <div className="flex justify-between items-center gap-2 text-[11px] text-muted-foreground font-mono tabular-nums"> <span className="px-2.5 py-0.5 rounded-full bg-background dark:bg-card font-semibold text-[#141413] dark:text-[#E5E3DC] border border-[#141413]/[0.06] dark:border-white/[0.06] truncate max-w-[62%]"> {s.subjectName || `${s.lessonTitles.length} chap.`} </span> <span className="inline-flex items-center gap-1 shrink-0"> <Clock className="w-3 h-3" /> {formatSessionDate(s.createdAt)} </span> </div> <h3 className="font-semibold text-base leading-snug group-hover:text-primary transition-colors line-clamp-2"> {s.title} </h3> <p className="text-xs text-muted-foreground line-clamp-2"> {s.subtitle} </p> {s.score && ( <div className="flex items-center gap-2 font-mono tabular-nums text-[11px] pt-1"> <span className="px-2 py-0.5 rounded-md bg-[#1B7354]/12 text-[#1B7354] dark:text-[#4ADE80] font-semibold"> ✓ {s.score.found}/{s.score.total} </span> <span className="text-[#5C5B56] dark:text-[#B8B6AE] font-semibold"> {Math.round((s.score.found / (s.score.total || 1)) * 100)}% </span> </div> )} </div> <div className="pt-3 border-t border-[#141413]/[0.06] dark:border-white/[0.06] flex justify-between items-center text-xs font-medium"> <span className="text-muted-foreground font-mono tabular-nums"> {total} QCM · {s.durationMin} min </span> <div className="flex items-center gap-1"> <button type="button" onClick={(e) => void exportSessionPdf(s, e)} className="p-1.5 rounded-lg hover:bg-background dark:hover:bg-secondary text-[#6E6D68] hover:text-foreground cursor-pointer" title="Exporter en PDF" > <Download className="w-3.5 h-3.5" /> </button> <button type="button" onClick={(e) => deleteSession(s.id, e)} className="p-1.5 rounded-lg hover:bg-[#BA392D]/10 text-[#6E6D68] hover:text-[#BA392D] cursor-pointer" title="Supprimer" > <Trash2 className="w-3.5 h-3.5" /> </button> <span className="text-primary font-semibold flex items-center gap-0.5 pl-1"> {s.finished ? "Corrigé" : "Composer"}{" "} <ChevronRight className="w-3.5 h-3.5" /> </span> </div> </div> </div> ); })} </div> )} </motion.div> )} {/* ================= VUE 3 : SALLE D'ÉPREUVE OFFICIELLE ================= */} {activeView === "exam" && activeSession && ( <motion.div key="view-exam" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.28, ease: EASE_EDITORIAL }} className="space-y-6" > {/* PUPITRE CHRONOMÉTRIQUE */} <div ref={originStationRef} className="bg-white dark:bg-background rounded-3xl border border-[#141413]/[0.08] dark:border-white/[0.08] p-4 sm:px-6 flex flex-wrap items-center justify-between gap-4 shadow-xs" > <div className="flex items-center gap-3 flex-wrap"> <div className="px-4 py-2 rounded-full bg-foreground text-background font-mono tabular-nums text-base font-semibold flex items-center gap-2.5"> <span className={`w-2 h-2 rounded-full ${
+                            className="h-full bg-primary transition-[width] duration-300"
+                            style={{ width: `${progressPct(genProgress)}%` }} /> </div> <button type="button" onClick={() => (cancelRef.current = true)} className="text-[11px] text-[#6E6D68] hover:text-foreground underline cursor-pointer" > Interrompre la composition </button> </div> )} </div> </section> )} </motion.div> )} {/* ================= VUE 2 : ARCHIVES & COPIES ================= */} {activeView === "library" && ( <motion.div key="view-library" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.26, ease: EASE_EDITORIAL }} className="space-y-6" > <div className="flex flex-wrap justify-between items-end gap-4 pb-5 border-b border-[#141413]/[0.08] dark:border-white/[0.08]"> <div className="space-y-1"> <span className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-primary font-semibold"> Conservation locale intégrale </span> <h2 className="eb-display text-3xl tracking-tight"> Archives & copies d&apos;examen </h2> <p className="text-xs text-muted-foreground"> Reprenez une épreuve en cours, consultez vos corrigés détaillés ou imprimez un cahier PDF officiel. </p> </div> <button type="button" onClick={() => setActiveView("studio")} className="px-4 py-2.5 rounded-full bg-foreground hover:bg-primary text-primary-foreground dark:text-[#141413] dark:hover:text-primary-foreground text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors" > <Plus className="w-3.5 h-3.5" /> Nouveau sujet </button> </div> {sessions.length === 0 ? ( <div className="p-14 text-center bg-card rounded-3xl border border-border space-y-3"> <BookOpen className="w-9 h-9 mx-auto text-muted-foreground" /> <h3 className="font-display text-2xl font-semibold tracking-tight">Aucune copie archivée</h3> <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed"> Rendez-vous dans l&apos;Atelier pour importer vos cours et composer votre premier sujet calibré. </p> <button type="button" onClick={() => setActiveView("studio")} className="px-5 py-2.5 rounded-full bg-primary text-primary-foreground hover:opacity-90 text-xs font-semibold cursor-pointer transition-opacity" > Ouvrir l&apos;Atelier </button> </div> ) : ( <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"> {sessions.map((s) => { const total = s.blocks.reduce((n, b) => n + b.items.length, 0); return ( <div key={s.id} onClick={() => openSession(s)} className="p-5 rounded-3xl bg-card border border-border hover:border-primary/60 shadow-sm cursor-pointer flex flex-col justify-between gap-4 group transition-[border-color,box-shadow] min-w-0" > <div className="space-y-2.5 min-w-0"> <div className="flex justify-between items-center gap-2 text-[11px] text-muted-foreground font-mono tabular-nums"> <span className="px-2.5 py-0.5 rounded-full bg-background font-semibold text-foreground border border-border truncate max-w-[62%]"> {s.subjectName || `${s.lessonTitles.length} chap.`} </span> <span className="inline-flex items-center gap-1 shrink-0"> <Clock className="w-3 h-3" /> {formatSessionDate(s.createdAt)} </span> </div> <h3 className="font-semibold text-base leading-snug group-hover:text-primary transition-colors line-clamp-2"> {s.title} </h3> <p className="text-xs text-muted-foreground line-clamp-2"> {s.subtitle} </p> {s.score && ( <div className="flex items-center gap-2 font-mono tabular-nums text-[11px] pt-1"> <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold"> ✓ {s.score.found}/{s.score.total} </span> <span className="text-muted-foreground font-semibold"> {Math.round((s.score.found / (s.score.total || 1)) * 100)}% </span> </div> )} </div> <div className="pt-3 border-t border-border/70 flex justify-between items-center text-xs font-medium"> <span className="text-muted-foreground font-mono tabular-nums"> {total} QCM · {s.durationMin} min </span> <div className="flex items-center gap-1"> <button type="button" onClick={(e) => void exportSessionPdf(s, e)} className="p-1.5 rounded-lg hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer" title="Exporter en PDF" > <Download className="w-3.5 h-3.5" /> </button> <button type="button" onClick={(e) => deleteSession(s.id, e)} className="p-1.5 rounded-lg hover:bg-destructive/10 text-muted-foreground hover:text-destructive cursor-pointer" title="Supprimer" > <Trash2 className="w-3.5 h-3.5" /> </button> <span className="text-primary font-semibold flex items-center gap-0.5 pl-1"> {s.finished ? "Corrigé" : "Composer"}{" "} <ChevronRight className="w-3.5 h-3.5" /> </span> </div> </div> </div> ); })} </div> )} </motion.div> )} {/* ================= VUE 3 : SALLE D'ÉPREUVE OFFICIELLE ================= */} {activeView === "exam" && activeSession && ( <motion.div key="view-exam" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.28, ease: EASE_EDITORIAL }} className="space-y-6" > {/* PUPITRE CHRONOMÉTRIQUE (OU BANDEAU CORRIGÉ SI COPIE CLÔTURÉE) */} <div ref={originStationRef} className={`${activeSession.finished ? "flex" : "hidden md:flex"} bg-card rounded-3xl border border-border p-4 sm:px-6 flex-wrap items-center justify-between gap-4 shadow-sm`} > {activeSession.finished ? ( <div className="flex items-center gap-2.5 flex-wrap"> <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"> <CheckCircle2 className="w-3.5 h-3.5" /> Copie clôturée · Corrigé </span> <button type="button" onClick={() => { setActiveSession(null); setCorrectionMode(false); setActiveView("library"); }} className="px-3 py-1.5 rounded-full border border-border bg-background hover:bg-secondary text-xs font-medium text-foreground cursor-pointer transition-colors" > Retour aux copies </button> </div> ) : ( <div className="flex items-center gap-3 flex-wrap"> <div className="px-4 py-2 rounded-full bg-foreground text-background font-mono tabular-nums text-base font-semibold flex items-center gap-2.5"> <span className={`w-2 h-2 rounded-full ${
                         timerRunning ? "bg-primary animate-pulse" : "opacity-40 bg-current"
-                      }`} /> {formatClock(timerRemainingSec)} </div> <div className="flex items-center p-1 rounded-full bg-background dark:bg-card border border-[#141413]/[0.06] dark:border-white/[0.06] text-xs font-mono tabular-nums font-medium flex-wrap gap-0.5"> {DURATION_CHOICES.map((m) => ( <button key={m} type="button" disabled={activeSession.finished} onClick={() => { const sec = m * 60; setTimerRemainingSec(sec); persistTimerForActive(sec); }} className="px-2.5 py-1 rounded-full cursor-pointer text-muted-foreground hover:text-foreground hover:bg-white dark:hover:bg-secondary disabled:opacity-40 transition-colors" > {m >= 60 ? `${Math.floor(m / 60)}h${
+                      }`} /> {formatClock(timerRemainingSec)} </div> <div className="flex items-center p-1 rounded-full bg-background border border-border text-xs font-mono tabular-nums font-medium flex-wrap gap-0.5"> {DURATION_CHOICES.map((m) => ( <button key={m} type="button" onClick={() => { const sec = m * 60; setTimerRemainingSec(sec); persistTimerForActive(sec); }} className="px-2.5 py-1 rounded-full cursor-pointer text-muted-foreground hover:text-foreground hover:bg-card transition-colors" > {m >= 60 ? `${Math.floor(m / 60)}h${
                               m % 60 === 0 ? "00" : String(m % 60).padStart(2, "0")
                             }`
                           : `${m}m`}
@@ -2237,42 +2439,69 @@ export const ExamenBlanc: React.FC = () => {
                     ))}
                   </div>
                 </div>
+                )}
 
                 <div className="flex items-center gap-2 text-xs font-semibold flex-wrap">
                   <button
                     type="button"
                     onClick={() => setLeftDrawerOpen(true)}
-                    className="px-3.5 py-2 rounded-full border border-border dark:border-white/12 bg-background dark:bg-card hover:border-primary/50 cursor-pointer flex items-center gap-1.5 transition-colors"
+                    className="px-3.5 py-2 rounded-full border border-border bg-background hover:border-primary/50 cursor-pointer flex items-center gap-1.5 transition-colors"
                   >
                     <Layers className="w-3.5 h-3.5" /> Grille ({examStats.answered}/{examStats.total})
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (timerRunning) persistTimerForActive(timerRemainingSec);
-                      setTimerRunning(!timerRunning);
-                    }}
-                    disabled={activeSession.finished}
-                    className="px-3.5 py-2 rounded-full border border-border dark:border-white/12 bg-background dark:bg-card hover:border-primary/50 cursor-pointer flex items-center gap-1.5 disabled:opacity-40 transition-colors"
-                  >
-                    {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                    {timerRunning ? "Pause" : "Reprendre"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCorrectionMode(!correctionMode)}
-                    className={`px-3.5 py-2 rounded-full transition-colors cursor-pointer ${
-                      revealed
-                        ? "bg-[#1B7354] text-white"
-                        : "border border-border dark:border-white/12 bg-background dark:bg-card hover:border-primary/50"
-                    }`}
-                  >
-                    {revealed ? "✓ Corrigé affiché" : "Consulter le corrigé"}
-                  </button>
+                  {!activeSession.finished && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (timerRunning) persistTimerForActive(timerRemainingSec);
+                        setTimerRunning(!timerRunning);
+                      }}
+                      className="px-3.5 py-2 rounded-full border border-border bg-background hover:border-primary/50 cursor-pointer flex items-center gap-1.5 transition-colors"
+                    >
+                      {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      {timerRunning ? "Pause" : "Reprendre"}
+                    </button>
+                  )}
+                  {!activeSession.finished && (
+                    <button
+                      type="button"
+                      onClick={() => setCorrectionMode(!correctionMode)}
+                      className={`px-3.5 py-2 rounded-full transition-colors cursor-pointer ${
+                        revealed
+                          ? "bg-emerald-600 text-white"
+                          : "border border-border bg-background hover:border-primary/50"
+                      }`}
+                    >
+                      {revealed ? "✓ Corrigé affiché" : "Consulter le corrigé"}
+                    </button>
+                  )}
+                  {revealed && pdfViewer && (
+                    <button
+                      type="button"
+                      aria-pressed={Boolean(pdfViewer.isOpen)}
+                      onClick={() =>
+                        handleOpenExamCourse(
+                          activeSession.lessonTitles[0],
+                          undefined,
+                          undefined,
+                          true
+                        )
+                      }
+                      title={pdfViewer.isOpen ? "Fermer le support (V)" : "Voir le cours (V)"}
+                      className={`px-3.5 py-2 rounded-full border flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        pdfViewer.isOpen
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border dark:border-white/10 bg-background dark:bg-card hover:border-primary/50"
+                      }`}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Voir le cours</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void exportSessionPdf(activeSession)}
-                    className="px-3.5 py-2 rounded-full border border-border dark:border-white/12 bg-background dark:bg-card hover:border-primary/50 flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="px-3.5 py-2 rounded-full border border-border dark:border-white/10 bg-background dark:bg-card hover:border-primary/50 flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Download className="w-3.5 h-3.5" /> PDF
                   </button>
@@ -2330,6 +2559,20 @@ export const ExamenBlanc: React.FC = () => {
                       </button>
                     </div>
                   </div>
+                  {activeSession.finished && (
+                    <ShareVictoryCard
+                      title={activeSession.title}
+                      scoreOutOf20={
+                        Math.round(
+                          (examStats.found / Math.max(1, examStats.total)) * 20 * 10
+                        ) / 10
+                      }
+                      accuracyPct={Math.round(
+                        (examStats.found / Math.max(1, examStats.total)) * 100
+                      )}
+                      subject={activeSession.subjectName}
+                    />
+                  )}
                   <DebriefAnalytics
                     session={activeSession}
                     answers={answers}
@@ -2341,7 +2584,7 @@ export const ExamenBlanc: React.FC = () => {
 
               {!revealed && (
                 <div
-                  className="px-4 py-2 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  className="hidden md:flex px-4 py-2 rounded-2xl border flex-wrap items-center justify-between gap-2 text-[11px]"
                   style={{
                     backgroundColor: "var(--eb-surface)",
                     borderColor: "var(--eb-border)",
@@ -2366,7 +2609,7 @@ export const ExamenBlanc: React.FC = () => {
 
               {/* COMPARAISON DESCRIPTIVE AVEC LES ANNALES */}
               {activeSession.styleReport && (
-                <details className="rounded-2xl border border-[#141413]/[0.08] dark:border-white/[0.08] bg-white dark:bg-background p-4 shadow-xs">
+                <details className="rounded-2xl border border-[#141413]/[0.08] dark:border-white/[0.08] bg-white dark:bg-background p-4 shadow-sm">
                   <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-foreground flex items-center gap-2">
                     <Fingerprint className="w-4 h-4 text-primary" />
                     Concordance structurelle avec le corpus d&apos;annales
@@ -2407,14 +2650,16 @@ export const ExamenBlanc: React.FC = () => {
                               <td className="py-1.5">
                                 {row.reference
                                   ? `${row.reference.negativeCount}/${row.reference.count}`
-                                  : "—"}{" "} → {row.generated.negativeCount}/{row.generated.count} </td> </tr> ))} </tbody> </table> </div> </div> </details> )} {/* CAHIER D'EXAMEN OFFICIEL */} <article className="bg-white dark:bg-background rounded-3xl border border-[#141413]/[0.1] dark:border-white/[0.1] p-6 sm:p-12 space-y-10 shadow-sm"> <header className="border-b-2 border-foreground pb-7 text-center space-y-2"> <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground"> {studentProfile.university || "Établissement d'Enseignement Supérieur & Universitaire"} {studentProfile.faculty ? ` · ${studentProfile.faculty}` : ""} </div> {activeSession.ueName && ( <div className="text-xs font-mono uppercase tracking-[0.16em] text-primary"> {activeSession.ueName} </div> )} <h2 className="eb-display text-3xl sm:text-4xl tracking-tight text-foreground pt-1"> Épreuve de {activeSession.subjectName} </h2> <p className="text-xs text-muted-foreground max-w-2xl mx-auto"> {activeSession.title} · Chapitres évalués : {activeSession.lessonTitles.join(" · ")} </p> </header> <div className="space-y-10"> {activeSession.blocks.map((b, bIdx) => ( <section key={b.id} className="space-y-5 pt-8 border-t border-[#141413]/[0.08] dark:border-white/[0.08] first:border-t-0 first:pt-0" > <div className="flex flex-wrap items-center justify-between gap-2"> <span className="font-mono text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-lg bg-foreground text-background"> {b.header || `Section ${bIdx + 1}`} </span> <span className="text-[10.5px] font-mono text-[#1B7354] dark:text-[#4ADE80] bg-[#1B7354]/10 dark:bg-[#1B7354]/20 px-2.5 py-0.5 rounded-full font-medium"> {b.validation?.version === 1 && b.validation.status === "passed" ? "Conformité vérifiée sur référentiel" : "Archive antérieure"} </span> </div> {b.kind === "CAS_CLINIQUE" && b.vignette && ( <HighlightableVignette vignette={b.vignette} /> )} <div className="space-y-4"> {b.items.map((it) => renderItem(it, b.kind === "CAS_CLINIQUE"))} </div> </section> ))} </div> </article> </motion.div> )} </AnimatePresence> </main> {/* MODAL SPÉCIMENS & PROFIL DOCIMOLOGIQUE */} <AnimatePresence> {showDnaModal && analysis && ( <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4" > <motion.div initial={{ opacity: 0, scale: 0.96, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 10 }} transition={{ duration: 0.22, ease: EASE_EDITORIAL }} className="bg-background border border-border dark:border-white/12 rounded-3xl max-w-3xl w-full p-6 space-y-4 shadow-2xl flex flex-col max-h-[85vh]" > <div className="flex justify-between items-center pb-3 border-b dark:border-white/10"> <div className="flex items-center gap-2"> <Fingerprint className="w-5 h-5 text-primary" /> <h3 className="eb-display text-2xl"> Métriques & spécimens extraits de vos annales </h3> </div> <button type="button" onClick={() => setShowDnaModal(false)} className="text-[#6E6D68] hover:text-foreground cursor-pointer p-1" > <X className="w-4 h-4" /> </button> </div> <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs"> <div className="p-4 rounded-2xl bg-[#141413] dark:bg-card text-white space-y-2"> <div className="flex flex-wrap items-center justify-between gap-2"> <span className="font-mono text-[10.5px] uppercase tracking-wider text-primary font-semibold"> Empreinte mesurée — {analysis.subjectName || subjectInput || "Discipline"} </span> <span className="font-mono tabular-nums text-[10.5px] px-2.5 py-0.5 rounded-full bg-white/10"> {(analysis.style?.measuredQuestions || 0) > 0 ? `${Math.round((analysis.style?.clinicalCaseRatio || 0) * 100)}% en dossier`
-                        : "Sans dossier"} </span> </div> <p className="text-white/80 text-[11.5px] leading-relaxed"> {analysis.style?.professorSignatureSummary} </p> </div> {analysis.style?.measuredProfile && analysis.style.measuredProfile.questionCount > 0 && ( <div className="p-4 rounded-2xl bg-card border border-border dark:border-white/10 space-y-2"> <div className="font-mono font-semibold uppercase text-[10.5px] text-primary"> Morphologie des énoncés ({analysis.style.measuredProfile.questionCount} QCM) </div> <div className="space-y-1.5"> {analysis.style.measuredProfile.formats.map((m) => ( <div key={m.format} className="text-[11px] leading-relaxed"> <strong>{EB_FORMAT_LABELS[m.format as EBFormat] || m.format}</strong> —{" "} {m.count} QCM : médiane {m.stemWords.median} mots (P10–P90{" "} {m.stemWords.p10}–{m.stemWords.p90}) {m.openings.length > 0 && ( <span className="block text-muted-foreground"> Amorces :{" "} {m.openings.map((o) => `« ${o.text} » (×${o.count})`).join(", ")} </span> )} </div> ))} </div> </div> )} {(analysis.style?.measuredProfile?.examples?.length || 0) > 0 && ( <div className="space-y-2"> <div className="font-mono font-semibold uppercase text-[10.5px] text-muted-foreground"> Spécimens de tournures (gabarit formel uniquement, jamais reproduits à l&apos;identique) </div> {analysis.style?.measuredProfile?.examples.map((ex, idx) => ( <div key={idx} className="p-3.5 rounded-xl bg-card border border-border dark:border-white/10 font-mono text-[11px] leading-relaxed space-y-1" > <div className="text-primary text-[10px]"> {EB_FORMAT_SHORT_LABELS[ex.format as EBFormat] || ex.format} — «{" "} {ex.source!.title} » {ex.source!.questionNumber ? `, Q${ex.source!.questionNumber}` : ""}, l.{" "} {ex.source!.lineStart} </div> <div className="whitespace-pre-wrap">{ex.stem}</div> </div> ))} </div> )} </div> <button type="button" onClick={() => setShowDnaModal(false)} className="w-full py-2.5 rounded-full bg-foreground text-white dark:text-[#141413] text-xs font-semibold cursor-pointer" > Fermer </button> </motion.div> </motion.div> )} </AnimatePresence> {/* MODAL BIBLIOTHÈQUE DE COURS */} <AnimatePresence> {libraryPickerOpen && ( <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" > <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="bg-white dark:bg-background border border-border dark:border-white/12 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[80vh] flex flex-col" > <div className="flex justify-between items-center pb-3 border-b dark:border-white/10"> <h3 className="eb-display text-2xl">Importer depuis la bibliothèque</h3> <button type="button" onClick={() => setLibraryPickerOpen(false)} className="text-[#6E6D68] hover:text-foreground cursor-pointer p-1" > <X className="w-4 h-4" /> </button> </div> <div className="flex-1 overflow-y-auto space-y-1.5"> {libraryCourses.length === 0 ? ( <p className="text-xs text-[#6E6D68] py-8 text-center"> Aucun cours enregistré dans votre bibliothèque. </p> ) : ( libraryCourses.map((c) => { const on = libraryPicked.includes(c.id); return ( <label key={c.id} className={`flex items-center gap-3 p-3 rounded-xl border text-xs cursor-pointer transition-colors ${
+                                  : "—"}{" "} → {row.generated.negativeCount}/{row.generated.count} </td> </tr> ))} </tbody> </table> </div> </div> </details> )} {/* CAHIER D'EXAMEN OFFICIEL */} <article className="bg-white dark:bg-background rounded-2xl sm:rounded-3xl border border-[#141413]/[0.1] dark:border-white/[0.1] p-4 sm:p-12 space-y-10 shadow-sm"> <header className="border-b-2 border-foreground pb-7 text-center space-y-2"> <div className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground"> {studentProfile.university || "Établissement d'Enseignement Supérieur & Universitaire"} {studentProfile.faculty ? ` · ${studentProfile.faculty}` : ""} </div> {activeSession.ueName && ( <div className="text-xs font-mono uppercase tracking-[0.16em] text-primary"> {activeSession.ueName} </div> )} <h2 className="eb-display text-3xl sm:text-4xl tracking-tight text-foreground pt-1"> Épreuve de {activeSession.subjectName} </h2> <p className="text-xs text-muted-foreground max-w-2xl mx-auto"> {activeSession.title} · Chapitres évalués : {activeSession.lessonTitles.join(" · ")} </p> </header> <div className="space-y-10"> {activeSession.blocks.map((b, bIdx) => ( <section key={b.id} className="space-y-5 pt-8 border-t border-[#141413]/[0.08] dark:border-white/[0.08] first:border-t-0 first:pt-0" > <div className="flex flex-wrap items-center justify-between gap-2"> <span className="font-mono text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-lg bg-foreground text-background"> {b.header || `Section ${bIdx + 1}`} </span> <span className="text-[10.5px] font-mono text-[#1B7354] dark:text-[#4ADE80] bg-[#1B7354]/10 dark:bg-[#1B7354]/20 px-2.5 py-0.5 rounded-full font-medium"> {b.validation?.version === 1 && b.validation.status === "passed" ? "Conformité vérifiée sur référentiel" : "Archive antérieure"} </span> </div> {b.kind === "CAS_CLINIQUE" && b.vignette && ( <HighlightableVignette vignette={b.vignette} /> )} <div className="space-y-4"> {b.items.map((it) => renderItem(it, b.kind === "CAS_CLINIQUE"))} </div> </section> ))} </div> </article> </motion.div> )} </AnimatePresence> </main> {/* MODAL SPÉCIMENS & PROFIL DOCIMOLOGIQUE */} <AnimatePresence> {showDnaModal && analysis && ( <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" > <motion.div initial={{ opacity: 0, scale: 0.96, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: 10 }} transition={{ duration: 0.22, ease: EASE_EDITORIAL }} className="bg-background border border-border dark:border-white/10 rounded-t-[24px] rounded-b-none sm:rounded-3xl max-w-3xl w-full p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-6 space-y-4 shadow-2xl flex flex-col max-h-[88dvh]" > <div className="flex justify-between items-center pb-3 border-b dark:border-white/10"> <div className="flex items-center gap-2"> <Fingerprint className="w-5 h-5 text-primary" /> <h3 className="eb-display text-2xl"> Métriques & spécimens extraits de vos annales </h3> </div> <button type="button" onClick={() => setShowDnaModal(false)} className="text-[#6E6D68] hover:text-foreground cursor-pointer p-1" > <X className="w-4 h-4" /> </button> </div> <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs"> <div className="p-4 rounded-2xl bg-[#141413] dark:bg-card text-white space-y-2"> <div className="flex flex-wrap items-center justify-between gap-2"> <span className="font-mono text-[10.5px] uppercase tracking-wider text-primary font-semibold"> Empreinte mesurée — {analysis.subjectName || subjectInput || "Discipline"} </span> <span className="font-mono tabular-nums text-[10.5px] px-2.5 py-0.5 rounded-full bg-white/10"> {(analysis.style?.measuredQuestions || 0) > 0 ? `${Math.round((analysis.style?.clinicalCaseRatio || 0) * 100)}% en dossier`
+                        : "Sans dossier"} </span> </div> <p className="text-white/80 text-[11.5px] leading-relaxed"> {analysis.style?.professorSignatureSummary} </p> </div> {analysis.style?.measuredProfile && analysis.style.measuredProfile.questionCount > 0 && ( <div className="p-4 rounded-2xl bg-card border border-border dark:border-white/10 space-y-2"> <div className="font-mono font-semibold uppercase text-[10.5px] text-primary"> Morphologie des énoncés ({analysis.style.measuredProfile.questionCount} QCM) </div> <div className="space-y-1.5"> {analysis.style.measuredProfile.formats.map((m) => ( <div key={m.format} className="text-[11px] leading-relaxed"> <strong>{EB_FORMAT_LABELS[m.format as EBFormat] || m.format}</strong> —{" "} {m.count} QCM : médiane {m.stemWords.median} mots (P10–P90{" "} {m.stemWords.p10}–{m.stemWords.p90}) {m.openings.length > 0 && ( <span className="block text-muted-foreground"> Amorces :{" "} {m.openings.map((o) => `« ${o.text} » (×${o.count})`).join(", ")} </span> )} </div> ))} </div> </div> )} {(analysis.style?.measuredProfile?.examples?.length || 0) > 0 && ( <div className="space-y-2"> <div className="font-mono font-semibold uppercase text-[10.5px] text-muted-foreground"> Spécimens de tournures (gabarit formel uniquement, jamais reproduits à l&apos;identique) </div> {analysis.style?.measuredProfile?.examples.map((ex, idx) => ( <div key={idx} className="p-3.5 rounded-xl bg-card border border-border dark:border-white/10 font-mono text-[11px] leading-relaxed space-y-1" > <div className="text-primary text-[10px]"> {EB_FORMAT_SHORT_LABELS[ex.format as EBFormat] || ex.format} — «{" "} {ex.source!.title} » {ex.source!.questionNumber ? `, Q${ex.source!.questionNumber}` : ""}, l.{" "} {ex.source!.lineStart} </div> <div className="whitespace-pre-wrap">{ex.stem}</div> </div> ))} </div> )} </div> <button type="button" onClick={() => setShowDnaModal(false)} className="w-full py-2.5 rounded-full bg-foreground text-white dark:text-[#141413] text-xs font-semibold cursor-pointer" > Fermer </button> </motion.div> </motion.div> )} </AnimatePresence> {/* MODAL BIBLIOTHÈQUE DE COURS */} <AnimatePresence> {libraryPickerOpen && ( <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" > <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="bg-white dark:bg-background border border-border dark:border-white/10 rounded-t-[24px] rounded-b-none sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-6 space-y-4 shadow-2xl max-h-[84dvh] flex flex-col" > <div className="flex justify-between items-center pb-3 border-b dark:border-white/10"> <h3 className="eb-display text-2xl">Importer depuis la bibliothèque</h3> <button type="button" onClick={() => setLibraryPickerOpen(false)} className="text-[#6E6D68] hover:text-foreground cursor-pointer p-1" > <X className="w-4 h-4" /> </button> </div> <div className="flex-1 overflow-y-auto space-y-1.5"> {libraryCourses.length === 0 ? ( <p className="text-xs text-[#6E6D68] py-8 text-center"> Aucun cours enregistré dans votre bibliothèque. </p> ) : ( libraryCourses.map((c) => { const on = libraryPicked.includes(c.id); return ( <label key={c.id} className={`flex items-center gap-3 p-3 rounded-xl border text-xs cursor-pointer transition-colors ${
                           on
                             ? "border-primary bg-primary/[0.06]"
                             : "border-border dark:border-white/10 hover:bg-background dark:hover:bg-secondary"
                         }`}
                       >
                         <input
+                          id={`exam-library-pick-${c.id}`}
+                          name={`examLibraryPick-${c.id}`}
                           type="checkbox"
                           checked={on}
                           onChange={() =>
@@ -2454,21 +2699,28 @@ export const ExamenBlanc: React.FC = () => {
       <AnimatePresence>
         {howItWorksOpen && (
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Protocole docimologique"
+            data-mobile-sheet="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setHowItWorksOpen(false)}
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
-              className="bg-white dark:bg-background border border-border dark:border-white/12 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-card border border-border rounded-t-[24px] rounded-b-none sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-6 space-y-4 shadow-2xl"
             >
               <div className="flex justify-between items-center pb-3 border-b border-border dark:border-white/10">
                 <h3 className="eb-display text-2xl">Protocole docimologique</h3>
                 <button
                   type="button"
+                  aria-label="Fermer le protocole docimologique"
                   onClick={() => setHowItWorksOpen(false)}
                   className="text-[#6E6D68] hover:text-foreground cursor-pointer p-1"
                 >
@@ -2516,7 +2768,97 @@ export const ExamenBlanc: React.FC = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {activeView === "exam" && activeSession && (
+        <>
+          <MobileActionDock progressPct={examStats.pct}>
+            <button
+              type="button"
+              onClick={() => setMobileGridOpen(true)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-card px-3 font-mono text-xs font-semibold tabular-nums text-foreground active:scale-95"
+            >
+              <Layers className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>
+                {examStats.answered}/{examStats.total}
+              </span>
+            </button>
+
+            {!activeSession.finished && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (timerRunning) persistTimerForActive(timerRemainingSec);
+                  setTimerRunning(!timerRunning);
+                }}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-secondary px-3 font-mono text-xs font-bold tabular-nums text-foreground active:scale-95"
+              >
+                <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>{formatClock(timerRemainingSec)}</span>
+              </button>
+            )}
+
+            {revealed && pdfViewer && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenExamCourse(activeSession.lessonTitles[0], undefined, undefined, true)
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>Cours</span>
+              </button>
+            )}
+
+            {!activeSession.finished ? (
+              <button
+                type="button"
+                onClick={finishAndSave}
+                className="inline-flex h-10 flex-1 items-center justify-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground active:scale-[0.98]"
+              >
+                Rendre la copie
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void exportSessionPdf(activeSession)}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 text-xs font-semibold text-background active:scale-[0.98]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>PDF</span>
+              </button>
+            )}
+          </MobileActionDock>
+
+          <MobileExamGridDrawer
+            open={mobileGridOpen}
+            onOpenChange={setMobileGridOpen}
+            session={activeSession}
+            answers={answers}
+            flaggedItemIds={flaggedItemIds}
+            revealed={revealed}
+            examStats={examStats}
+            timerRunning={timerRunning}
+            timerFormatted={formatClock(timerRemainingSec)}
+            atkinsonEnabled={atkinsonEnabled}
+            canOpenCourse={Boolean(pdfViewer)}
+            onSelectQuestion={setFocusedItemId}
+            onToggleTimer={() => {
+              if (timerRunning) persistTimerForActive(timerRemainingSec);
+              setTimerRunning(!timerRunning);
+            }}
+            onToggleCorrection={() => setCorrectionMode((v) => !v)}
+            onToggleAtkinson={handleToggleAtkinson}
+            onOpenCourse={() =>
+              handleOpenExamCourse(activeSession.lessonTitles[0], undefined, undefined, false)
+            }
+            onExportPdf={() => void exportSessionPdf(activeSession)}
+            onFinishAndSave={finishAndSave}
+          />
+        </>
+      )}
     </div>
+    </CourseViewerWorkspace>
   );
 };
 

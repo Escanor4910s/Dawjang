@@ -11,3 +11,7 @@ const untypedClient = supabase as unknown as SupabaseClient;
 export function untypedTable(name: string) {
   return untypedClient.from(name);
 }
+
+export function untypedRpc(fn: string, args?: Record<string, unknown>) {
+  return untypedClient.rpc(fn, args);
+}

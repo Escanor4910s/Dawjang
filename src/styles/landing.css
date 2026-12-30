@@ -515,6 +515,50 @@
   box-shadow: 0 26px 60px -24px rgba(0, 0, 0, 0.45);
 }
 
+/* GPU-composited flow tracks (replaces CPU-bound SMIL <animate> SVG elements) */
+@keyframes dj-wispr-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.dj-wispr-flow-mask {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%);
+}
+
+.dj-wispr-marquee-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: dj-wispr-marquee 38s linear infinite;
+}
+
+.dj-wispr-wave-track {
+  display: block;
+  max-width: none;
+  flex-shrink: 0;
+  will-change: transform;
+  animation: dj-wispr-marquee 18s linear infinite;
+}
+
+.dj-wispr-wave-track--mob {
+  animation-duration: 13s;
+}
+
+@media (max-width: 639px) {
+  .dj-wispr-marquee-track {
+    animation-duration: 24s;
+  }
+}
+
 /* ═════════════ 5. WISPR FLOW TESTIMONIAL WAVE CARDS & FOOTER SOCIALS ═════════════ */
 .dj-testi-card {
   position: relative;
@@ -593,5 +637,11 @@
   .dj-btn-primary,
   .dj-btn-secondary {
     transition: none !important;
+  }
+
+  .dj-wispr-marquee-track,
+  .dj-wispr-wave-track {
+    animation: none !important;
+    transform: translate3d(0, 0, 0) !important;
   }
 }

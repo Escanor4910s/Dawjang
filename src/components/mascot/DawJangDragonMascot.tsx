@@ -1,3 +1,6 @@
+// src/components/mascot/DawJangDragonMascot.tsx
+// Façade Mascotte Dragon DawJang — 100 % dotLottie gratuit (0 Rive, 0 GSAP, 5 stades + Ascension).
+
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -5,12 +8,13 @@ import {
   DawJangDragonRive,
 } from "@/components/mascot/DawJangDragonRive";
 import {
-  DRAGON_STAGE_LEVEL_THRESHOLDS,
+  DRAGON_STAGE_MANIFEST,
+} from "@/gamification/mascot/dragonStageManifest";
+import {
   resolveDragonAscension,
-  type DragonMood,
-  type DragonProp,
   type DragonStageNumber,
-} from "@/lib/dragonEventBus";
+} from "@/gamification/tokens";
+import type { DragonMood, DragonProp } from "@/lib/dragonEventBus";
 import { cn } from "@/lib/utils";
 
 export type MascotMood = DragonMood;
@@ -29,72 +33,50 @@ export interface DragonEvolutionStage {
 }
 
 /**
- * 5 stades visuels recalibrés sur les niveaux 1 / 3 / 7 / 12 / 18 :
- * - Première métamorphose accessible dès la première semaine active (LV.3).
- * - Les 30 grades académiques honorifiques restent indépendants dans PRESTIGE_RANKS.
+ * 5 stades visuels dérivés directement de DRAGON_STAGE_MANIFEST (source unique Arbre ↔ Sanctuaire ↔ Avatars).
  */
-export const DRAGON_EVOLUTION_STAGES: DragonEvolutionStage[] = [
-  {
-    stage: 1,
-    name: "Dragonnet d'Émeraude",
-    shortName: "Dragonnet",
-    minLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[0],
-    nextLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[1],
-    tagline: "Éclosion · Premiers pas cliniques",
-    imageSrc: "/images/mascot/dragon-stage-1.jpg",
+const STAGE_VISUAL_STYLES: Record<
+  DragonStageNumber,
+  { ringGradient: string; glowColor: string; accentHex: string }
+> = {
+  1: {
     ringGradient: "from-[#35C489] via-[#E36B42] to-[#F5BD41]",
     glowColor: "rgba(43, 182, 125, 0.25)",
     accentHex: "#2BB67D",
   },
-  {
-    stage: 2,
-    name: "Wyverne de l'Atelier",
-    shortName: "Wyverne",
-    minLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[1],
-    nextLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[2],
-    tagline: "Gemme & Blason · Cadence installée",
-    imageSrc: "/images/mascot/dragon-stage-2.jpg",
+  2: {
     ringGradient: "from-[#2BB67D] via-[#E36B42] to-[#F5BD41]",
     glowColor: "rgba(227, 107, 66, 0.28)",
     accentHex: "#E36B42",
   },
-  {
-    stage: 3,
-    name: "Dragon Érudit",
-    shortName: "Érudit",
-    minLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[2],
-    nextLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[3],
-    tagline: "Écharpe académique · Maîtrise docimologique",
-    imageSrc: "/images/mascot/dragon-stage-3.jpg",
+  3: {
     ringGradient: "from-[#F5BD41] via-[#E36B42] to-[#2BB67D]",
     glowColor: "rgba(245, 189, 65, 0.30)",
     accentHex: "#D99B26",
   },
-  {
-    stage: 4,
-    name: "Dragon Impérial",
-    shortName: "Impérial",
-    minLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[3],
-    nextLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[4],
-    tagline: "Couronne dorée · Niveau concours",
-    imageSrc: "/images/mascot/dragon-stage-4.jpg",
+  4: {
     ringGradient: "from-[#F5BD41] via-[#D96B43] to-[#14533E]",
     glowColor: "rgba(245, 189, 65, 0.34)",
     accentHex: "#D96B43",
   },
-  {
-    stage: 5,
-    name: "Grand Dragon Céleste",
-    shortName: "Céleste",
-    minLevel: DRAGON_STAGE_LEVEL_THRESHOLDS[4],
-    nextLevel: null,
-    tagline: "Auréole souveraine · Major DawJang",
-    imageSrc: "/images/mascot/dragon-stage-5.jpg",
+  5: {
     ringGradient: "from-[#FFD966] via-[#F5BD41] to-[#2BB67D]",
     glowColor: "rgba(245, 189, 65, 0.42)",
     accentHex: "#E5A93B",
   },
-];
+};
+
+export const DRAGON_EVOLUTION_STAGES: DragonEvolutionStage[] =
+  DRAGON_STAGE_MANIFEST.map((entry) => ({
+    stage: entry.stage,
+    name: entry.name,
+    shortName: entry.shortName,
+    minLevel: entry.minLevel,
+    nextLevel: entry.nextLevel,
+    tagline: entry.tagline,
+    imageSrc: entry.portraitUrl,
+    ...STAGE_VISUAL_STYLES[entry.stage],
+  }));
 
 export function getDragonStageForLevel(level: number): DragonEvolutionStage {
   const safeLevel = Math.max(1, Number(level) || 1);
@@ -178,15 +160,14 @@ export interface DawJangDragonMascotProps {
   lookX?: number;
   lookY?: number;
   size?: "xs" | "sm" | "md" | "lg" | "xl";
+  renderMode?: "full" | "micro";
   className?: string;
   interactive?: boolean;
   showQuipOnTap?: boolean;
   locked?: boolean;
   burstNonce?: number;
-  /** Fichier binaire Rive (.riv) personnalisé — par défaut /rive/dawjang-dragon.riv */
   riveSrc?: string;
   onRuntimeChange?: (mode: "rive" | "vector") => void;
-  /** Callback optionnel recevant la réplique du Dragon au clic (évite les bulles flottantes coupées) */
   onQuip?: (text: string) => void;
 }
 
@@ -198,10 +179,6 @@ const SIZE_CLASSES: Record<NonNullable<DawJangDragonMascotProps["size"]>, string
   xl: "h-36 w-36",
 };
 
-/**
- * Mascotte Dragon DawJang interactive (Rive WebGL2 partagé + pont V1/V2 + 5 stades évolutifs + 10 humeurs).
- * Fond 100 % transparent : s'intègre nativement dans tous les 7 thèmes du Studio (clair & sombre).
- */
 export const DawJangDragonMascot: React.FC<DawJangDragonMascotProps> = ({
   level = 1,
   stageOverride,
@@ -212,6 +189,7 @@ export const DawJangDragonMascot: React.FC<DawJangDragonMascotProps> = ({
   lookX = 0,
   lookY = 0,
   size = "md",
+  renderMode,
   className,
   interactive = false,
   showQuipOnTap = false,
@@ -257,7 +235,9 @@ export const DawJangDragonMascot: React.FC<DawJangDragonMascotProps> = ({
     }, 2400);
   };
 
-  const activeMood: MascotMood = tapPulse && mood === "idle" ? "celebrate" : mood;
+  const activeMood: MascotMood =
+    tapPulse && mood === "idle" ? "celebrate" : mood;
+  const resolvedRenderMode = renderMode ?? (size === "xs" ? "micro" : "full");
 
   return (
     <div
@@ -267,7 +247,11 @@ export const DawJangDragonMascot: React.FC<DawJangDragonMascotProps> = ({
         className
       )}
       role={interactive ? undefined : "img"}
-      aria-label={interactive ? undefined : `${stageInfo.name} (Stade ${stageInfo.stage} sur 5)`}
+      aria-label={
+        interactive
+          ? undefined
+          : `${stageInfo.name} (Stade ${stageInfo.stage} sur 5)`
+      }
     >
       <AnimatePresence>
         {quipText && (
@@ -295,9 +279,10 @@ export const DawJangDragonMascot: React.FC<DawJangDragonMascotProps> = ({
         accentHex={stageInfo.accentHex}
         burstNonce={burstNonce}
         src={riveSrc}
+        renderMode={resolvedRenderMode}
         interactive={interactive}
         locked={locked}
-        compact={size === "xs" || size === "sm"}
+        compact={resolvedRenderMode === "micro"}
         onTap={handleTap}
         onRuntimeChange={onRuntimeChange}
       />

@@ -1,148 +1,134 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Swords, Clock, Trophy, Zap, CheckCircle, XCircle, User, Shield, Flame } from "lucide-react";
+import {
+  Swords,
+  Clock,
+  Trophy,
+  CheckCircle2,
+  XCircle,
+  User,
+  Shield,
+  Flame,
+  Copy,
+  Check,
+  ArrowRight,
+  BookOpen,
+  LogOut,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import { useDuel, DuelQuestion } from "@/hooks/useDuel";
+import { useDuel, type DuelQuestion } from "@/hooks/useDuel";
 import { getStoredUserStats, recordStudyAction } from "@/hooks/useGamification";
 import {
   DuelLiveMomentumHud,
   emitDuelArenaVerdict,
 } from "@/components/duel/DuelArenaChoreography";
 import { getSavedStudentProfile } from "@/lib/studentProfile";
-
-// Simple sound effects using Web Audio API
-const playSound = (type: "correct" | "wrong" | "tick" | "victory" | "clash") => {
-  try {
-    const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    gain.gain.value = 0.15;
-
-    switch (type) {
-      case "correct":
-        osc.frequency.value = 880;
-        osc.type = "sine";
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-        osc.start(); osc.stop(ctx.currentTime + 0.3);
-        break;
-      case "wrong":
-        osc.frequency.value = 200;
-        osc.type = "square";
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
-        osc.start(); osc.stop(ctx.currentTime + 0.4);
-        break;
-      case "tick":
-        osc.frequency.value = 600;
-        osc.type = "sine";
-        gain.gain.value = 0.05;
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.08);
-        osc.start(); osc.stop(ctx.currentTime + 0.08);
-        break;
-      case "victory":
-        osc.frequency.value = 523;
-        osc.type = "sine";
-        setTimeout(() => {
-          try {
-            const o2 = ctx.createOscillator(); const g2 = ctx.createGain();
-            o2.connect(g2); g2.connect(ctx.destination);
-            o2.frequency.value = 659; o2.type = "sine"; g2.gain.value = 0.15;
-            g2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-            o2.start(); o2.stop(ctx.currentTime + 0.3);
-          } catch { /* ignoré volontairement */ }
-        }, 200);
-        setTimeout(() => {
-          try {
-            const o3 = ctx.createOscillator(); const g3 = ctx.createGain();
-            o3.connect(g3); g3.connect(ctx.destination);
-            o3.frequency.value = 784; o3.type = "sine"; g3.gain.value = 0.15;
-            g3.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
-            o3.start(); o3.stop(ctx.currentTime + 0.5);
-          } catch { /* ignoré volontairement */ }
-        }, 400);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
-        osc.start(); osc.stop(ctx.currentTime + 0.3);
-        break;
-      case "clash":
-        osc.frequency.value = 150;
-        osc.type = "sawtooth";
-        gain.gain.value = 0.1;
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
-        osc.start(); osc.stop(ctx.currentTime + 0.2);
-        break;
-    }
-  } catch { /* ignoré volontairement */ }
-};
+import { playDragonSound } from "@/lib/dragonAudio";
+import { useHideMobileBottomNav } from "@/contexts/MobileChromeContext";
+import { cn } from "@/lib/utils";
 
 const DuelGame = () => {
   const { duelId } = useParams<{ duelId: string }>();
   const navigate = useNavigate();
   const {
-    duel, myAnswers, opponentAnswers, userId, isCreator,
-    hasAnsweredCurrent, opponentAnsweredCurrent,
-    submitAnswer, advanceQuestion,
+    duel,
+    myAnswers,
+    opponentAnswers,
+    isCreator,
+    hasAnsweredCurrent,
+    opponentAnsweredCurrent,
+    submitAnswer,
+    advanceQuestion,
+    cancelDuel,
   } = useDuel(duelId);
 
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [showResult, setShowResult] = useState(false);
   const [questionStartTime, setQuestionStartTime] = useState<number>(Date.now());
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [showClash, setShowClash] = useState(false);
   const [comboCount, setComboCount] = useState(0);
-  const [xpAwarded, setXpAwarded] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [notFoundTimedOut, setNotFoundTimedOut] = useState(false);
+  const [canForceAdvance, setCanForceAdvance] = useState(false);
   const defaultDuelDuration = getSavedStudentProfile().defaultDuelTimer || 15;
+  useHideMobileBottomNav(duel?.status === "active");
   const [timeLeft, setTimeLeft] = useState<number>(defaultDuelDuration);
+  const xpAwardedRef = useRef<boolean>(false);
 
-  // Timer for each question
+  // Fallback si l'ID de duel est introuvable ou expiré
   useEffect(() => {
-    if (!duel || duel.status !== "active") return;
+    if (duel) {
+      setNotFoundTimedOut(false);
+      return;
+    }
+    const timer = setTimeout(() => setNotFoundTimedOut(true), 5000);
+    return () => clearTimeout(timer);
+  }, [duel, duelId]);
+
+  const duelStatus = duel?.status;
+  const duelQuestionIndex = duel?.current_question_index;
+
+  // Réinitialisation à chaque nouvelle question
+  useEffect(() => {
+    if (duelStatus !== "active") return;
     setQuestionStartTime(Date.now());
     setSelectedAnswer(null);
     setShowResult(false);
+    setCanForceAdvance(false);
     setTimeLeft(defaultDuelDuration);
-  }, [duel?.current_question_index, duel?.status]);
+  }, [duelQuestionIndex, duelStatus, defaultDuelDuration]);
 
-  // Question countdown logic
+  // Décompte par question
   useEffect(() => {
     if (!duel || duel.status !== "active" || countdown !== null || showResult) return;
     if (hasAnsweredCurrent) return;
 
     if (timeLeft <= 0) {
-      // Auto submit wrong answer
-      submitAnswer(duel.current_question_index, "Temps écoulé", false, defaultDuelDuration * 1000).catch(console.error);
+      submitAnswer(
+        duel.current_question_index,
+        "Temps écoulé",
+        false,
+        defaultDuelDuration * 1000
+      ).catch(console.error);
       return;
     }
 
     const timer = setInterval(() => {
-      setTimeLeft(prev => prev - 1);
+      setTimeLeft((prev) => prev - 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [duel, countdown, showResult, hasAnsweredCurrent, timeLeft, submitAnswer]);
+  }, [duel, countdown, showResult, hasAnsweredCurrent, timeLeft, submitAnswer, defaultDuelDuration]);
 
-  // Auto-advance when both answered
+  // Passage automatique quand les deux joueurs ont répondu (avec nettoyage propre + sécurité anti-blocage)
   useEffect(() => {
     if (!duel || duel.status !== "active") return;
-    if (hasAnsweredCurrent && opponentAnsweredCurrent) {
-      setShowResult(true);
-      setShowClash(true);
-      playSound("clash");
-      setTimeout(() => setShowClash(false), 1000);
-      setTimeout(() => {
-        if (isCreator) {
-          advanceQuestion();
-        }
-      }, 3000);
-    }
+    if (!hasAnsweredCurrent || !opponentAnsweredCurrent) return;
+
+    setShowResult(true);
+    playDragonSound("clash");
+
+    const advanceTimer = setTimeout(() => {
+      if (isCreator) {
+        advanceQuestion();
+      }
+    }, 2800);
+
+    const safetyTimer = setTimeout(() => {
+      setCanForceAdvance(true);
+    }, 6000);
+
+    return () => {
+      clearTimeout(advanceTimer);
+      clearTimeout(safetyTimer);
+    };
   }, [hasAnsweredCurrent, opponentAnsweredCurrent, duel, advanceQuestion, isCreator]);
 
-  // Countdown at start
+  // Compte à rebours d'ouverture
   useEffect(() => {
-    if (!duel || duel.status !== "active") return;
+    if (duelStatus !== "active") return;
     setCountdown(3);
     const interval = setInterval(() => {
       setCountdown((prev) => {
@@ -150,132 +136,175 @@ const DuelGame = () => {
           clearInterval(interval);
           return null;
         }
-        playSound("tick");
+        playDragonSound("tap");
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [duel?.status]);
+  }, [duelStatus]);
 
-  // Celebrate on completion via unified modal-less Arena Verdict + meritocratic recordStudyAction
+  // Attribution XP protégée contre le rechargement de page
   useEffect(() => {
-    if (duel?.status === "completed" && !xpAwarded) {
-      const myScore = isCreator ? duel.creator_score : duel.opponent_score;
-      const theirScore = isCreator ? duel.opponent_score : duel.creator_score;
-      const won = myScore > theirScore;
-      const preStats = getStoredUserStats();
-      emitDuelArenaVerdict({
-        myScore,
-        opponentScore: theirScore,
-        opponentName: "Adversaire",
-        level: preStats.level || 1,
-        rankTitle: preStats.rankTitle || "Auditeur Libre",
-        xpDelta: won ? 95 : 35,
-      });
-      recordStudyAction({
-        type: "duel_complete",
-        won,
-        deferVerdictToPage: true,
-      });
-      setXpAwarded(true);
+    if (!duel || duel.status !== "completed" || xpAwardedRef.current) return;
+    const storageKey = `dawjang_duel_xp_${duel.id}`;
+    try {
+      if (sessionStorage.getItem(storageKey)) {
+        xpAwardedRef.current = true;
+        return;
+      }
+      sessionStorage.setItem(storageKey, "1");
+    } catch {
+      // sessionStorage unavailable
     }
-  }, [duel?.status, duel?.creator_score, duel?.opponent_score, isCreator, xpAwarded]);
 
+    xpAwardedRef.current = true;
+    const myScore = isCreator ? duel.creator_score : duel.opponent_score;
+    const theirScore = isCreator ? duel.opponent_score : duel.creator_score;
+    const won = myScore > theirScore;
+    const preStats = getStoredUserStats();
+
+    emitDuelArenaVerdict({
+      myScore,
+      opponentScore: theirScore,
+      opponentName: "Confrère",
+      level: preStats.level || 1,
+      rankTitle: preStats.rankTitle || "Auditeur Libre",
+      xpDelta: won ? 95 : 35,
+    });
+    recordStudyAction({
+      type: "duel_complete",
+      won,
+      deferVerdictToPage: true,
+    });
+  }, [duel, isCreator]);
+
+  const handleCopyInviteCode = () => {
+    if (!duel?.invite_code) return;
+    navigator.clipboard?.writeText(duel.invite_code).catch(() => {});
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCancelWaiting = async () => {
+    if (duel?.id && isCreator) {
+      await cancelDuel(duel.id);
+    }
+    navigate("/duels");
+  };
+
+  // Chargement ou duel introuvable
   if (!duel) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-transparent relative overflow-hidden">
-        <div className="absolute top-[-10%] right-[-10%] w-[350px] h-[350px] bg-primary/10 rounded-full blur-[80px] pointer-events-none" />
-        <Card className="max-w-md w-full bg-card/45 backdrop-blur-2xl border border-white/5 shadow-xl rounded-[2.5rem] p-8 text-center space-y-6 relative z-10">
-          <div className="relative flex items-center justify-center h-24 my-2">
-            <motion.div
-              animate={{ rotate: 360 }}
-              transition={{ duration: 3, repeat: Infinity, ease: "linear" }}
-              className="p-4 rounded-full bg-primary/15 border border-primary/20 text-primary shadow-lg shadow-primary/5"
-            >
-              <Swords className="h-8 w-8 animate-pulse" />
-            </motion.div>
+      <div className="min-h-[70vh] flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-border bg-card shadow-sm rounded-2xl p-8 text-center space-y-5">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 border border-primary/20 text-primary">
+            <Swords className="h-7 w-7" />
           </div>
-          <div className="space-y-2">
-            <h3 className="text-lg font-bold text-foreground">Chargement de l'arène...</h3>
-            <p className="text-xs text-muted-foreground">Vérification de l'état de la session de duel</p>
-          </div>
-          <div className="h-1.5 w-32 bg-muted/40 rounded-full overflow-hidden mx-auto">
-            <div className="h-full bg-primary animate-[shimmer_1.5s_infinite] w-1/2 rounded-full" />
-          </div>
+          {notFoundTimedOut ? (
+            <>
+              <div className="space-y-1.5">
+                <h2 className="font-display text-lg font-semibold text-foreground">
+                  Session introuvable ou expirée
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Ce duel n'existe plus ou vous n'avez pas l'autorisation d'y accéder.
+                </p>
+              </div>
+              <Button onClick={() => navigate("/duels")} className="w-full">
+                Retour aux duels
+              </Button>
+            </>
+          ) : (
+            <div className="space-y-2">
+              <h2 className="font-display text-lg font-semibold text-foreground">
+                Connexion à la salle…
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Synchronisation de la session en cours
+              </p>
+            </div>
+          )}
         </Card>
       </div>
     );
   }
 
-  // Waiting for opponent
+  // Salle d'attente
   if (duel.status === "waiting") {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-transparent relative overflow-hidden">
-        <div className="absolute top-[-10%] right-[-10%] w-[350px] h-[350px] bg-primary/10 rounded-full blur-[80px] pointer-events-none" />
-        <Card className="max-w-md w-full bg-card/45 backdrop-blur-2xl border border-white/5 shadow-xl rounded-[2.5rem] p-8 text-center space-y-6 relative z-10">
-          <div className="relative flex items-center justify-center h-32 my-2">
-            {/* Radar concentric rings */}
-            {[1, 2].map((ring) => (
-              <motion.div
-                key={ring}
-                className="absolute border border-primary/20 rounded-full"
-                style={{ width: 80, height: 80 }}
-                animate={{
-                  scale: [1, 2.5],
-                  opacity: [0.6, 0],
-                }}
-                transition={{
-                  duration: 2.5,
-                  repeat: Infinity,
-                  delay: (ring - 1) * 1.2,
-                  ease: "easeOut",
-                }}
-              />
-            ))}
-            <motion.div
-              animate={{ rotate: 360 }}
-              transition={{ duration: 8, repeat: Infinity, ease: "linear" }}
-              className="relative z-10 p-5 rounded-full bg-primary/15 border border-primary/30 text-primary shadow-lg"
-            >
-              <Swords className="h-9 w-9 animate-pulse" />
-            </motion.div>
+      <div className="min-h-[75vh] flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-border bg-card shadow-sm rounded-2xl p-8 text-center space-y-6">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 border border-primary/25 text-primary">
+            <Swords className="h-8 w-8" />
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-xl font-bold text-foreground">En attente d'un adversaire...</h3>
-            <p className="text-sm font-semibold text-muted-foreground/80">
-              Code de session : <span className="font-mono text-primary font-black tracking-widest bg-muted/60 px-3 py-1 rounded-xl border border-border ml-1">{duel.invite_code}</span>
+            <h2 className="font-display text-xl font-semibold text-foreground">
+              En attente d'un adversaire
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Partagez ce code à votre camarade pour démarrer le duel en direct.
             </p>
           </div>
 
-          <div className="flex items-center justify-center gap-2 pt-2 text-xs font-extrabold uppercase tracking-widest text-muted-foreground">
-            <div className="h-2 w-2 bg-primary rounded-full animate-ping" />
-            Synchronisation de l'arène
+          <div className="flex items-center justify-center gap-2">
+            <span className="font-mono text-2xl font-bold tracking-widest text-foreground bg-secondary/50 px-5 py-2.5 rounded-xl border border-border select-all">
+              {duel.invite_code}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={handleCopyInviteCode}
+              aria-label="Copier le code de salle"
+              className="h-12 w-12 rounded-xl"
+            >
+              {copiedCode ? (
+                <Check className="h-4 w-4 text-emerald-600" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
+
+          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <span className="h-2 w-2 rounded-full bg-primary" />
+            <span>Salle ouverte · {duel.question_count} questions prêtes</span>
+          </div>
+
+          <div className="pt-2 border-t border-border/70">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleCancelWaiting}
+              className="w-full text-muted-foreground hover:text-destructive"
+            >
+              <LogOut className="h-4 w-4 mr-1.5" />
+              {isCreator ? "Annuler le duel" : "Quitter la salle"}
+            </Button>
           </div>
         </Card>
       </div>
     );
   }
 
-  // Error: no valid questions
+  // Erreur : aucune question
   if (duel.status === "active" && (!duel.questions || duel.questions.length === 0)) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-transparent relative overflow-hidden">
-        <div className="absolute top-[-10%] right-[-10%] w-[350px] h-[350px] bg-red-500/5 rounded-full blur-[80px] pointer-events-none" />
-        <Card className="max-w-md w-full bg-card/45 backdrop-blur-2xl border border-red-500/10 shadow-xl rounded-[2.5rem] p-8 text-center space-y-6 relative z-10">
-          <div className="h-16 w-16 mx-auto rounded-2xl bg-destructive/10 border border-destructive/20 flex items-center justify-center text-destructive">
-            <Swords className="h-8 w-8" />
+      <div className="min-h-[70vh] flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-border bg-card shadow-sm rounded-2xl p-8 text-center space-y-5">
+          <div className="h-14 w-14 mx-auto rounded-2xl bg-destructive/10 border border-destructive/20 flex items-center justify-center text-destructive">
+            <Swords className="h-7 w-7" />
           </div>
-          <div className="space-y-2">
-            <h3 className="text-xl font-bold text-foreground">Erreur de Duel</h3>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-lg font-semibold text-foreground">
+              Aucune question chargée
+            </h2>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Aucune question n'a pu être chargée pour cette session. Le QCM source est peut-être vide ou incompatible.
+              Le QCM source est vide ou incompatible avec l'arène multijoueur.
             </p>
           </div>
-          <Button 
-            onClick={() => navigate("/duel")} 
-            className="w-full bg-primary text-primary-foreground hover:bg-primary/95 h-12 rounded-full font-bold shadow-lg shadow-primary/10 transition-all duration-300"
-          >
+          <Button onClick={() => navigate("/duels")} className="w-full">
             Retour aux duels
           </Button>
         </Card>
@@ -283,39 +312,30 @@ const DuelGame = () => {
     );
   }
 
-  // Countdown
+  // Compte à rebours d'entrée
   if (countdown !== null) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-transparent text-foreground relative overflow-hidden">
-        <div className="absolute inset-0 bg-transparent/80 backdrop-blur-md z-40 pointer-events-none" />
-        {/* Glowing blur effects */}
-        <div className="absolute top-[20%] left-[20%] w-[300px] h-[300px] bg-primary/10 rounded-full blur-[80px] pointer-events-none" />
-        <div className="absolute bottom-[20%] right-[20%] w-[300px] h-[300px] bg-violet-500/10 rounded-full blur-[80px] pointer-events-none" />
-
+      <div className="min-h-[75vh] flex items-center justify-center p-4">
         <motion.div
           key={countdown}
-          initial={{ scale: 0.3, rotate: -25, opacity: 0 }}
-          animate={{ scale: 1, rotate: 0, opacity: 1 }}
-          exit={{ scale: 2.2, rotate: 25, opacity: 0 }}
-          transition={{ type: "spring", stiffness: 220, damping: 14 }}
-          className="relative z-50 flex flex-col items-center justify-center gap-6"
+          initial={{ scale: 0.7, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={{ scale: 1.3, opacity: 0 }}
+          transition={{ type: "spring", stiffness: 220, damping: 18 }}
+          className="flex flex-col items-center justify-center gap-4 text-center"
         >
-          <motion.div 
-            animate={{ y: [0, -8, 0] }}
-            transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
-            className="text-8xl font-black text-transparent bg-clip-text bg-gradient-to-tr from-primary via-indigo-500 to-violet-400 select-none drop-shadow-[0_0_35px_rgba(99,102,241,0.3)] font-sans"
-          >
-            {countdown === 0 ? "⚔️ COMBAT!" : countdown}
-          </motion.div>
-          <p className="text-xs font-extrabold uppercase tracking-widest text-muted-foreground animate-pulse">
-            Préparez votre diagnostic...
+          <div className="font-mono text-7xl font-bold text-primary tabular-nums select-none">
+            {countdown}
+          </div>
+          <p className="text-sm font-medium text-muted-foreground">
+            Préparez votre réponse…
           </p>
         </motion.div>
       </div>
     );
   }
 
-  // Game completed
+  // Match terminé
   if (duel.status === "completed") {
     const myScore = isCreator ? duel.creator_score : duel.opponent_score;
     const theirScore = isCreator ? duel.opponent_score : duel.creator_score;
@@ -325,116 +345,93 @@ const DuelGame = () => {
     const tied = myScore === theirScore;
 
     return (
-      <div className="min-h-screen p-4 flex items-center justify-center bg-transparent relative overflow-hidden">
-        {/* Glow backgrounds */}
-        <div className="absolute top-[-10%] right-[-10%] w-[400px] h-[400px] bg-primary/10 rounded-full blur-[100px] pointer-events-none" />
-        <div className="absolute bottom-[-10%] left-[-10%] w-[400px] h-[400px] bg-violet-500/10 rounded-full blur-[100px] pointer-events-none" />
-
+      <div className="min-h-[75vh] p-4 flex items-center justify-center">
         <motion.div
-          initial={{ opacity: 0, scale: 0.93 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ type: "spring", stiffness: 100, damping: 15 }}
-          className="max-w-[480px] w-full space-y-4 relative z-10"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="max-w-md w-full"
         >
-          <Card className="bg-card/45 backdrop-blur-2xl border border-white/5 dark:border-white/10 shadow-[0_8px_32px_0_rgba(99,102,241,0.08)] rounded-[2.5rem] overflow-hidden">
-            <CardContent className="p-8 text-center space-y-6 relative">
-              {/* Battle result animation */}
-              <motion.div
-                initial={{ scale: 0, rotate: -180 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ type: "spring", stiffness: 180, damping: 15, delay: 0.2 }}
-                className="h-24 w-24 mx-auto rounded-[2rem] bg-gradient-to-tr from-primary/10 to-violet-500/20 border border-primary/20 flex items-center justify-center shadow-lg shadow-primary/5 hover:scale-105 transition-transform duration-300 relative group"
-              >
-                <div className="absolute inset-0 bg-primary/20 rounded-[2rem] blur-xl opacity-20 group-hover:opacity-40 transition-opacity duration-300 pointer-events-none" />
-                <Trophy className="h-11 w-11 text-primary drop-shadow-[0_0_15px_rgba(99,102,241,0.5)] animate-pulse" />
-              </motion.div>
+          <Card className="bg-card border-border shadow-sm rounded-2xl overflow-hidden">
+            <CardContent className="p-8 text-center space-y-6">
+              <div className="h-16 w-16 mx-auto rounded-2xl bg-primary/10 border border-primary/25 flex items-center justify-center text-primary">
+                <Trophy className="h-8 w-8" />
+              </div>
 
-              <motion.div
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.4 }}
-                className="space-y-1"
-              >
-                <h2 className="font-serif text-3xl font-normal text-foreground tracking-tight">
-                  {won ? "Victoire en Arène !" : tied ? "Égalité parfaite" : "Fin d'affrontement"}
+              <div className="space-y-1">
+                <h2 className="font-display text-2xl font-semibold text-foreground tracking-tight">
+                  {won
+                    ? "Victoire en arène"
+                    : tied
+                    ? "Égalité parfaite"
+                    : "Fin d'affrontement"}
                 </h2>
-                <p className="text-muted-foreground text-sm font-medium">
-                  {won ? "Précision et sang-froid confirmés." : "Bel affrontement clinique — prêt pour la revanche ?"}
+                <p className="text-sm text-muted-foreground">
+                  {won
+                    ? "Précision et sang-froid confirmés."
+                    : "Bel affrontement clinique — prêt pour la revanche ?"}
                 </p>
-              </motion.div>
+              </div>
 
-              {/* XP Acquisition Badge */}
-              <div className="py-4 border-y border-border/50">
-                <p className="text-xs font-semibold text-muted-foreground mb-1">Récompense d'arène</p>
-                <div className="inline-flex items-center gap-1.5 bg-primary/10 border border-primary/20 text-primary font-bold px-4 py-1.5 rounded-full text-sm mt-1">
+              <div className="py-3 border-y border-border/70">
+                <div className="inline-flex items-center gap-1.5 bg-primary/10 border border-primary/20 text-primary font-semibold px-3.5 py-1 rounded-full text-sm">
                   <Flame className="h-4 w-4" aria-hidden="true" />
-                  {won ? "+95 XP (Victoire)" : "+35 XP (Affrontement)"}
+                  <span>{won ? "+95 XP · Victoire" : "+35 XP · Participation"}</span>
                 </div>
               </div>
 
-              {/* Score comparison with battle animation */}
-              <div className="grid grid-cols-2 gap-4 relative">
-                <AnimatePresence>
-                  {showClash && (
-                    <motion.div
-                      initial={{ scale: 0, opacity: 0 }}
-                      animate={{ scale: 1.5, opacity: 1 }}
-                      exit={{ scale: 0, opacity: 0 }}
-                      className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none"
-                    >
-                      <Swords className="h-12 w-12 text-warning animate-bounce" />
-                    </motion.div>
+              <div className="grid grid-cols-2 gap-3">
+                <div
+                  className={cn(
+                    "p-4 rounded-xl border",
+                    won || tied
+                      ? "bg-emerald-500/10 border-emerald-500/30"
+                      : "bg-secondary/35 border-border"
                   )}
-                </AnimatePresence>
-
-                <motion.div
-                  initial={{ x: -40, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  transition={{ type: "spring", delay: 0.3 }}
-                  className={`p-4 rounded-2xl border transition-all duration-300 ${
-                    won || tied 
-                      ? "bg-green-500/[0.03] border-green-500/20 shadow-[0_4px_20px_rgba(34,197,94,0.05)]" 
-                      : "bg-muted/40 border-border"
-                  }`}
                 >
-                  <div className="flex items-center justify-center gap-1.5 mb-1.5">
+                  <div className="flex items-center justify-center gap-1.5 mb-1">
                     <Shield className="h-4 w-4 text-primary" />
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">Vous</span>
+                    <span className="text-xs font-semibold text-muted-foreground">Vous</span>
                   </div>
-                  <p className="text-3xl font-black text-foreground font-mono">{myScore}</p>
-                  <p className="text-xs font-semibold text-muted-foreground/80 mt-1">{myCorrect}/{duel.question_count} corrects</p>
-                </motion.div>
+                  <p className="text-3xl font-bold text-foreground font-mono tabular-nums">
+                    {myScore}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1 tabular-nums">
+                    {myCorrect}/{duel.question_count} exactes
+                  </p>
+                </div>
 
-                <motion.div
-                  initial={{ x: 40, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  transition={{ type: "spring", delay: 0.3 }}
-                  className={`p-4 rounded-2xl border transition-all duration-300 ${
-                    !won && !tied 
-                      ? "bg-red-500/[0.03] border-red-500/20 shadow-[0_4px_20px_rgba(239,68,68,0.05)]" 
-                      : "bg-muted/40 border-border"
-                  }`}
+                <div
+                  className={cn(
+                    "p-4 rounded-xl border",
+                    !won && !tied
+                      ? "bg-destructive/10 border-destructive/30"
+                      : "bg-secondary/35 border-border"
+                  )}
                 >
-                  <div className="flex items-center justify-center gap-1.5 mb-1.5">
-                    <User className="h-4 w-4 text-violet-500" />
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">Adversaire</span>
+                  <div className="flex items-center justify-center gap-1.5 mb-1">
+                    <User className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      Adversaire
+                    </span>
                   </div>
-                  <p className="text-3xl font-black text-foreground font-mono">{theirScore}</p>
-                  <p className="text-xs font-semibold text-muted-foreground/80 mt-1">{theirCorrect}/{duel.question_count} corrects</p>
-                </motion.div>
+                  <p className="text-3xl font-bold text-foreground font-mono tabular-nums">
+                    {theirScore}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1 tabular-nums">
+                    {theirCorrect}/{duel.question_count} exactes
+                  </p>
+                </div>
               </div>
 
-              <div className="flex flex-col gap-3 pt-2">
-                <Button 
-                  onClick={() => navigate("/duels")} 
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 h-12 rounded-xl font-semibold shadow-sm transition-transform duration-150 active:scale-[0.98] text-base"
-                >
-                  Revanche / Nouveau combat
+              <div className="flex flex-col gap-2.5 pt-1">
+                <Button onClick={() => navigate("/duels")} className="h-11 rounded-xl font-semibold">
+                  Nouveau duel
                 </Button>
-                <Button 
-                  variant="outline" 
+                <Button
+                  variant="outline"
                   onClick={() => navigate("/dashboard")}
-                  className="h-13 rounded-full font-bold border-border hover:bg-muted/30 transition-all duration-300 text-base"
+                  className="h-11 rounded-xl font-medium"
                 >
                   Tableau de bord
                 </Button>
@@ -446,20 +443,25 @@ const DuelGame = () => {
     );
   }
 
-  // Active game
-  const currentQuestion = duel.questions[duel.current_question_index] as DuelQuestion | undefined;
+  // Question active
+  const currentQuestion = duel.questions[duel.current_question_index] as
+    | DuelQuestion
+    | undefined;
+
   if (!currentQuestion) {
-    console.warn("[DuelGame] No question at index", duel.current_question_index, "questions:", duel.questions);
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-transparent">
-        <Card className="max-w-md w-full">
+      <div className="min-h-[70vh] flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-border">
           <CardContent className="p-6 text-center space-y-4">
-            <Swords className="h-12 w-12 mx-auto text-muted-foreground" />
-            <p className="text-lg font-medium text-foreground">Question introuvable</p>
-            <p className="text-sm text-muted-foreground">
-              Les questions du duel n'ont pas pu être chargées (index {duel.current_question_index} / {duel.questions?.length ?? 0}).
+            <Swords className="h-10 w-10 mx-auto text-muted-foreground" />
+            <p className="font-display text-lg font-semibold text-foreground">
+              Question introuvable
             </p>
-            <Button onClick={() => navigate("/duel")} className="w-full bg-foreground text-background hover:bg-foreground/90">
+            <p className="text-sm text-muted-foreground">
+              Impossible de charger la manche {duel.current_question_index + 1} sur{" "}
+              {duel.questions?.length ?? 0}.
+            </p>
+            <Button onClick={() => navigate("/duels")} className="w-full">
               Retour aux duels
             </Button>
           </CardContent>
@@ -473,33 +475,42 @@ const DuelGame = () => {
     setSelectedAnswer(option);
     const timeTaken = Date.now() - questionStartTime;
     const isCorrect = option === currentQuestion.correct_answer;
-    
+
     if (isCorrect) {
-      playSound("correct");
-      setComboCount(prev => prev + 1);
+      playDragonSound("xp");
+      setComboCount((prev) => prev + 1);
     } else {
-      playSound("wrong");
+      playDragonSound("skeptical");
       setComboCount(0);
     }
-    
+
     await submitAnswer(duel.current_question_index, option, isCorrect, timeTaken);
   };
 
-  const progress = ((duel.current_question_index + 1) / duel.question_count) * 100;
-  
+  const progress = ((duel.current_question_index + 1) / Math.max(1, duel.question_count)) * 100;
   const myScoreVal = isCreator ? duel.creator_score : duel.opponent_score;
   const opponentScoreVal = isCreator ? duel.opponent_score : duel.creator_score;
-  const totalScoreVal = myScoreVal + opponentScoreVal || 1;
-  const scoreRatio = (myScoreVal / totalScoreVal) * 100;
 
   return (
-    <div className="min-h-screen p-4 sm:p-8 bg-transparent relative overflow-hidden flex flex-col justify-center">
-      {/* Background decorations */}
-      <div className="absolute top-[-10%] right-[-10%] w-[500px] h-[500px] bg-primary/10 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] left-[-10%] w-[500px] h-[500px] bg-violet-500/10 rounded-full blur-[120px] pointer-events-none" />
+    <div className="min-h-[80vh] p-4 sm:p-6 flex flex-col justify-center">
+      <div className="max-w-3xl mx-auto w-full space-y-5">
+        <div className="flex items-center justify-between">
+          <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+            Question {duel.current_question_index + 1} / {duel.question_count}
+          </Badge>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate("/duels")}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <LogOut className="h-4 w-4 mr-1.5" />
+            Quitter
+          </Button>
+        </div>
 
-      <div className="max-w-[760px] mx-auto w-full space-y-6 relative z-10">
-        {/* ACTE 2 : Momentum en direct + Dragon d'arène */}
+        {/* HUD unifié de momentum */}
         <DuelLiveMomentumHud
           myScore={myScoreVal}
           opponentScore={opponentScoreVal}
@@ -508,97 +519,48 @@ const DuelGame = () => {
           level={getStoredUserStats().level || 1}
         />
 
-        {/* Versus Match Panel */}
-        <div className="grid grid-cols-3 items-center gap-4 p-4 rounded-3xl bg-card/45 backdrop-blur-2xl border border-white/5 dark:border-white/10 shadow-lg">
-          {/* You */}
-          <div className="flex flex-col items-center sm:flex-row gap-3 pl-2">
-            <div className="h-10 w-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center flex-shrink-0 text-primary">
-              <Shield className="h-5 w-5" />
-            </div>
-            <div className="min-w-0 text-center sm:text-left">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">Vous</p>
-              <p className="text-xl font-black text-foreground font-mono leading-none mt-0.5">{myScoreVal}</p>
-            </div>
-          </div>
-
-          {/* VS Center */}
-          <div className="flex flex-col items-center justify-center gap-1.5">
-            <div className="relative h-9 w-9 flex items-center justify-center rounded-full bg-gradient-to-tr from-primary to-violet-500 text-primary-foreground font-black text-xs shadow-lg shadow-primary/20 pointer-events-none select-none">
-              <div className="absolute inset-0 rounded-full bg-primary animate-ping opacity-25" />
-              VS
-            </div>
-            <Badge variant="outline" className="text-[10px] font-bold border-border/80 uppercase px-2 py-0.5 tracking-wider bg-muted/40 text-muted-foreground select-none">
-              Q{duel.current_question_index + 1}/{duel.question_count}
-            </Badge>
-          </div>
-
-          {/* Opponent */}
-          <div className="flex flex-col items-center sm:flex-row-reverse gap-3 pr-2 text-right">
-            <div className="h-10 w-10 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center flex-shrink-0 text-violet-500">
-              <User className="h-5 w-5" />
-            </div>
-            <div className="min-w-0 text-center sm:text-right">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">Adversaire</p>
-              <p className="text-xl font-black text-foreground font-mono leading-none mt-0.5">{opponentScoreVal}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Versus Battle Jauge */}
-        <div className="h-2 w-full rounded-full bg-muted/40 overflow-hidden flex border border-white/5">
-          <motion.div 
-            className="h-full bg-gradient-to-r from-cyan-500 to-primary transition-all duration-500" 
-            style={{ width: `${scoreRatio}%` }}
-          />
-          <motion.div 
-            className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all duration-500" 
-            style={{ width: `${100 - scoreRatio}%` }}
-          />
-        </div>
-
-        {/* Question Panel */}
+        {/* Carte Question */}
         <AnimatePresence mode="wait">
           <motion.div
             key={duel.current_question_index}
-            initial={{ opacity: 0, y: 15 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -15 }}
-            transition={{ type: "spring", stiffness: 120, damping: 16 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
           >
-            <Card className="bg-card/45 backdrop-blur-2xl border border-white/5 dark:border-white/10 shadow-xl rounded-[2.5rem] overflow-hidden">
-              <div className="h-1.5 w-full bg-muted/20">
-                <motion.div 
-                  className="h-full bg-primary" 
-                  initial={{ width: 0 }}
-                  animate={{ width: `${progress}%` }}
-                  transition={{ duration: 0.4 }}
+            <Card className="bg-card border-border shadow-sm rounded-2xl overflow-hidden">
+              <div className="h-1.5 w-full bg-secondary">
+                <div
+                  className="h-full bg-primary transition-[width] duration-300"
+                  style={{ width: `${progress}%` }}
                 />
               </div>
-              <CardContent className="p-6 sm:p-8 space-y-6">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
-                    <Clock className={`h-3.5 w-3.5 ${timeLeft <= 5 ? "text-destructive animate-pulse" : "text-primary"}`} /> 
-                    {timeLeft}s Restants
+
+              <CardContent className="p-4 sm:p-7 space-y-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums",
+                      timeLeft <= 5 ? "text-destructive" : "text-muted-foreground"
+                    )}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    {timeLeft}s restantes
                   </span>
-                  
+
                   {comboCount >= 2 && (
-                    <motion.div
-                      initial={{ scale: 0, rotate: -20 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      className="flex items-center gap-1 bg-warning/10 text-warning px-3 py-1 rounded-full border border-warning/20 shadow-sm"
-                    >
-                      <Flame className="h-4 w-4 animate-bounce" />
-                      <span className="text-xs font-black uppercase tracking-wider">x{comboCount} Combo!</span>
-                    </motion.div>
+                    <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-700 dark:text-amber-400 px-2.5 py-0.5 rounded-full border border-amber-500/25 text-xs font-semibold">
+                      <Flame className="h-3.5 w-3.5" />
+                      Série ×{comboCount}
+                    </span>
                   )}
                 </div>
 
-                <p className="font-bold text-foreground leading-relaxed text-base md:text-lg">
+                <h2 className="font-display font-semibold text-foreground leading-snug text-lg sm:text-xl">
                   {currentQuestion.question}
-                </p>
+                </h2>
 
-                {/* Staggered Options list */}
-                <div className="grid gap-3 pt-2">
+                <div className="grid gap-2.5">
                   {currentQuestion.options.map((option, idx) => {
                     const letter = String.fromCharCode(65 + idx);
                     const isSelected = selectedAnswer === option;
@@ -606,68 +568,74 @@ const DuelGame = () => {
                     const showFeedback = hasAnsweredCurrent;
 
                     return (
-                      <motion.button
+                      <button
                         key={idx}
-                        initial={{ opacity: 0, y: 15 }}
-                        whileHover={{ scale: showFeedback ? 1 : 1.01 }}
-                        whileTap={{ scale: showFeedback ? 1 : 0.99 }}
-                        transition={{ delay: idx * 0.06, type: "spring", stiffness: 120 }}
-                        animate={showFeedback && isSelected && !isCorrect ? { x: [0, -8, 8, -8, 8, 0] } : { opacity: 1, y: 0 }}
+                        type="button"
                         onClick={() => handleAnswer(option)}
                         disabled={hasAnsweredCurrent}
-                        className={`w-full text-left p-4 rounded-2xl border-2 transition-all text-sm font-semibold flex items-center justify-between ${
+                        className={cn(
+                          "w-full text-left p-3.5 sm:p-4 rounded-xl border text-sm font-medium flex items-center justify-between transition-colors duration-150 disabled:cursor-default",
                           showFeedback && isCorrect
-                            ? "border-green-500/40 bg-green-500/10 shadow-[0_0_15px_rgba(34,197,94,0.1)] text-green-600 dark:text-green-400"
+                            ? "border-emerald-500 bg-emerald-500/10 text-foreground"
                             : showFeedback && isSelected && !isCorrect
-                            ? "border-red-500/40 bg-red-500/10 shadow-[0_0_15px_rgba(239,68,68,0.1)] text-red-600 dark:text-red-400"
+                            ? "border-destructive bg-destructive/10 text-foreground"
                             : isSelected
-                            ? "border-primary bg-primary/5 text-primary"
-                            : "border-border hover:border-border-hover hover:bg-muted/30 text-foreground/90"
-                        }`}
+                            ? "border-primary bg-primary/10 text-foreground"
+                            : "border-border bg-background/60 hover:border-primary/60 hover:bg-secondary/40 text-foreground"
+                        )}
                       >
-                        <div className="flex items-start gap-4 pr-2">
-                          <span className={`flex-shrink-0 h-7 w-7 rounded-full flex items-center justify-center text-xs font-extrabold ${
-                            showFeedback && isCorrect
-                              ? "bg-green-500 text-white"
-                              : showFeedback && isSelected && !isCorrect
-                              ? "bg-red-500 text-white"
-                              : isSelected
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted text-muted-foreground group-hover:bg-muted-hover"
-                          }`}>
-                            {showFeedback && isCorrect ? <CheckCircle className="h-4 w-4" /> :
-                             showFeedback && isSelected && !isCorrect ? <XCircle className="h-4 w-4" /> : letter}
+                        <div className="flex items-start gap-3.5 pr-2">
+                          <span
+                            className={cn(
+                              "shrink-0 h-7 w-7 rounded-lg flex items-center justify-center font-mono text-xs font-bold",
+                              showFeedback && isCorrect
+                                ? "bg-emerald-600 text-white"
+                                : showFeedback && isSelected && !isCorrect
+                                ? "bg-destructive text-destructive-foreground"
+                                : isSelected
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-secondary text-muted-foreground"
+                            )}
+                          >
+                            {showFeedback && isCorrect ? (
+                              <CheckCircle2 className="h-4 w-4" />
+                            ) : showFeedback && isSelected && !isCorrect ? (
+                              <XCircle className="h-4 w-4" />
+                            ) : (
+                              letter
+                            )}
                           </span>
                           <span className="pt-0.5 leading-relaxed">{option}</span>
                         </div>
-                      </motion.button>
+                      </button>
                     );
                   })}
                 </div>
 
-                {/* Status indicators */}
                 {hasAnsweredCurrent && !opponentAnsweredCurrent && (
-                  <motion.div 
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="flex items-center justify-center gap-2 text-sm text-muted-foreground pt-4 border-t border-border/50"
-                  >
-                    <Clock className="h-4 w-4 animate-spin" />
-                    <span className="font-semibold">Diagnostic envoyé. En attente de votre confrère...</span>
-                  </motion.div>
+                  <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground pt-3 border-t border-border/60">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>Réponse envoyée. En attente de votre confrère…</span>
+                  </div>
                 )}
 
                 {showResult && currentQuestion.explanation && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    className="p-4 rounded-2xl bg-muted/40 border border-border/50 text-sm font-medium text-muted-foreground/90 leading-relaxed shadow-inner"
-                  >
-                    <div className="flex items-center gap-1.5 text-primary font-bold mb-1.5 uppercase text-xs tracking-wider">
-                      <span>💡 Explication Physiopathologique</span>
+                  <div className="p-4 rounded-xl bg-secondary/40 border border-border text-sm text-foreground leading-relaxed">
+                    <div className="flex items-center gap-1.5 text-primary font-semibold mb-1 text-xs">
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>Explication</span>
                     </div>
                     {currentQuestion.explanation}
-                  </motion.div>
+                  </div>
+                )}
+
+                {canForceAdvance && (
+                  <div className="pt-2 flex justify-end">
+                    <Button type="button" size="sm" onClick={() => advanceQuestion()}>
+                      Question suivante
+                      <ArrowRight className="h-4 w-4 ml-1.5" />
+                    </Button>
+                  </div>
                 )}
               </CardContent>
             </Card>

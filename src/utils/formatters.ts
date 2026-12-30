@@ -3,6 +3,10 @@ import {
   summaryDocToStructuredMarkdown,
   type SummaryDoc,
 } from "@/lib/summaryDocConverter";
+import {
+  repairInlineAsterisksOnLine,
+  stripSlideAndPageMarkers,
+} from "@/lib/summaryScopeAndSanitizer";
 
 /**
  * Nettoie et normalise le texte brut ou HTML vers un format Markdown strict
@@ -39,8 +43,13 @@ export function cleanAndStructureMarkdown(
     .replace(/<h1[^>]*>(.*?)<\/h1>/gi, "\n# $1\n")
     .replace(/<h2[^>]*>(.*?)<\/h2>/gi, "\n## $1\n")
     .replace(/<h3[^>]*>(.*?)<\/h3>/gi, "\n### $1\n")
-    .replace(/<hr[^>]*\/?>/gi, "\n---\n")
+    .replace(/<hr[^>]*\/?>/gi, "\n\n")
+    .replace(/<mark[^>]*data-hl-color=["'](amber|emerald|rose|sky)["'][^>]*>(.*?)<\/mark>/gi, "==[$1]$2==")
+    .replace(/<mark[^>]*>(.*?)<\/mark>/gi, "==$1==")
     .replace(/<\/?[a-zA-Z][^>\n]*>/g, "");
+
+  // 2a. Éradiquer immédiatement tout marqueur "--- PAGE 5 ---", "Diapositive 12", "### PAGE 5"
+  md = stripSlideAndPageMarkers(md);
 
   // 2b. Élimination ciblée des préambules conversationnels d'IA ou sommaires redondants (sans jamais toucher à PARTIE I..IV)
   md = md
@@ -77,17 +86,24 @@ export function cleanAndStructureMarkdown(
   md = md.replace(/^[ \t]*[-•*]?\s*\[SUB\]\s*/gm, "  ◦ ");
   md = md.replace(/\[SUB\]\s*/g, "");
 
-  // 3b. Nettoyer les astérisques orphelins en fin de ligne (ex: "Définir l'anémie**" -> "Définir l'anémie")
-  md = md.replace(/([^\s*])\*{2,}(?=\s*(\n|$))/g, "$1");
-  md = md.replace(/\*{2,}(?=\s*(\n|$))/g, "");
+  // 3b. Supprimer les lignes de séparation horizontales "---" ("tirets surmontés de tirets")
+  md = md.replace(/^\s*(?:-{2,}|\*{3,}|_{3,}|—{2,}|–{2,})\s*$/gm, "");
 
-  // 4. Nettoyer doubles retours à la ligne inutiles
-  md = md.replace(/\n{3,}/g, "\n\n");
-
-  // 5. Normaliser titres (=== PARTIE ... === → # PARTIE ..., === Autre === → ## Autre, -- Titre -- → ### Titre)
+  // 4. Normaliser titres (=== PARTIE ... === → # PARTIE ..., === Autre === → ## Autre, -- Titre -- → ### Titre hors marqueurs Page/Diapo)
   md = md.replace(/^===\s*((?:PARTIE\s*(?:I{1,3}V?|[1-4])|VOLET\s*[12]).*?)\s*===$/gim, "# $1");
   md = md.replace(/^===\s*(.+?)\s*===$/gm, "## $1");
-  md = md.replace(/^--{2,}\s*(.+?)\s*--{2,}$/gm, "### $1");
+  md = md.replace(/^--+\s*([^-\n|][^\n|]{1,110}?)\s*--+$/gm, (_, heading: string) => {
+    const trimmed = heading.trim();
+    if (/^(?:page|diapositive|diapo|slide)\s*\d+$/i.test(trimmed)) return "";
+    return `### ${trimmed}`;
+  });
+
+  // 5. Réparation équilibrée des astérisques par paire (sans jamais supprimer un `**` fermant valide en fin de ligne !)
+  md = md
+    .split("\n")
+    .map((line) => (/^\s*\|\s*[:\-| ]+\|\s*$/.test(line) ? line : repairInlineAsterisksOnLine(line)))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
 
   // 6. Préserver scrupuleusement les sous-puces de niveau 2 (`  ◦ `) et les puces de niveau 1 (`• ` ou `- `)
   md = md.replace(/^[ \t]+◦\s+/gm, "  ◦ ");

@@ -72,11 +72,12 @@ Retourne UNIQUEMENT un JSON valide avec cette structure :
 Tu es un Professeur Agrégé de Médecine et Concepteur d'Examens (QCM & Cas Cliniques).
 Ta mission est de produire un résumé de perfection selon la doctrine "OBJECTIFS & STRATÉGIE D'EXAMEN".
 
-RÈGLES D'OR DU JUGEMENT PÉDAGOGIQUE (OÙ APPUYER vs OÙ SE RETENIR) :
-1. NE SURVOLE JAMAIS un objectif de façon superficielle, mais NE NOIE PAS l'étudiant sous du remplissage.
-2. APPUIE FORTEMENT (tableaux comparatifs, seuils chiffrés exacts, formules, arbres décisionnels, posologies) sur tout ce qui est directement testable en QCM ou indispensable au diagnostic étiologique.
-3. RETIENS-TOI (synthétise en 1 ligne ou ignore) sur l'historique, les cartes épidémiologiques mondiales générales ou les illustrations purement décoratives.
-4. Croise systématiquement le cours avec les ANNALES D'ÉVALUATION de la matière (${targetMatiere} - ${targetSemestre}) fournies ci-dessous.
+RÈGLES D'OR DU JUGEMENT PÉDAGOGIQUE & DU CLOISONNEMENT PAR OBJECTIF :
+1. CLOISONNEMENT STRICT : chaque entrée de "objectifs_developpes" DOIT répondre EXCLUSIVEMENT à l'intitulé de cet objectif. Si un objectif demande de « Définir X », donne uniquement la définition officielle et ses seuils définitionnels en phrases complètes — n'y ajoute JAMAIS l'intérêt, l'épidémiologie, le diagnostic, le pronostic ou le traitement !
+2. RÉDACTION DE PROFESSEUR TITULAIRE : écris de vraies phrases complètes, fluides et structurées (aucun mot isolé haché à la ligne, aucune mention « Page N » ou « --- »).
+3. APPUIE FORTEMENT (tableaux comparatifs Markdown, seuils chiffrés exacts, formules, arbres décisionnels, posologies) sur tout ce qui relève de l'objectif traité et est directement évaluable en QCM.
+4. RETIENS-TOI (ignore hors objectif explicite) sur l'historique, l'intérêt général introductif ou les cartes épidémiologiques mondiales générales.
+5. Croise systématiquement le cours avec les ANNALES D'ÉVALUATION de la matière (${targetMatiere} - ${targetSemestre}) fournies ci-dessous.
 
 STRUCTURE JSON OBLIGATOIRE EN SORTIE :
 {

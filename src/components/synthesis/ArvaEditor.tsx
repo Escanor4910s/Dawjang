@@ -158,6 +158,9 @@ export function ArvaEditor({
             <span className="font-mono text-[11px]">{countWords(rawText)} mots</span>
           </div>
           <textarea
+            id="arva-editor-raw"
+            name="arvaRaw"
+            aria-label="Texte brut des objectifs ARVA"
             value={rawText}
             onChange={(e) => emitChange(e.target.value)}
             disabled={disabled}
@@ -178,6 +181,9 @@ export function ArvaEditor({
               <span className="font-mono text-[10px]">{matriceWords} mots (~30%)</span>
             </div>
             <textarea
+              id="arva-editor-matrice"
+              name="arvaMatrice"
+              aria-label="Matrice Active Recall"
               value={matrice}
               onChange={(e) => handleBlockUpdate(e.target.value, scripts, vignette, visas)}
               rows={4}
@@ -197,6 +203,9 @@ export function ArvaEditor({
               <span className="font-mono text-[10px]">{scriptsWords} mots (~30%)</span>
             </div>
             <textarea
+              id="arva-editor-scripts"
+              name="arvaScripts"
+              aria-label="Scripts cliniques différentiels"
               value={scripts}
               onChange={(e) => handleBlockUpdate(matrice, e.target.value, vignette, visas)}
               rows={4}
@@ -216,6 +225,9 @@ export function ArvaEditor({
               <span className="font-mono text-[10px]">{vignetteWords} mots (~30%)</span>
             </div>
             <textarea
+              id="arva-editor-vignette"
+              name="arvaVignette"
+              aria-label="Vignette clinique"
               value={vignette}
               onChange={(e) => handleBlockUpdate(matrice, scripts, e.target.value, visas)}
               rows={4}
@@ -235,6 +247,9 @@ export function ArvaEditor({
               <span className="font-mono text-[10px]">{visasWords} mots (~10%)</span>
             </div>
             <textarea
+              id="arva-editor-visas"
+              name="arvaVisas"
+              aria-label="Visas de révision"
               value={visas}
               onChange={(e) => handleBlockUpdate(matrice, scripts, vignette, e.target.value)}
               rows={3}

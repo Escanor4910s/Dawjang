@@ -119,12 +119,14 @@ const DEFAULT_CHARIOW_ROOT_DOMAINS = [
   "mychariow.com",
   "mychariow.online",
   "chariow.online",
+  "orqex.com",
 ];
 
 /**
  * Vérifie qu'une URL de redirection Checkout pointe bien en HTTPS vers un domaine
- * Chariow officiel (*.chariow.com, *.mychariow.com, *.mychariow.online, *.chariow.online)
- * ou un domaine de passerelle explicitement autorisé par variable d'environnement serveur.
+ * Chariow officiel (*.chariow.com, *.mychariow.com, *.mychariow.online, *.chariow.online,
+ * *.orqex.com — orchestrateur de paiement Chariow) ou un domaine de passerelle
+ * explicitement autorisé par variable d'environnement serveur.
  */
 export function isTrustedChariowUrl(
   rawUrl: string | null | undefined,

@@ -3,13 +3,19 @@ import { useLocation, useNavigate } from "react-router-dom";
 import type {
   CourseChapterBlock,
   CourseSourceItem,
+  QcmModeV2,
   QuestionArchetype,
   QuizSeriesSession,
 } from "@/types/quiz";
+import type { TraversalOrder } from "@/types/qcmTrack";
 import type { EditorSummaryItem } from "@/components/synthesis/EditorView";
-import { segmentCourseIntoChapters } from "@/lib/qcmPedagogyEngine";
+import {
+  parseCourseContentIntoUnits,
+  segmentCourseIntoChapters,
+} from "@/lib/qcmPedagogyEngine";
 import {
   extractProfessorStyleFromAnnalesDetailed,
+  getCourseManifestV2,
   type ProfessorStyleProfile,
 } from "@/lib/dawiaQcmEngine";
 import {
@@ -22,14 +28,15 @@ import {
   resolveSeriesFolderName,
   scrollAppToTop,
   type ConstructeurStage,
-  type StudioMode,
 } from "@/lib/qcmConstructeurHelpers";
 import { getLocalSummaries } from "@/lib/summaryStorage";
 import { useQcmSeriesStore } from "@/hooks/useQcmSeriesStore";
+import { useQcmTrackStore } from "@/hooks/useQcmTrackStore";
 import { setExamSilentMode } from "@/lib/dragonEventBus";
 import { useQcmGeneration } from "@/hooks/useQcmGeneration";
 import { useFileReader } from "@/hooks/useFileReader";
 import { supabase } from "@/integrations/supabase/client";
+import { untypedTable } from "@/lib/untypedDb";
 import { COURSES_STORAGE_KEY, getSavedCourses, type StoredCourse } from "@/pages/Library";
 import { filterOutTombstoned } from "@/lib/syncEngine";
 import { exportQuizToPDF } from "@/utils/pdfExport";
@@ -41,12 +48,18 @@ import {
 } from "./constructeur/PassationWorkspace";
 import { SeriesLibraryView } from "./constructeur/SeriesLibraryView";
 import { ManualQcmEditor } from "./constructeur/ManualQcmEditor";
+import { CourseViewerWorkspace } from "@/components/viewer/CourseViewerWorkspace";
+import { useMobileChrome } from "@/contexts/MobileChromeContext";
+import { cn } from "@/lib/utils";
+import { archiveOriginalAndConvertCourse } from "@/lib/pdf/courseUploadPipeline";
+import { isCourseUuid, normalizeCourseTitleKey } from "@/lib/pdf/courseSourceRef";
 import {
   BookOpen,
   Library,
   PenTool,
   Play,
-  Sparkles,
+  Plus,
+  PlusCircle,
 } from "lucide-react";
 
 const REFERENCE_COURSES: CourseSourceItem[] = [
@@ -78,6 +91,7 @@ export const ConstructeurQCM: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { readFile } = useFileReader();
+  const { isHeaderHidden } = useMobileChrome();
 
   // Navigation des 4 espaces de travail
   const [activeStage, setActiveStage] = useState<ConstructeurStage>("studio");
@@ -88,10 +102,14 @@ export const ConstructeurQCM: React.FC = () => {
   const [selectedCourseId, setSelectedCourseId] = useState<string>("");
   const [isExtractingFile, setIsExtractingFile] = useState(false);
   const [extractionPct, setExtractionPct] = useState(0);
+  const [isRefiningSegments, setIsRefiningSegments] = useState(false);
+  const [courseViewerOpen, setCourseViewerOpen] = useState(false);
   const skipChapterResetRef = useRef(false);
+  const createdObjectUrlsRef = useRef<string[]>([]);
 
-  // Paramètres du compositeur Studio
-  const [mode, setMode] = useState<StudioMode>("entrainement");
+  // Paramètres du compositeur Studio (2 modes v2 : entrainement | concours)
+  const [mode, setMode] = useState<QcmModeV2>("entrainement");
+  const [traversalOrder, setTraversalOrder] = useState<TraversalOrder>("progressive");
   const [selectedFolderName, setSelectedFolderName] = useState<string>("");
   const [activeChapterIdx, setActiveChapterIdx] = useState(0);
   const [includeCrossChapterReview, setIncludeCrossChapterReview] = useState(false);
@@ -119,6 +137,9 @@ export const ConstructeurQCM: React.FC = () => {
     setSeriesList,
     activeSeries,
     activeSeriesId,
+    debriefSeries,
+    dismissDebrief,
+    reopenDebriefForCorrection,
     examMode,
     setExamMode,
     setExamEndAt,
@@ -131,7 +152,6 @@ export const ConstructeurQCM: React.FC = () => {
     passationLayout,
     setPassationLayout,
     showDebrief,
-    setShowDebrief,
     resetNonce,
     customFolders,
     addCustomFolder,
@@ -155,10 +175,29 @@ export const ConstructeurQCM: React.FC = () => {
     startMissedOnlyReview,
   } = store;
 
-  const switchStage = useCallback((nextStage: ConstructeurStage) => {
-    setActiveStage(nextStage);
-    scrollAppToTop("auto");
-  }, []);
+  const workspaceSeries = useMemo(
+    () => activeSeries || (showDebrief ? debriefSeries : null),
+    [activeSeries, showDebrief, debriefSeries]
+  );
+
+  const passationRemainingBadge = useMemo(() => {
+    if (!activeSeries || showDebrief) return null;
+    const remaining = activeSeries.questions.filter(
+      (q) => !activeSeries.userAnswers?.[q.id]?.validated
+    ).length;
+    return remaining > 0 ? remaining : null;
+  }, [activeSeries, showDebrief]);
+
+  const switchStage = useCallback(
+    (nextStage: ConstructeurStage) => {
+      if (nextStage !== "reading" && showDebrief) {
+        dismissDebrief();
+      }
+      setActiveStage(nextStage);
+      scrollAppToTop("auto");
+    },
+    [dismissDebrief, showDebrief]
+  );
 
   const openAndSwitchToPassation = useCallback(
     (series: QuizSeriesSession, asExamMode: boolean) => {
@@ -169,12 +208,83 @@ export const ConstructeurQCM: React.FC = () => {
     [openSeriesInPassation]
   );
 
-  const generation = useQcmGeneration({
+  const generationDeps = useMemo(
+    () => ({
+      seriesListRef,
+      setSeriesList,
+      persistSeriesToCloud,
+      openSeriesInPassation: openAndSwitchToPassation,
+      onCourseSegmentsHydrated: (
+        courseId: string,
+        result: {
+          courseHash: string;
+          domain: CourseSourceItem["domainProfile"];
+          units: CourseSourceItem["documentUnits"];
+          chapters: CourseChapterBlock[];
+        }
+      ) => {
+        setLibraryCourses((prev) =>
+          prev.map((c) =>
+            c.id === courseId
+              ? {
+                  ...c,
+                  courseHash: result.courseHash,
+                  domainProfile: result.domain,
+                  documentUnits: result.units,
+                  chapters: result.chapters,
+                  segmentsHydrated: true,
+                }
+              : c
+          )
+        );
+      },
+    }),
+    [seriesListRef, setSeriesList, persistSeriesToCloud, openAndSwitchToPassation]
+  );
+
+  const generation = useQcmGeneration(generationDeps);
+
+  const manifestHashesRef = useRef<
+    Array<{ courseId?: string | null; courseTitle: string; courseHash: string }>
+  >([]);
+
+  const attachManifestCourseHashes = useCallback(
+    (
+      courses: CourseSourceItem[],
+      entries: Array<{ courseId?: string | null; courseTitle: string; courseHash: string }>
+    ): CourseSourceItem[] => {
+      if (entries.length === 0) return courses;
+      return courses.map((c) => {
+        if (c.courseHash) return c;
+        const byId = entries.find((e) => e.courseId && e.courseId === c.id);
+        const normTitle = normalizeLessonKey(c.cleanRootName || c.title);
+        const byTitle = entries.find(
+          (e) => normTitle && normalizeLessonKey(e.courseTitle) === normTitle
+        );
+        const match = byId || byTitle;
+        return match ? { ...c, courseHash: match.courseHash } : c;
+      });
+    },
+    []
+  );
+
+  const handleManifestCourseHashesHydrated = useCallback(
+    (entries: Array<{ courseId?: string | null; courseTitle: string; courseHash: string }>) => {
+      if (entries.length === 0) return;
+      manifestHashesRef.current = entries;
+      setLibraryCourses((prev) => attachManifestCourseHashes(prev, entries));
+    },
+    [attachManifestCourseHashes]
+  );
+
+  const trackStore = useQcmTrackStore({
     seriesListRef,
     setSeriesList,
-    persistSeriesToCloud,
     openSeriesInPassation: openAndSwitchToPassation,
+    onCourseSegmentsHydrated: generationDeps.onCourseSegmentsHydrated,
+    onManifestCourseHashesHydrated: handleManifestCourseHashesHydrated,
   });
+  const isAnyGenerating = generation.isGenerating || trackStore.isTrackBusy;
 
   // Chargement initial des cours & fiches de synthèse (localStorage + références UCAD + Supabase)
   useEffect(() => {
@@ -185,16 +295,70 @@ export const ConstructeurQCM: React.FC = () => {
       const list: CourseSourceItem[] = [];
 
       const addCourse = (item: CourseSourceItem) => {
-        const normTitle = (item.cleanRootName || item.title).toLowerCase().trim();
-        if (seenIds.has(item.id) || seenTitles.has(normTitle)) return;
+        const normTitle = normalizeCourseTitleKey(item.cleanRootName || item.title);
+        if (seenIds.has(item.id) || (normTitle && seenTitles.has(normTitle))) return;
         seenIds.add(item.id);
-        seenTitles.add(normTitle);
+        if (normTitle) seenTitles.add(normTitle);
         list.push({
           ...item,
+          documentUnits: item.documentUnits || parseCourseContentIntoUnits(item.content),
           chapters: item.chapters || segmentCourseIntoChapters(item.title, item.content),
         });
       };
 
+      // 1. PRIORITÉ CLOUD SUPABASE : les lignes avec PDF converti (`conversion_status = 'ready'`)
+      //    passent toujours avant les anciens doublons et avant les brouillons `localStorage` (`upload_...`).
+      try {
+        const { data } = await untypedTable("courses")
+          .select(
+            "id, title, content, created_at, viewer_pdf_path, conversion_status, original_file_path"
+          )
+          .order("created_at", { ascending: false })
+          .limit(80);
+        if (!cancelled && Array.isArray(data)) {
+          const rows = (data as Array<{
+            id?: unknown;
+            title?: unknown;
+            content?: unknown;
+            created_at?: string | null;
+            viewer_pdf_path?: string | null;
+            conversion_status?: string | null;
+            original_file_path?: string | null;
+          }>).slice();
+
+          const rankRow = (r: (typeof rows)[number]) => {
+            if (r.conversion_status === "ready" && r.viewer_pdf_path) return 3;
+            if (r.original_file_path) return 2;
+            return 1;
+          };
+
+          rows.sort((a, b) => rankRow(b) - rankRow(a));
+
+          for (const row of rows) {
+            if (row?.title && row?.content) {
+              addCourse({
+                id: String(row.id),
+                title: String(row.title),
+                cleanRootName: extractCleanRootName(String(row.title)),
+                content: String(row.content),
+                sourceType: "library",
+                wordCount: String(row.content).split(/\s+/).filter(Boolean).length,
+                subject: detectSpecialtyLabel(String(row.title), String(row.content)),
+                updatedAt: row.created_at
+                  ? new Date(row.created_at).toLocaleDateString("fr-FR", {
+                      day: "numeric",
+                      month: "short",
+                    })
+                  : "Récemment",
+              });
+            }
+          }
+        }
+      } catch {
+        // mode hors-ligne
+      }
+
+      // 2. Repli localStorage uniquement pour les cours absents du cloud
       try {
         const saved = getSavedCourses();
         if (Array.isArray(saved)) {
@@ -220,39 +384,10 @@ export const ConstructeurQCM: React.FC = () => {
 
       REFERENCE_COURSES.forEach(addCourse);
 
-      try {
-        const { data } = await supabase
-          .from("courses")
-          .select("id, title, content, created_at")
-          .order("created_at", { ascending: false })
-          .limit(40);
-        if (!cancelled && Array.isArray(data)) {
-          for (const row of data) {
-            if (row?.title && row?.content) {
-              addCourse({
-                id: String(row.id),
-                title: String(row.title),
-                cleanRootName: extractCleanRootName(String(row.title)),
-                content: String(row.content),
-                sourceType: "library",
-                wordCount: String(row.content).split(/\s+/).filter(Boolean).length,
-                subject: detectSpecialtyLabel(String(row.title), String(row.content)),
-                updatedAt: row.created_at
-                  ? new Date(row.created_at).toLocaleDateString("fr-FR", {
-                      day: "numeric",
-                      month: "short",
-                    })
-                  : "Récemment",
-              });
-            }
-          }
-        }
-      } catch {
-        // mode hors-ligne
-      }
-
       if (!cancelled) {
-        setLibraryCourses(filterOutTombstoned("course", list));
+        setLibraryCourses(
+          attachManifestCourseHashes(filterOutTombstoned("course", list), manifestHashesRef.current)
+        );
       }
 
       // Synchronisation des fiches de synthèse (pour l'affichage des fiches par partie dans Mes séries)
@@ -395,24 +530,34 @@ export const ConstructeurQCM: React.FC = () => {
   }, [selectedCourseId, selectedCourse]);
 
   const activeSeriesCourse = useMemo(() => {
-    if (!activeSeries) return selectedCourse;
-    if (activeSeries.trainingSourceCourseId) {
-      const byId = libraryCourses.find((c) => c.id === activeSeries.trainingSourceCourseId);
-      if (byId) return byId;
+    if (!workspaceSeries) return selectedCourse;
+
+    const targetNormKey = normalizeCourseTitleKey(workspaceSeries.courseRootTitle);
+    const targetLessonKey = normalizeLessonKey(workspaceSeries.courseRootTitle);
+    const matchesByTitle = (c: CourseSourceItem) =>
+      (targetNormKey.length > 0 &&
+        (normalizeCourseTitleKey(c.cleanRootName) === targetNormKey ||
+          normalizeCourseTitleKey(c.title) === targetNormKey)) ||
+      (targetLessonKey.length > 0 &&
+        (normalizeLessonKey(c.cleanRootName) === targetLessonKey ||
+          normalizeLessonKey(c.title) === targetLessonKey));
+
+    if (workspaceSeries.trainingSourceCourseId) {
+      const byId = libraryCourses.find((c) => c.id === workspaceSeries.trainingSourceCourseId);
+      if (byId) {
+        if (isCourseUuid(byId.id)) return byId;
+        // Si l'ancienne série référençait un ID local (`upload_...`), promouvoir vers la version cloud UUID
+        const upgraded = libraryCourses.find((c) => isCourseUuid(c.id) && matchesByTitle(c));
+        return upgraded || byId;
+      }
     }
-    const targetName = activeSeries.courseRootTitle.toLowerCase().trim();
-    const targetLessonKey = normalizeLessonKey(activeSeries.courseRootTitle);
+
     return (
-      libraryCourses.find(
-        (c) =>
-          c.cleanRootName.toLowerCase().trim() === targetName ||
-          c.title.toLowerCase().trim() === targetName ||
-          (targetLessonKey.length > 0 &&
-            (normalizeLessonKey(c.cleanRootName) === targetLessonKey ||
-              normalizeLessonKey(c.title) === targetLessonKey))
-      ) || selectedCourse
+      libraryCourses.find((c) => isCourseUuid(c.id) && matchesByTitle(c)) ||
+      libraryCourses.find(matchesByTitle) ||
+      selectedCourse
     );
-  }, [activeSeries, libraryCourses, selectedCourse]);
+  }, [workspaceSeries, libraryCourses, selectedCourse]);
 
   const activeSeriesChapters = useMemo(() => {
     if (!activeSeriesCourse) return [];
@@ -443,6 +588,74 @@ export const ConstructeurQCM: React.FC = () => {
     return Array.from(done);
   }, [activeSeriesCourse, seriesList]);
 
+  // Nettoyage des URLs Blob PDF en fin de cycle de vie
+  useEffect(() => {
+    const urlsRef = createdObjectUrlsRef;
+    return () => {
+      urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      urlsRef.current = [];
+    };
+  }, []);
+
+  // Hydratation gratuite (0 quota) du manifeste IA v2 existant lors de la sélection d'un cours
+  const manifestCheckedIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!selectedCourse || selectedCourse.segmentsHydrated) return;
+    if (manifestCheckedIdsRef.current.has(selectedCourse.id)) return;
+    manifestCheckedIdsRef.current.add(selectedCourse.id);
+
+    let cancelled = false;
+    void (async () => {
+      const manifest = await getCourseManifestV2({
+        courseHash: selectedCourse.courseHash,
+        courseId: selectedCourse.id,
+      });
+      if (cancelled || !manifest?.found || !manifest.segments?.length) return;
+      const hydratedChapters: CourseChapterBlock[] = manifest.segments.map((seg, i) => ({
+        id: seg.segmentId || `seg_${i + 1}`,
+        segmentId: seg.segmentId,
+        index: seg.index ?? i,
+        title: seg.title,
+        thematicSummary: seg.thematicSummary,
+        content: seg.content,
+        contentHash: seg.contentHash,
+        wordCount: seg.wordCount,
+        factDensity: Math.max(8, Math.round(seg.wordCount / 35)),
+        maxQuestions: 200,
+        sourceRange: seg.sourceRange,
+        recommendedInitialCount: seg.recommendedInitialCount,
+        atoms: seg.atoms,
+      }));
+      skipChapterResetRef.current = true;
+      setLibraryCourses((prev) =>
+        prev.map((c) =>
+          c.id === selectedCourse.id
+            ? {
+                ...c,
+                courseHash: manifest.courseHash || c.courseHash,
+                domainProfile: manifest.domain || c.domainProfile,
+                documentUnits:
+                  manifest.units && manifest.units.length > 0 ? manifest.units : c.documentUnits,
+                chapters: hydratedChapters,
+                segmentsHydrated: true,
+              }
+            : c
+        )
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCourse]);
+
+  // Chargement gratuit (0 crédit) de l'aperçu Track v3 dès que le cours sélectionné possède un courseHash
+  useEffect(() => {
+    if (selectedCourse?.courseHash) {
+      void trackStore.loadTrackOverview(selectedCourse.courseHash);
+    }
+  }, [selectedCourse?.courseHash, trackStore.loadTrackOverview]);
+
   // Import de fichier cours
   const handleFileUpload = useCallback(
     async (file: File) => {
@@ -468,7 +681,14 @@ export const ConstructeurQCM: React.FC = () => {
         const autoCleanName = extractCleanRootName(file.name);
         const detectedSubject = detectSpecialtyLabel(file.name, text);
         const chapters = segmentCourseIntoChapters(autoCleanName, text);
+        const documentUnits = parseCourseContentIntoUnits(text);
         const localId = `upload_${Date.now()}`;
+        const isPdfFile =
+          file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        const sourceFileUrl = isPdfFile ? URL.createObjectURL(file) : undefined;
+        if (sourceFileUrl) {
+          createdObjectUrlsRef.current.push(sourceFileUrl);
+        }
 
         const newCourse: CourseSourceItem = {
           id: localId,
@@ -480,6 +700,9 @@ export const ConstructeurQCM: React.FC = () => {
           subject: detectedSubject,
           updatedAt: "Aujourd'hui",
           chapters,
+          documentUnits,
+          sourceFileUrl,
+          sourceFileMime: isPdfFile ? "application/pdf" : file.type || undefined,
         };
 
         setLibraryCourses((prev) => [newCourse, ...prev]);
@@ -525,6 +748,21 @@ export const ConstructeurQCM: React.FC = () => {
                 prev.map((c) => (c.id === localId ? { ...c, id: remoteId } : c))
               );
               setSelectedCourseId((curr) => (curr === localId ? remoteId : curr));
+              // Met aussi à jour localStorage avec le vrai UUID Supabase (évite qu'un ID local masque le PDF après rechargement)
+              try {
+                const existing = getSavedCourses();
+                const updated = existing.map((c) =>
+                  c.id === localId ? { ...c, id: remoteId } : c
+                );
+                localStorage.setItem(COURSES_STORAGE_KEY, JSON.stringify(updated));
+              } catch {
+                // ignore storage quota
+              }
+              void archiveOriginalAndConvertCourse({
+                userId: authData.user.id,
+                courseId: remoteId,
+                file,
+              });
             }
           }
         } catch {
@@ -641,6 +879,27 @@ export const ConstructeurQCM: React.FC = () => {
     [annaleFiles, runAnnalesStyleExtraction]
   );
 
+  // Affinage explicite du découpage sémantique IA v2 dans Studio
+  const handleRefineSegments = useCallback(async () => {
+    if (!selectedCourse || isRefiningSegments) return;
+    setIsRefiningSegments(true);
+    try {
+      const res = await generation.prepareCourseSegments(selectedCourse, true);
+      if (res?.chapters?.length) {
+        setActiveChapterIdx(0);
+        notify.success(
+          `Découpage IA prêt : ${res.chapters.length} partie${res.chapters.length > 1 ? "s" : ""} équilibrée${res.chapters.length > 1 ? "s" : ""}.`
+        );
+      } else {
+        notify.info("Découpage structurel local conservé pour ce support.");
+      }
+    } catch {
+      notify.error("Impossible d'affiner le découpage IA pour le moment.");
+    } finally {
+      setIsRefiningSegments(false);
+    }
+  }, [selectedCourse, isRefiningSegments, generation]);
+
   // Lancement de génération depuis Studio
   const handleLaunchGenerate = useCallback(() => {
     if (!selectedCourse) return;
@@ -649,10 +908,22 @@ export const ConstructeurQCM: React.FC = () => {
       selectedCourse.subject ||
       detectSpecialtyLabel(selectedCourse.title, selectedCourse.content);
     addCustomFolder(effectiveFolder);
+    if (mode === "entrainement") {
+      void trackStore.launchTrackSession({
+        course: selectedCourse,
+        chapterIndex: activeChapterIdx,
+        questionCount,
+        traversalOrder,
+        folderName: effectiveFolder,
+        selectedFormats,
+        professorStyle: useAnnaleCalibration ? professorStyle : null,
+      });
+      return;
+    }
     void generation.generateSeries({
       course: selectedCourse,
       mode,
-      questionCount: mode === "faculte" ? 45 : questionCount,
+      questionCount,
       chapterIndex: activeChapterIdx,
       folderName: effectiveFolder,
       selectedFormats,
@@ -667,8 +938,10 @@ export const ConstructeurQCM: React.FC = () => {
     selectedCourse,
     selectedFolderName,
     addCustomFolder,
+    trackStore,
     generation,
     mode,
+    traversalOrder,
     questionCount,
     activeChapterIdx,
     selectedFormats,
@@ -713,13 +986,24 @@ export const ConstructeurQCM: React.FC = () => {
   // Bouton "+ Questions sur cette partie"
   const handleAppendQuestions = useCallback(
     (customCount = 10) => {
-      if (!activeSeries) return;
+      if (!workspaceSeries) return;
       if (!activeSeriesCourse) {
         notify.error("Le cours d'origine de cette série est introuvable dans votre bibliothèque.");
         return;
       }
+      if (workspaceSeries.trackSessionId && workspaceSeries.segmentId) {
+        void trackStore.appendToTrackSession({
+          series: workspaceSeries,
+          course: activeSeriesCourse,
+          count: customCount,
+          selectedFormats,
+          professorStyle: useAnnaleCalibration ? professorStyle : null,
+          triggerKey: `append:${workspaceSeries.id}:${customCount}`,
+        });
+        return;
+      }
       void generation.appendQuestionsToSeries({
-        series: activeSeries,
+        series: workspaceSeries,
         sourceCourse: activeSeriesCourse,
         count: customCount,
         selectedFormats,
@@ -730,8 +1014,9 @@ export const ConstructeurQCM: React.FC = () => {
       });
     },
     [
-      activeSeries,
+      workspaceSeries,
       activeSeriesCourse,
+      trackStore,
       generation,
       selectedFormats,
       clinicalCaseMode,
@@ -741,17 +1026,36 @@ export const ConstructeurQCM: React.FC = () => {
     ]
   );
 
+  // Clôture synchronisée : FSRS-6 local + score /20 et réserve d'erreurs opt-in Track v3
+  const handleFinishSeriesWithTrack = useCallback(() => {
+    const finished = finishActiveSeries();
+    if (finished?.trackSessionId && finished.userAnswers) {
+      void trackStore.completeTrackSession(finished, finished.userAnswers);
+    }
+  }, [finishActiveSeries, trackStore]);
+
   // Mini-modal « Poursuivre la série » depuis le bilan final -> lance LiveGenerationOrb
   const handleContinueSeries = useCallback(
     (req: ContinueSeriesRequest) => {
-      if (!activeSeries || !activeSeriesCourse) {
+      if (!workspaceSeries || !activeSeriesCourse) {
         notify.error("Le cours d'origine est introuvable pour poursuivre cette série.");
         return;
       }
       if (req.mode === "append") {
-        setShowDebrief(false);
+        reopenDebriefForCorrection();
+        if (workspaceSeries.trackSessionId && workspaceSeries.segmentId) {
+          void trackStore.appendToTrackSession({
+            series: workspaceSeries,
+            course: activeSeriesCourse,
+            count: req.questionCount,
+            selectedFormats,
+            professorStyle: useAnnaleCalibration ? professorStyle : null,
+            triggerKey: `append:${workspaceSeries.id}:${req.questionCount}`,
+          });
+          return;
+        }
         void generation.appendQuestionsToSeries({
-          series: activeSeries,
+          series: workspaceSeries,
           sourceCourse: activeSeriesCourse,
           count: req.questionCount,
           selectedFormats,
@@ -765,13 +1069,27 @@ export const ConstructeurQCM: React.FC = () => {
 
       const indices = req.chapterIndices.length > 0 ? req.chapterIndices : [0];
       setActiveChapterIdx(indices[0]);
+      if (workspaceSeries.trackSessionId && indices.length === 1) {
+        void trackStore.launchTrackSession({
+          course: activeSeriesCourse,
+          chapterIndex: indices[0],
+          questionCount: req.questionCount,
+          traversalOrder: workspaceSeries.traversalOrder || "progressive",
+          folderName: workspaceSeries.folderName || activeSeriesCourse.subject,
+          selectedFormats,
+          professorStyle: useAnnaleCalibration ? professorStyle : null,
+          triggerKey: `next-part:${workspaceSeries.id}`,
+        });
+        return;
+      }
+      dismissDebrief();
       void generation.generateSeries({
         course: activeSeriesCourse,
         mode: "entrainement",
         questionCount: req.questionCount,
         chapterIndex: indices[0],
         chapterIndices: indices,
-        folderName: activeSeries.folderName || activeSeriesCourse.subject,
+        folderName: workspaceSeries.folderName || activeSeriesCourse.subject,
         selectedFormats,
         clinicalCaseMode,
         useAnnaleCalibration,
@@ -782,9 +1100,11 @@ export const ConstructeurQCM: React.FC = () => {
       });
     },
     [
-      activeSeries,
+      workspaceSeries,
       activeSeriesCourse,
-      setShowDebrief,
+      reopenDebriefForCorrection,
+      dismissDebrief,
+      trackStore,
       generation,
       selectedFormats,
       clinicalCaseMode,
@@ -823,12 +1143,25 @@ export const ConstructeurQCM: React.FC = () => {
       }
 
       setActiveChapterIdx(nextChapterIdx);
+      if (workspaceSeries?.trackSessionId) {
+        void trackStore.launchTrackSession({
+          course: activeSeriesCourse,
+          chapterIndex: nextChapterIdx,
+          questionCount: 10,
+          traversalOrder: workspaceSeries.traversalOrder || "progressive",
+          folderName: workspaceSeries.folderName || activeSeriesCourse.subject,
+          selectedFormats,
+          professorStyle: useAnnaleCalibration ? professorStyle : null,
+          triggerKey: `next-part:${workspaceSeries.id}`,
+        });
+        return;
+      }
       void generation.generateSeries({
         course: activeSeriesCourse,
         mode: "entrainement",
         questionCount: 10,
         chapterIndex: nextChapterIdx,
-        folderName: activeSeries?.folderName || activeSeriesCourse.subject,
+        folderName: workspaceSeries?.folderName || activeSeriesCourse.subject,
         selectedFormats,
         clinicalCaseMode,
         useAnnaleCalibration,
@@ -839,8 +1172,9 @@ export const ConstructeurQCM: React.FC = () => {
       });
     },
     [
-      activeSeries?.folderName,
+      workspaceSeries,
       activeSeriesCourse,
+      trackStore,
       generation,
       openAndSwitchToPassation,
       seriesListRef,
@@ -921,34 +1255,43 @@ export const ConstructeurQCM: React.FC = () => {
   }, [startFsrsReviewSession, switchStage]);
 
   const handleReviewMissed = useCallback(() => {
-    if (!activeSeries) return;
-    const created = startMissedOnlyReview(activeSeries);
+    if (!workspaceSeries) return;
+    const created = startMissedOnlyReview(workspaceSeries);
     if (created) {
       switchStage("reading");
     } else {
       notify.info("Toutes les questions de cette série sont déjà maîtrisées.");
     }
-  }, [activeSeries, startMissedOnlyReview, switchStage]);
+  }, [workspaceSeries, startMissedOnlyReview, switchStage]);
 
   // La progression en temps réel (generation.generationProgress) est désormais suivie
   // globalement via LiveGenerationOrb sur l'ensemble de l'application et hors-onglet.
   void generation.generationProgress;
 
   return (
+    <CourseViewerWorkspace>
     <div className="min-h-screen bg-transparent text-foreground">
-      {/* En-tête sobre : 4 onglets centrés et espacés dans la zone de contenu (sidebar dépliée ou compressée) */}
-      <header className="sticky top-[53px] z-30 w-full border-b border-border/80 bg-background/95 backdrop-blur-sm md:top-0">
-        <div className="mx-auto flex h-14 w-full max-w-[1040px] items-center justify-center px-3 sm:px-6">
+      {/* En-tête sobre : ancré statiquement tout en haut sur mobile (défile avec la page sans jamais masquer la passation), sticky sur desktop */}
+      <header
+        data-qcm-stage-header="true"
+        className={cn(
+          "relative w-full border-b border-border/80 bg-background md:sticky md:top-0 md:z-30 md:bg-background/95 md:backdrop-blur-md",
+          isHeaderHidden && "pt-[env(safe-area-inset-top,0px)] md:pt-0",
+          examMode && activeStage === "reading" && !showDebrief && "hidden md:block"
+        )}
+      >
+        <div className="mx-auto flex h-11 sm:h-14 w-full max-w-[1040px] items-center justify-center px-2 sm:px-6">
           <nav
             aria-label="Sections du Constructeur QCM"
-            className="flex w-full max-w-[680px] items-center justify-start min-[420px]:justify-center gap-1.5 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-4 sm:gap-3"
+            className="grid w-full max-w-[680px] grid-cols-4 sm:grid-cols-4 gap-0.5 sm:gap-3"
           >
             {(
               [
-                { id: "studio", label: "Créer", icon: Sparkles, badge: null },
+                { id: "studio", label: "Créer", icon: PlusCircle, badge: null },
                 {
                   id: "library",
                   label: "Mes séries",
+                  mobileLabel: "Séries",
                   icon: Library,
                   badge: seriesList.length > 0 ? seriesList.length : null,
                 },
@@ -956,7 +1299,7 @@ export const ConstructeurQCM: React.FC = () => {
                   id: "reading",
                   label: "Passation",
                   icon: Play,
-                  badge: activeSeries ? activeSeries.questions.length : null,
+                  badge: passationRemainingBadge,
                 },
                 { id: "manual", label: "Rédiger", icon: PenTool, badge: null },
               ] as const
@@ -969,24 +1312,50 @@ export const ConstructeurQCM: React.FC = () => {
                   type="button"
                   onClick={() => switchStage(tab.id)}
                   aria-current={isActive ? "page" : undefined}
-                  className={`inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl px-3.5 sm:px-4 text-sm font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={cn(
+                    "relative inline-flex h-11 sm:h-9 items-center justify-center gap-1 sm:gap-2 rounded-none sm:rounded-xl px-1 sm:px-4 text-[12px] sm:text-sm font-medium whitespace-nowrap transition-[color,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     isActive
-                      ? "bg-card text-foreground shadow-2xs ring-1 ring-border/90"
-                      : "text-muted-foreground hover:bg-secondary/65 hover:text-foreground"
-                  }`}
+                      ? "text-foreground font-semibold"
+                      : "text-muted-foreground hover:text-foreground sm:hover:bg-secondary/65"
+                  )}
                 >
+                  {isActive && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-2.5 bottom-0 h-[2px] rounded-full bg-primary sm:hidden"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 hidden rounded-xl bg-card shadow-sm ring-1 ring-border/90 sm:block"
+                      />
+                    </>
+                  )}
                   <Icon
-                    className={`h-4 w-4 shrink-0 ${isActive ? "text-primary" : ""}`}
+                    className={cn(
+                      "relative z-10 hidden sm:block h-4 w-4 shrink-0",
+                      isActive ? "text-primary" : ""
+                    )}
                     aria-hidden="true"
                   />
-                  <span>{tab.label}</span>
+                  <span className="relative z-10">
+                    {"mobileLabel" in tab ? (
+                      <>
+                        <span className="sm:hidden">{tab.mobileLabel}</span>
+                        <span className="hidden sm:inline">{tab.label}</span>
+                      </>
+                    ) : (
+                      tab.label
+                    )}
+                  </span>
                   {tab.badge !== null && (
                     <span
-                      className={`rounded-full px-1.5 py-0.5 font-mono-metric text-[11px] leading-none tabular-nums ${
+                      className={cn(
+                        "relative z-10 hidden min-[375px]:inline-flex items-center justify-center rounded-full px-1.5 py-0.5 font-mono-metric text-[10px] leading-none tabular-nums",
                         isActive
                           ? "bg-primary/15 text-primary"
                           : "bg-secondary text-muted-foreground"
-                      }`}
+                      )}
                     >
                       {tab.badge}
                     </span>
@@ -998,11 +1367,13 @@ export const ConstructeurQCM: React.FC = () => {
         </div>
       </header>
 
-      {/* Corps principal (conteneur div au sein de la zone principale de Layout.tsx ; largeur élargie en Passation pour le widget flèche décalé) */}
+      {/* Corps principal (conteneur div au sein de la zone principale de Layout.tsx ; largeur adaptée au split-pane synchronisé en Passation) */}
       <div
         className={
           activeStage === "reading"
-            ? "mx-auto max-w-[1220px] px-4 pt-5 sm:px-6 sm:pt-6"
+            ? courseViewerOpen
+              ? "mx-auto max-w-[1360px] px-4 pt-3 sm:px-6 sm:pt-6"
+              : "mx-auto max-w-[1220px] px-4 pt-3 sm:px-6 sm:pt-6"
             : "mx-auto max-w-[1040px] px-4 pt-6 sm:px-6 sm:pt-8"
         }
       >
@@ -1011,6 +1382,11 @@ export const ConstructeurQCM: React.FC = () => {
             libraryCourses={libraryCourses}
             selectedCourse={selectedCourse}
             selectedCourseChapters={selectedCourseChapters}
+            selectedCourseTrackOverview={
+              selectedCourse?.courseHash
+                ? trackStore.overviewsByHash[selectedCourse.courseHash] || null
+                : null
+            }
             availableFolders={availableFolders}
             selectedFolderName={selectedFolderName}
             onSelectFolderName={setSelectedFolderName}
@@ -1019,8 +1395,18 @@ export const ConstructeurQCM: React.FC = () => {
             }}
             isExtractingFile={isExtractingFile}
             extractionPct={extractionPct}
+            isSegmentingCourse={isRefiningSegments}
+            onRecomputeSegments={() => {
+              void handleRefineSegments();
+            }}
+            isRefiningSegments={isRefiningSegments}
+            onRefineSegments={() => {
+              void handleRefineSegments();
+            }}
             mode={mode}
             onModeChange={setMode}
+            traversalOrder={traversalOrder}
+            onTraversalOrderChange={setTraversalOrder}
             activeChapterIdx={activeChapterIdx}
             onChapterChange={setActiveChapterIdx}
             includeCrossChapterReview={includeCrossChapterReview}
@@ -1037,7 +1423,7 @@ export const ConstructeurQCM: React.FC = () => {
             professorStyle={professorStyle}
             isAnalyzingAnnales={isAnalyzingAnnales}
             annaleError={annaleError}
-            isGenerating={generation.isGenerating}
+            isGenerating={isAnyGenerating}
             lastGenerationError={generation.lastGenerationError}
             dueFsrsCount={dueFsrsCards.length}
             onSelectCourse={(id) => {
@@ -1075,7 +1461,49 @@ export const ConstructeurQCM: React.FC = () => {
             customFolders={customFolders}
             activeSeriesId={activeSeriesId}
             exportingPdfId={exportingPdfId}
-            isGenerating={generation.isGenerating}
+            isGenerating={isAnyGenerating}
+            isTriggerSpinning={trackStore.isTriggerSpinning}
+            isTriggerDisabled={(key, allowSecondOrb) =>
+              generation.isGenerating || trackStore.isTriggerDisabled(key, allowSecondOrb)
+            }
+            trackOverviewsByHash={trackStore.overviewsByHash}
+            onLoadCourseTrackOverview={trackStore.loadTrackOverview}
+            onGenerateTrackSession={(req) => {
+              skipChapterResetRef.current = true;
+              setSelectedCourseId(req.course.id);
+              setActiveChapterIdx(req.chapterIndex);
+              void trackStore.launchTrackSession({
+                course: req.course,
+                chapterIndex: req.chapterIndex,
+                questionCount: req.questionCount,
+                traversalOrder: req.traversalOrder,
+                folderName: req.folderName,
+                selectedFormats,
+                professorStyle: useAnnaleCalibration ? professorStyle : null,
+                injectMissedCount: req.injectMissedCount,
+                missedOnlyMode: req.missedOnlyMode,
+                triggerKey: req.triggerKey,
+              });
+            }}
+            onStartNextCoverageCycle={(req) => {
+              void trackStore.startNextCoverageCycle({
+                course: req.course,
+                chapterIndex: req.chapterIndex,
+                traversalOrder: req.traversalOrder,
+                launchFirstSessionCount: req.questionCount,
+                folderName: req.folderName,
+                triggerKey: req.triggerKey,
+              });
+            }}
+            onOpenTrackSession={(req) => {
+              void trackStore.openHistoricalSession(req);
+            }}
+            onRenameTrackSession={(sessionId, courseHash, nextTitle) =>
+              trackStore.renameHistoricalSession(sessionId, courseHash, nextTitle)
+            }
+            onDeleteTrackSession={(sessionId, courseHash) =>
+              trackStore.deleteHistoricalSession(sessionId, courseHash)
+            }
             onOpenSeries={openAndSwitchToPassation}
             onResetSeries={(id) => {
               const freshReset = resetSeriesAnswers(id);
@@ -1114,9 +1542,9 @@ export const ConstructeurQCM: React.FC = () => {
         )}
 
         {activeStage === "reading" &&
-          (activeSeries ? (
+          (workspaceSeries ? (
             <PassationWorkspace
-              series={activeSeries}
+              series={workspaceSeries}
               sourceCourse={activeSeriesCourse}
               sourceChapters={activeSeriesChapters}
               completedChapterIndices={completedChapterIndicesForActiveCourse}
@@ -1128,8 +1556,12 @@ export const ConstructeurQCM: React.FC = () => {
               showDebrief={showDebrief}
               struckOptions={struckOptions}
               revealedHints={revealedHints}
-              isGenerating={generation.isGenerating}
-              isExportingPdf={exportingPdfId === activeSeries.id}
+              isGenerating={isAnyGenerating}
+              isTriggerSpinning={trackStore.isTriggerSpinning}
+              isTriggerDisabled={(key, allowSecondOrb) =>
+                generation.isGenerating || trackStore.isTriggerDisabled(key, allowSecondOrb)
+              }
+              isExportingPdf={exportingPdfId === workspaceSeries.id}
               onFocusIndexChange={setFocusedQuestionIndex}
               onLayoutChange={setPassationLayout}
               onToggleExamMode={handleToggleExamMode}
@@ -1139,31 +1571,69 @@ export const ConstructeurQCM: React.FC = () => {
               onValidateQuestion={validateQuestion}
               onRetryQuestion={retryQuestion}
               onLogErrorCause={logErrorCause}
-              onFinishSeries={finishActiveSeries}
-              onExitDebrief={() => setShowDebrief(false)}
+              onFinishSeries={handleFinishSeriesWithTrack}
+              onStartNextCoverageCycle={
+                activeSeriesCourse && typeof workspaceSeries.trainingChapterIndex === "number"
+                  ? (order, count) => {
+                      void trackStore.startNextCoverageCycle({
+                        course: activeSeriesCourse,
+                        chapterIndex: workspaceSeries.trainingChapterIndex!,
+                        traversalOrder: order,
+                        launchFirstSessionCount: count,
+                        folderName: workspaceSeries.folderName || activeSeriesCourse.subject,
+                        triggerKey: `part:${workspaceSeries.segmentId || workspaceSeries.id}`,
+                      });
+                    }
+                  : undefined
+              }
+              onLaunchOptInMissedSession={
+                activeSeriesCourse && typeof workspaceSeries.trainingChapterIndex === "number"
+                  ? (missedOnly, injectCount) => {
+                      void trackStore.launchTrackSession({
+                        course: activeSeriesCourse,
+                        chapterIndex: workspaceSeries.trainingChapterIndex!,
+                        questionCount: missedOnly ? Math.min(15, injectCount) : 10,
+                        traversalOrder: workspaceSeries.traversalOrder || "progressive",
+                        folderName: workspaceSeries.folderName || activeSeriesCourse.subject,
+                        missedOnlyMode: missedOnly,
+                        injectMissedCount: missedOnly ? 0 : injectCount,
+                        triggerKey: `part:${workspaceSeries.segmentId || workspaceSeries.id}`,
+                      });
+                    }
+                  : undefined
+              }
+              onExitDebrief={reopenDebriefForCorrection}
+              onRedirectToLibrary={() => {
+                dismissDebrief();
+                switchStage("library");
+              }}
               onAppendQuestions={handleAppendQuestions}
               onContinueSeries={handleContinueSeries}
               onAdvanceNextChapter={handleAdvanceNextChapter}
               onReviewMissed={handleReviewMissed}
               onResetSeries={() => {
-                resetSeriesAnswers(activeSeries.id);
+                resetSeriesAnswers(workspaceSeries.id);
                 notify.info("Série remise à zéro : réponses effacées et propositions mélangées.");
               }}
               onExportPdf={() => {
-                void handleExportPdf(activeSeries);
+                void handleExportPdf(workspaceSeries);
               }}
-              onGoToStudio={() => switchStage("studio")}
+              onGoToStudio={() => {
+                dismissDebrief();
+                switchStage("studio");
+              }}
+              onCourseViewerOpenChange={setCourseViewerOpen}
             />
           ) : (
             <div className="mx-auto max-w-[640px] py-16 text-center">
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground">
                 <BookOpen className="h-5 w-5" aria-hidden="true" />
               </div>
-              <h2 className="font-serif text-[22px] font-semibold text-foreground">
-                Aucune série active
+              <h2 className="font-display text-[22px] font-semibold tracking-tight text-foreground">
+                Aucune passation en cours
               </h2>
               <p className="mx-auto mt-2 max-w-[400px] text-sm text-muted-foreground">
-                Générez une nouvelle série depuis « Créer » ou reprenez une leçon dans « Mes séries ».
+                Générez une nouvelle série depuis « Créer » ou ouvrez une leçon dans « Mes séries ».
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-3">
                 <button
@@ -1171,7 +1641,7 @@ export const ConstructeurQCM: React.FC = () => {
                   onClick={() => switchStage("studio")}
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90"
                 >
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <Plus className="h-4 w-4" aria-hidden="true" />
                   <span>Créer une série</span>
                 </button>
                 {seriesList.length > 0 && (
@@ -1196,6 +1666,7 @@ export const ConstructeurQCM: React.FC = () => {
         )}
       </div>
     </div>
+    </CourseViewerWorkspace>
   );
 };
 

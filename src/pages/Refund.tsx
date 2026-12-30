@@ -1,83 +1,130 @@
+// src/pages/Refund.tsx
 import { Link } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ArrowLeft, ShieldCheck, Mail, Clock, AlertTriangle } from "lucide-react";
+import { ShieldCheck, Mail, Clock, AlertTriangle } from "lucide-react";
 import LandingHeader from "@/components/landing/LandingHeader";
 import LandingFooter from "@/components/landing/LandingFooter";
 
 const Refund = () => {
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen bg-background text-foreground">
       <LandingHeader forceSolid />
       <main className="pt-28 pb-16 px-4">
         <div className="max-w-3xl mx-auto">
-
           <header className="text-center mb-10 space-y-3">
-            <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-foreground/10 mb-2">
-              <ShieldCheck className="h-7 w-7 text-foreground" />
+            <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary mb-1">
+              <ShieldCheck aria-hidden="true" className="h-6 w-6" />
             </div>
-            <h1 className="text-3xl sm:text-4xl font-bold text-foreground">Politique de remboursement</h1>
-            <p className="text-muted-foreground">Transparence et protection de nos abonnés.</p>
+            <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight">
+              Politique de remboursement
+            </h1>
+            <p className="text-[14.5px] text-muted-foreground">
+              Des règles claires et transparentes pour toutes les formules
+              prépayées DawJang.
+            </p>
           </header>
 
           <div className="space-y-4">
-            <Card>
+            <Card className="rounded-2xl border-border">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <Clock className="h-5 w-5" /> Délai de rétractation (14 jours)
+                <CardTitle className="flex items-center gap-2 text-lg font-semibold">
+                  <Clock aria-hidden="true" className="h-4 w-4 text-primary" />{" "}
+                  Délai de rétractation (14 jours)
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-sm text-foreground/80 space-y-2">
+              <CardContent className="text-[13.5px] text-foreground/80 leading-relaxed space-y-2">
                 <p>
-                  Conformément à nos engagements, tout nouvel abonnement Premium ou Pro peut être remboursé
-                  <strong> dans les 14 jours suivant le paiement initial</strong>, à condition que l'usage des
-                  fonctionnalités payantes reste raisonnable.
+                  Tout premier achat d'un forfait <strong>Plan Taoïste</strong>{" "}
+                  ou <strong>Plan Napoléon</strong> (mensuel ou semestriel) peut
+                  faire l'objet d'une demande de remboursement dans les{" "}
+                  <strong>14 jours suivant le règlement</strong>, sous réserve
+                  que moins de 15 % des crédits IA attribués aient été
+                  consommés.
                 </p>
                 <p>
-                  On considère un usage raisonnable comme : moins de 50 résumés générés, moins de 200 questions
-                  de QCM créées via l'IA, et moins de 10 duels lancés.
+                  Toutes les formules DawJang étant{" "}
+                  <strong>prépayées sans renouvellement automatique</strong>,
+                  aucun prélèvement imprévu n'a lieu à la fin de votre période.
                 </p>
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="rounded-2xl border-border">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <AlertTriangle className="h-5 w-5" /> Cas non remboursables
+                <CardTitle className="flex items-center gap-2 text-lg font-semibold">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="h-4 w-4 text-primary"
+                  />{" "}
+                  Cas non éligibles
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-sm text-foreground/80 space-y-2">
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>Renouvellements automatiques au-delà du premier mois.</li>
-                  <li>Comptes ayant enfreint les conditions générales d'utilisation.</li>
-                  <li>Crédits IA déjà consommés (les crédits sont décomptés à chaque appel).</li>
+              <CardContent className="text-[13.5px] text-foreground/80 leading-relaxed">
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    Crédits IA déjà consommés (y compris sur le Pack +500
+                    crédits).
+                  </li>
+                  <li>
+                    Prolongations successives au-delà du premier achat initial.
+                  </li>
+                  <li>
+                    Comptes suspendus pour violation des conditions générales
+                    d'utilisation.
+                  </li>
                 </ul>
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="rounded-2xl border-border">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <Mail className="h-5 w-5" /> Comment demander un remboursement ?
+                <CardTitle className="flex items-center gap-2 text-lg font-semibold">
+                  <Mail aria-hidden="true" className="h-4 w-4 text-primary" />{" "}
+                  Comment faire une demande ?
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-sm text-foreground/80 space-y-2">
+              <CardContent className="text-[13.5px] text-foreground/80 leading-relaxed space-y-2">
                 <p>
-                  Envoyez un email à <a href="mailto:support@hippocampus.app" className="underline font-medium">support@hippocampus.app</a> avec :
+                  Contactez le support DawJang avec la référence affichée sur
+                  votre{" "}
+                  <Link
+                    to="/subscription"
+                    className="underline font-medium text-foreground"
+                  >
+                    reçu officiel
+                  </Link>{" "}
+                  à l'adresse{" "}
+                  <a
+                    href="mailto:support@dawjang.com"
+                    className="underline font-medium text-foreground"
+                  >
+                    support@dawjang.com
+                  </a>{" "}
+                  en précisant :
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>Votre adresse email de connexion</li>
-                  <li>La date et le moyen de paiement utilisé</li>
+                  <li>Votre adresse e-mail de compte DawJang</li>
+                  <li>La référence de transaction Chariow</li>
                   <li>Le motif de votre demande</li>
                 </ul>
                 <p>
-                  Nous traitons toutes les demandes <strong>sous 5 jours ouvrés</strong>. Le remboursement, lorsqu'il
-                  est accepté, est effectué sur le moyen de paiement original sous 7 à 10 jours bancaires.
+                  Chaque demande est traitée sous{" "}
+                  <strong>5 jours ouvrés</strong>. Lorsqu'il est validé, le
+                  remboursement est effectué sur le moyen de paiement d'origine.
                 </p>
               </CardContent>
             </Card>
 
             <p className="text-xs text-muted-foreground text-center pt-2">
-              Cette politique peut évoluer. Consultez régulièrement nos <Link to="/terms" className="underline">conditions générales</Link>.
+              Consultez également nos{" "}
+              <Link to="/terms" className="underline">
+                conditions générales
+              </Link>{" "}
+              ou revenez à{" "}
+              <Link to="/subscription" className="underline">
+                votre abonnement
+              </Link>
+              .
             </p>
           </div>
         </div>

@@ -164,6 +164,7 @@ export function useQcmSeriesStore() {
     () => (initialSnap.passationLayout === "list" ? "list" : "focused")
   );
   const [showDebrief, setShowDebrief] = useState<boolean>(false);
+  const [debriefSeriesId, setDebriefSeriesId] = useState<string | null>(null);
   const [resetNonce, setResetNonce] = useState<number>(0);
   const [customFolders, setCustomFolders] = useState<string[]>(() => loadCustomQcmFolders());
   const [isHydratingCloud, setIsHydratingCloud] = useState<boolean>(false);
@@ -176,8 +177,13 @@ export function useQcmSeriesStore() {
   seriesListRef.current = seriesList;
 
   const activeSeries = useMemo(
-    () => seriesList.find((s) => s.id === activeSeriesId) || seriesList[0] || null,
+    () => (activeSeriesId ? seriesList.find((s) => s.id === activeSeriesId) || null : null),
     [seriesList, activeSeriesId]
+  );
+
+  const debriefSeries = useMemo(
+    () => (debriefSeriesId ? seriesList.find((s) => s.id === debriefSeriesId) || null : null),
+    [seriesList, debriefSeriesId]
   );
 
   // Debounced localStorage persistence (prevents main-thread jank on every option click)
@@ -257,6 +263,38 @@ export function useQcmSeriesStore() {
                 chapterTitle: payload.chapterTitle,
                 folderName: typeof payload.folderName === "string" ? payload.folderName : undefined,
                 resetAt: typeof payload.resetAt === "number" ? payload.resetAt : undefined,
+                // Préservation des métadonnées Track QCM v3 (multi-appareils & hors-cache local)
+                trackId: payload.trackId,
+                trackSessionId: payload.trackSessionId,
+                cycleNumber:
+                  typeof payload.cycleNumber === "number" ? payload.cycleNumber : undefined,
+                sessionNumber:
+                  typeof payload.sessionNumber === "number" ? payload.sessionNumber : undefined,
+                sessionKind: payload.sessionKind,
+                traversalOrder: payload.traversalOrder,
+                courseHash: payload.courseHash,
+                segmentId: payload.segmentId,
+                domainLabel: payload.domainLabel,
+                engineVersion: payload.engineVersion,
+                avgRigorScore:
+                  typeof payload.avgRigorScore === "number" ? payload.avgRigorScore : undefined,
+                coverageBeforePct:
+                  typeof payload.coverageBeforePct === "number"
+                    ? payload.coverageBeforePct
+                    : undefined,
+                coverageAfterPct:
+                  typeof payload.coverageAfterPct === "number"
+                    ? payload.coverageAfterPct
+                    : undefined,
+                badgeUnlockedNow: Boolean(payload.badgeUnlockedNow),
+                pendingMissedCount:
+                  typeof payload.pendingMissedCount === "number"
+                    ? payload.pendingMissedCount
+                    : undefined,
+                injectedMissedCount:
+                  typeof payload.injectedMissedCount === "number"
+                    ? payload.injectedMissedCount
+                    : undefined,
               } as QuizSeriesSession;
             })
             .filter((s): s is QuizSeriesSession => s !== null);
@@ -430,6 +468,7 @@ export function useQcmSeriesStore() {
   const openSeriesInPassation = useCallback(
     (series: QuizSeriesSession, asExamMode: boolean) => {
       setActiveSeriesId(series.id);
+      setDebriefSeriesId(null);
       setExamMode(asExamMode);
       setShowDebrief(false);
       setStruckOptions({});
@@ -477,6 +516,7 @@ export function useQcmSeriesStore() {
       }
 
       setActiveSeriesId(seriesId);
+      setDebriefSeriesId(null);
       setExamMode(false);
       setExamEndAt(null);
       setExamSecondsLeft(null);
@@ -557,11 +597,15 @@ export function useQcmSeriesStore() {
       const remaining = seriesListRef.current.filter((s) => !idSet.has(s.id));
       setSeriesList(remaining);
       if (idSet.has(activeSeriesId)) {
-        setActiveSeriesId(remaining[0]?.id || "");
+        setActiveSeriesId("");
         setExamMode(false);
         setExamEndAt(null);
         setExamSecondsLeft(null);
         setShowDebrief(false);
+        setDebriefSeriesId(null);
+      } else if (debriefSeriesId && idSet.has(debriefSeriesId)) {
+        setShowDebrief(false);
+        setDebriefSeriesId(null);
       }
 
       let undone = false;
@@ -602,7 +646,7 @@ export function useQcmSeriesStore() {
         durationMs: 5200,
       });
     },
-    [activeSeriesId]
+    [activeSeriesId, debriefSeriesId]
   );
 
   const deleteFolderWithUndo = useCallback(
@@ -632,11 +676,15 @@ export function useQcmSeriesStore() {
       const remaining = seriesListRef.current.filter((s) => !idSet.has(s.id));
       setSeriesList(remaining);
       if (idSet.has(activeSeriesId)) {
-        setActiveSeriesId(remaining[0]?.id || "");
+        setActiveSeriesId("");
         setExamMode(false);
         setExamEndAt(null);
         setExamSecondsLeft(null);
         setShowDebrief(false);
+        setDebriefSeriesId(null);
+      } else if (debriefSeriesId && idSet.has(debriefSeriesId)) {
+        setShowDebrief(false);
+        setDebriefSeriesId(null);
       }
 
       let undone = false;
@@ -678,7 +726,7 @@ export function useQcmSeriesStore() {
         }
       );
     },
-    [activeSeriesId, customFolders]
+    [activeSeriesId, customFolders, debriefSeriesId]
   );
 
   const deleteSeriesWithUndo = useCallback(
@@ -688,11 +736,15 @@ export function useQcmSeriesStore() {
 
       setSeriesList((prev) => prev.filter((s) => s.id !== seriesId));
       if (activeSeriesId === seriesId) {
-        const fallback = seriesListRef.current.find((s) => s.id !== seriesId);
-        setActiveSeriesId(fallback?.id || "");
+        setActiveSeriesId("");
         setExamMode(false);
         setExamEndAt(null);
         setExamSecondsLeft(null);
+        setShowDebrief(false);
+        setDebriefSeriesId(null);
+      } else if (debriefSeriesId === seriesId) {
+        setShowDebrief(false);
+        setDebriefSeriesId(null);
       }
 
       let undone = false;
@@ -721,7 +773,7 @@ export function useQcmSeriesStore() {
         durationMs: 5000,
       });
     },
-    [activeSeriesId]
+    [activeSeriesId, debriefSeriesId]
   );
 
   const pickOption = useCallback(
@@ -1057,6 +1109,8 @@ export function useQcmSeriesStore() {
           : s
       )
     );
+    setActiveSeriesId("");
+    setDebriefSeriesId(finishedSeries.id);
     setExamMode(false);
     setExamEndAt(null);
     setExamSecondsLeft(null);
@@ -1075,6 +1129,7 @@ export function useQcmSeriesStore() {
       });
     }
     void persistSeriesToCloud(finishedSeries);
+    return finishedSeries;
   }, [activeSeries, examMode, fsrsQueue, persistSeriesToCloud, revealedHints, syncFsrsCardsBatchToCloud]);
 
   // Stable countdown interval (never recreates every second — computes from wall-clock examEndAt!)
@@ -1174,6 +1229,19 @@ export function useQcmSeriesStore() {
     [openSeriesInPassation]
   );
 
+  const dismissDebrief = useCallback(() => {
+    setShowDebrief(false);
+    setDebriefSeriesId(null);
+  }, []);
+
+  const reopenDebriefForCorrection = useCallback(() => {
+    if (debriefSeriesId) {
+      setActiveSeriesId(debriefSeriesId);
+    }
+    setDebriefSeriesId(null);
+    setShowDebrief(false);
+  }, [debriefSeriesId]);
+
   return {
     seriesList,
     seriesListRef,
@@ -1181,6 +1249,10 @@ export function useQcmSeriesStore() {
     activeSeries,
     activeSeriesId,
     setActiveSeriesId,
+    debriefSeries,
+    debriefSeriesId,
+    dismissDebrief,
+    reopenDebriefForCorrection,
     examMode,
     setExamMode,
     examEndAt,

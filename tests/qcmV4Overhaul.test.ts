@@ -115,9 +115,10 @@ describe("Constructeur QCM v4.0 — Régression Forensique Complète", () => {
     // Supporte proprement 7 chapitres distincts (<= 8) sans fourre-tout géant
     expect(chapters.length).toBeGreaterThanOrEqual(5);
     expect(chapters.length).toBeLessThanOrEqual(8);
-    // Aucun chapitre ne gonfle artificiellement son maxQuestions au-delà de sa factDensity réelle
+    // Plafond ouvert v2 pour permettre la boucle infinie +5 / +10
     for (const c of chapters) {
-      expect(c.maxQuestions).toBeLessThanOrEqual(30);
+      expect(c.maxQuestions).toBeGreaterThanOrEqual(5);
+      expect(c.maxQuestions).toBeLessThanOrEqual(200);
     }
   });
 
@@ -390,9 +391,10 @@ describe("Constructeur QCM v4.0 — Régression Forensique Complète", () => {
     expect(poolSrc).toContain("modelSupportsTemperature");
     expect(poolSrc).toContain("modelSupportsOpenRouterCache");
 
-    // DAWIA 1 ne bascule jamais silencieusement sur Sonnet cher ; DAWIA 2 utilise gemini-3.1-flash-lite par défaut
-    expect(genQuizSrc).toContain("google/gemini-3.1-flash-lite");
-    expect(genQuizSrc).toContain("AbortController");
+    // Moteur QCM v2 universel actif : actions v2 + ledger perpétuel + verrou anti-facilité
+    expect(genQuizSrc).toContain("generate_qcm_v2");
+    expect(genQuizSrc).toContain("segment_course_v2");
+    expect(genQuizSrc).toContain("qcm_v2_ledger");
 
     // qcm-session fait un vrai update si quizId existe déjà ET valide l'UUID (zéro crash 500 sur IDs locaux historiques !)
     expect(qcmSessionSrc).toContain("existingById");

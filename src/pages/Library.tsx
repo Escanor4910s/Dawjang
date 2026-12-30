@@ -7,7 +7,6 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   Plus,
   FileUp,
-  Search,
   Trash2,
   CheckSquare,
   FileText,
@@ -15,12 +14,10 @@ import {
   LayoutGrid,
   List as ListIcon,
   Folder,
-  FolderOpen,
   CheckCircle2,
   AlertTriangle,
   File,
   BookOpen,
-  Target,
   Loader2,
   RotateCw,
   XCircle,
@@ -31,7 +28,6 @@ import {
   Check,
   FolderInput,
   ArrowUpDown,
-  Award,
 } from "lucide-react";
 import { extractObjectivesFromCourseText } from "@/lib/summaryEngine";
 import { detectSubjectFromCourse, COMPREHENSIVE_MEDICAL_SUBJECTS } from "@/lib/disciplineProfileEngine";
@@ -39,10 +35,14 @@ import { getLocalSummaries } from "@/lib/summaryStorage";
 import {
   buildCleanCoursePreview,
   cleanUploadedFileTitle,
-  estimateReadingMinutes,
   groupItemsBySubject,
   normalizeEntityKey,
 } from "@/lib/studioLibraryHelpers";
+import { ExpandableSearch } from "@/components/ui/ExpandableSearch";
+import { CourseDocumentReader } from "@/components/courses/CourseDocumentReader";
+import { archiveOriginalAndConvertCourse } from "@/lib/pdf/courseUploadPipeline";
+import { isCourseUuid, normalizeCourseTitleKey } from "@/lib/pdf/courseSourceRef";
+import { untypedTable } from "@/lib/untypedDb";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -254,9 +254,34 @@ async function persistCoursesSafely(updated: StoredCourse[]): Promise<void> {
   }
 }
 
-export function formatCourseDate(dateStr?: string): string {
-  if (!dateStr) return "Aujourd'hui";
-  const trimmed = dateStr.trim();
+export function formatCourseDate(dateStr?: string | number | null): string {
+  if (dateStr === undefined || dateStr === null || dateStr === "") return "Aujourd'hui";
+  if (typeof dateStr === "number") {
+    if (!Number.isFinite(dateStr) || dateStr <= 0) return "Aujourd'hui";
+    const d = new Date(dateStr);
+    if (!isNaN(d.getTime())) {
+      return d.toLocaleDateString("fr-FR", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
+    }
+    return "Aujourd'hui";
+  }
+  const trimmed = String(dateStr).trim();
+  if (!trimmed) return "Aujourd'hui";
+  if (/^\d{10,13}$/.test(trimmed)) {
+    const ms = trimmed.length === 10 ? Number(trimmed) * 1000 : Number(trimmed);
+    const d = new Date(ms);
+    if (ms > 0 && !isNaN(d.getTime())) {
+      return d.toLocaleDateString("fr-FR", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
+    }
+    return "Aujourd'hui";
+  }
   if (/^(aujourd['’]hui|hier|il y a|\d{1,2}\s+[a-zà-ÿ]+\.?\s+\d{4})/i.test(trimmed)) {
     return trimmed;
   }
@@ -309,7 +334,7 @@ export default function Library() {
 
   const [courses, setCourses] = useState<StoredCourse[]>(getSavedCourses);
   const [isHydrating, setIsHydrating] = useState(true);
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [viewMode, setViewMode] = useState<ViewMode>("folders");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [selectedSubject, setSelectedSubject] = useState("Tous");
   const [openedFolder, setOpenedFolder] = useState<string | null>(null);
@@ -320,12 +345,8 @@ export default function Library() {
   const [isPageDragActive, setIsPageDragActive] = useState(false);
   const pageDragCounter = useRef(0);
 
-  // Lecteur / Inspecteur de cours intégré
+  // Lecteur immersif de cours (plein écran flouté)
   const [readerCourseId, setReaderCourseId] = useState<string | null>(null);
-  const [readerSearch, setReaderSearch] = useState("");
-  const [readerEditingMeta, setReaderEditingMeta] = useState(false);
-  const [readerDraftTitle, setReaderDraftTitle] = useState("");
-  const [readerDraftSubject, setReaderDraftSubject] = useState("");
 
   // Modale d'édition rapide (titre & matière)
   const [editingCourse, setEditingCourse] = useState<StoredCourse | null>(null);
@@ -383,31 +404,92 @@ export default function Library() {
       try {
         const { data: authData } = await supabase.auth.getUser();
         if (authData?.user && mounted) {
-          const { data } = await supabase
-            .from("courses")
-            .select("id, title, content, file_name, created_at")
+          const { data } = await untypedTable("courses")
+            .select(
+              "id, title, content, file_name, created_at, viewer_pdf_path, conversion_status, original_file_path"
+            )
             .eq("user_id", authData.user.id)
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .limit(120);
 
-          if (data && data.length > 0 && mounted) {
-            const existingByTitle = new Map(
-              localLoaded.map((c) => [normalizeEntityKey(c.title), c])
-            );
-            const remoteCourses: StoredCourse[] = [];
-            for (const row of data as Array<{
-              id: string;
-              title: string;
-              content: string;
-              file_name?: string | null;
-              created_at?: string | null;
-            }>) {
+          if (Array.isArray(data) && data.length > 0 && mounted) {
+            const rows = (
+              data as Array<{
+                id: string;
+                title: string;
+                content: string;
+                file_name?: string | null;
+                created_at?: string | null;
+                viewer_pdf_path?: string | null;
+                conversion_status?: string | null;
+                original_file_path?: string | null;
+              }>
+            ).slice();
+            const rankRow = (r: (typeof rows)[number]) => {
+              if (r.conversion_status === "ready" && r.viewer_pdf_path) return 3;
+              if (r.original_file_path) return 2;
+              return 1;
+            };
+            rows.sort((a, b) => rankRow(b) - rankRow(a));
+
+            const bestRemoteByTitle = new Map<string, (typeof rows)[number]>();
+            for (const row of rows) {
               if (!row.content || row.content.trim().length < 20) continue;
-              const titleKey = normalizeEntityKey(row.title);
-              if (existingByTitle.has(titleKey)) continue;
+              const tKey = normalizeCourseTitleKey(row.title);
+              if (tKey && !bestRemoteByTitle.has(tKey)) {
+                bestRemoteByTitle.set(tKey, row);
+              }
+            }
+
+            let changed = false;
+            const upgradedLocal: StoredCourse[] = [];
+            const seenIds = new Set<string>();
+            const seenTitles = new Set<string>();
+
+            for (const local of localLoaded) {
+              const tKey = normalizeCourseTitleKey(local.title);
+              const bestRemote = tKey ? bestRemoteByTitle.get(tKey) : undefined;
+              // Si un cours cloud prêt (`ready`) porte le même titre, promouvoir l'ID local ou ancien doublon
+              if (
+                bestRemote &&
+                bestRemote.id !== local.id &&
+                (rankRow(bestRemote) >= 2 || !isCourseUuid(local.id))
+              ) {
+                changed = true;
+                if (!seenIds.has(bestRemote.id)) {
+                  seenIds.add(bestRemote.id);
+                  if (tKey) seenTitles.add(tKey);
+                  const content =
+                    bestRemote.content.length > (local.content?.length || 0)
+                      ? bestRemote.content
+                      : local.content;
+                  upgradedLocal.push({
+                    ...local,
+                    id: bestRemote.id,
+                    content,
+                    wordCount: content.trim().split(/\s+/).filter(Boolean).length,
+                    fileName: local.fileName || bestRemote.file_name || undefined,
+                  });
+                }
+                continue;
+              }
+              if (seenIds.has(local.id)) continue;
+              seenIds.add(local.id);
+              if (tKey) seenTitles.add(tKey);
+              upgradedLocal.push(local);
+            }
+
+            for (const row of rows) {
+              if (!row.content || row.content.trim().length < 20) continue;
+              const tKey = normalizeCourseTitleKey(row.title);
+              if (seenIds.has(row.id) || (tKey && seenTitles.has(tKey))) continue;
+              seenIds.add(row.id);
+              if (tKey) seenTitles.add(tKey);
+              changed = true;
               const detected = detectSubjectFromCourse(row.title || "", row.content);
               const subj =
                 detected && detected !== "Médecine Clinique" ? detected : "Médecine Générale";
-              remoteCourses.push({
+              upgradedLocal.push({
                 id: row.id,
                 code: subj.slice(0, 8).toUpperCase(),
                 title: row.title || "Cours sans titre",
@@ -421,11 +503,8 @@ export default function Library() {
               });
             }
 
-            if (remoteCourses.length > 0) {
-              const merged = filterOutTombstoned(
-                "course",
-                mergeCourseLists(localLoaded, remoteCourses)
-              );
+            if (changed) {
+              const merged = filterOutTombstoned("course", upgradedLocal);
               setCourses(merged);
               await persistCoursesSafely(merged);
             }
@@ -476,11 +555,6 @@ export default function Library() {
     }
   }, [availableSubjects, selectedSubject, openedFolder, subjectGroups]);
 
-  const totalLibraryWords = useMemo(
-    () => courses.reduce((sum, c) => sum + (c.wordCount || 0), 0),
-    [courses]
-  );
-
   const readerCourse = useMemo(
     () => courses.find((c) => c.id === readerCourseId) || null,
     [courses, readerCourseId]
@@ -514,10 +588,6 @@ export default function Library() {
 
   const openCourseReader = useCallback((course: StoredCourse) => {
     setReaderCourseId(course.id);
-    setReaderSearch("");
-    setReaderEditingMeta(false);
-    setReaderDraftTitle(course.title);
-    setReaderDraftSubject(course.subject);
   }, []);
 
   const openUploadModal = useCallback((prefillSubject?: string) => {
@@ -783,17 +853,22 @@ export default function Library() {
         courses.map((c) => [(c.title || "").trim().toLowerCase(), c])
       );
 
-      const createdCourses: StoredCourse[] = readyStaged.map((item) => {
+      const stagedCourseEntries = readyStaged.map((item) => {
         const cleanTitle = item.title.trim() || item.fileName;
         const prior = existingByTitle.get(cleanTitle.toLowerCase());
         const subj = item.subject.trim() || prior?.subject || "Médecine Générale";
-        const courseId = prior ? prior.id : `course-${Date.now()}-${item.orderIndex}`;
+        const isExistingCloudCourse = Boolean(prior && isCourseUuid(prior.id));
+        const courseId = isExistingCloudCourse
+          ? prior!.id
+          : typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `course-${Date.now()}-${item.orderIndex}`;
         try {
           unTombstoneEntity("course", courseId, cleanTitle);
         } catch {
           // ignore
         }
-        return {
+        const course: StoredCourse = {
           id: courseId,
           code: subj.substring(0, 8).toUpperCase(),
           title: cleanTitle,
@@ -804,8 +879,10 @@ export default function Library() {
           fileName: item.fileName,
           pageCount: item.pageCount,
         };
+        return { course, staged: item, isExistingCloudCourse };
       });
 
+      const createdCourses = stagedCourseEntries.map((e) => e.course);
       const replacedIds = new Set(createdCourses.map((c) => c.id));
       const updated = [
         ...createdCourses,
@@ -820,14 +897,54 @@ export default function Library() {
           data: { user },
         } = await supabase.auth.getUser();
         if (user) {
-          await supabase.from("courses").insert(
-            createdCourses.map((c) => ({
-              user_id: user.id,
-              title: c.title,
-              content: c.content.slice(0, 250000),
-              file_name: c.fileName || `${c.title}.pdf`,
-            }))
-          );
+          const toUpdate = stagedCourseEntries.filter((e) => e.isExistingCloudCourse);
+          const toInsert = stagedCourseEntries.filter((e) => !e.isExistingCloudCourse);
+
+          // 1. Mise à jour sur place des cours cloud déjà existants (zéro doublon + PDF ré-archivé sur le même UUID)
+          for (const entry of toUpdate) {
+            await supabase
+              .from("courses")
+              .update({
+                title: entry.course.title,
+                content: entry.course.content.slice(0, 250000),
+                file_name: entry.course.fileName || `${entry.course.title}.pdf`,
+              })
+              .eq("id", entry.course.id)
+              .eq("user_id", user.id);
+
+            if (entry.staged.rawFile) {
+              void archiveOriginalAndConvertCourse({
+                userId: user.id,
+                courseId: entry.course.id,
+                file: entry.staged.rawFile,
+              });
+            }
+          }
+
+          // 2. Insertion des nouveaux cours avec UUID généré côté client (appariement 1:1 garanti)
+          if (toInsert.length > 0) {
+            const { error: insertErr } = await supabase.from("courses").insert(
+              toInsert.map(({ course }) => ({
+                ...(isCourseUuid(course.id) ? { id: course.id } : {}),
+                user_id: user.id,
+                title: course.title,
+                content: course.content.slice(0, 250000),
+                file_name: course.fileName || `${course.title}.pdf`,
+              }))
+            );
+
+            if (!insertErr) {
+              for (const entry of toInsert) {
+                if (isCourseUuid(entry.course.id) && entry.staged.rawFile) {
+                  void archiveOriginalAndConvertCourse({
+                    userId: user.id,
+                    courseId: entry.course.id,
+                    file: entry.staged.rawFile,
+                  });
+                }
+              }
+            }
+          }
         }
       } catch {
         // IndexedDB déjà sécurisé
@@ -962,7 +1079,7 @@ export default function Library() {
 
   const launchShortcut = (
     course: StoredCourse,
-    destination: "/summaries/new" | "/quiz" | "/smart-flashcards",
+    destination: "/summaries/new" | "/qcm" | "/flashcards" | "/smart-flashcards",
     e?: React.MouseEvent,
     mode?: "objectives_verbatim" | "drive_objective_strategy"
   ) => {
@@ -983,7 +1100,8 @@ export default function Library() {
       }
     }
     const modeQuery = mode ? `&mode=${mode}` : "";
-    navigate(`${destination}?courseId=${encodeURIComponent(course.id)}${modeQuery}`);
+    const actionQuery = destination === "/flashcards" ? "&action=create" : "";
+    navigate(`${destination}?courseId=${encodeURIComponent(course.id)}${actionQuery}${modeQuery}`);
   };
 
   const toggleSelectId = (id: string, e: React.MouseEvent) => {
@@ -1028,18 +1146,6 @@ export default function Library() {
     );
   }, [subjectGroups, searchQuery]);
 
-  // Extraits filtrés dans le lecteur de cours
-  const readerParagraphs = useMemo(() => {
-    if (!readerCourse?.content) return [];
-    const blocks = readerCourse.content
-      .split(/\n{2,}/)
-      .map((b) => b.trim())
-      .filter(Boolean);
-    const q = readerSearch.trim().toLowerCase();
-    if (!q) return blocks;
-    return blocks.filter((b) => b.toLowerCase().includes(q));
-  }, [readerCourse, readerSearch]);
-
   const readerObjectives = useMemo(
     () => (readerCourse ? extractObjectivesFromCourseText(readerCourse.content || "") : []),
     [readerCourse]
@@ -1072,7 +1178,7 @@ export default function Library() {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 <FileUp className="h-6 w-6" />
               </div>
-              <p className="font-serif text-xl font-semibold text-foreground">
+              <p className="font-display text-lg font-semibold text-foreground">
                 Déposez vos cours ici
               </p>
               <p className="text-xs text-muted-foreground">
@@ -1083,90 +1189,91 @@ export default function Library() {
         )}
       </AnimatePresence>
 
-      {/* Conteneur optiquement centré quel que soit l'état de la sidebar */}
-      <div className="mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 py-7 sm:py-9 pb-28 space-y-7">
-        {/* EN-TÊTE SOBRE ET AUTORITAIRE */}
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-border/70">
-          <div className="space-y-1.5 min-w-0">
-            {openedFolder ? (
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => setOpenedFolder(null)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+      {/* Conteneur optiquement centré — zéro répétition de titre sidebar ni compteur de mots */}
+      <div className="mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-28 space-y-6">
+        {/* BARRE SUPÉRIEURE ÉPURÉE : FIL D'ARIANE / VUES / LOUPE DÉROULANTE / + */}
+        <div className="space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border/70">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {openedFolder ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setOpenedFolder(null)}
+                    aria-label="Revenir aux dossiers"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-card text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground active:scale-95 cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                  <div className="min-w-0">
+                    <h1 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-foreground truncate">
+                      {openedFolder}
+                    </h1>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  role="tablist"
+                  aria-label="Mode d'affichage des cours"
+                  className="inline-flex items-center rounded-xl border border-border/80 bg-muted/60 p-1"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Toutes les matières</span>
-                </button>
-                <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight truncate">
-                  {openedFolder}
-                </h1>
-              </div>
-            ) : (
-              <h1 className="font-serif text-2xl sm:text-[30px] font-semibold tracking-tight text-foreground leading-tight">
-                Cours
-              </h1>
-            )}
-            <p className="text-sm text-muted-foreground tabular-nums">
-              {openedFolder
-                ? `${filteredCourses.length} cours dans cette matière`
-                : `${courses.length} cours · ${subjectGroups.length} matière${
-                    subjectGroups.length > 1 ? "s" : ""
-                  } · ${totalLibraryWords.toLocaleString("fr-FR")} mots`}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              type="button"
-              onClick={() =>
-                openUploadModal(openedFolder || (selectedSubject !== "Tous" ? selectedSubject : ""))
-              }
-              className="h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-4 text-xs font-semibold transition-colors active:scale-[0.98]"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Importer un cours</span>
-            </Button>
-          </div>
-        </header>
-
-        {/* BARRE DE CONTRÔLE UNIFIÉE : RECHERCHE, TRI & VUE */}
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Rechercher un cours, un concept, une matière…"
-                className="h-10 pl-10 pr-8 text-sm rounded-xl border-border/80 bg-card focus-visible:ring-primary/25"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Effacer la recherche"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                  {[
+                    { id: "folders" as const, label: "Dossiers", icon: Folder },
+                    { id: "grid" as const, label: "Grille", icon: LayoutGrid },
+                    { id: "list" as const, label: "Liste", icon: ListIcon },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = viewMode === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setViewMode(tab.id);
+                          if (tab.id !== "folders") setOpenedFolder(null);
+                        }}
+                        className={cn(
+                          "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                          active
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-auto">
+            <div className="flex items-center gap-2 shrink-0">
+              <ExpandableSearch
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder="Rechercher un cours, une matière…"
+                ariaLabel="Rechercher dans vos cours"
+                align="right"
+              />
+
               {/* Tri */}
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-border/80 bg-card text-xs font-medium text-muted-foreground hover:text-foreground hover:border-border transition-colors cursor-pointer"
+                    aria-label="Trier les cours"
+                    title="Trier"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border/80 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground active:scale-[0.97] cursor-pointer"
                   >
                     <ArrowUpDown className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">
                       {sortMode === "recent"
                         ? "Récents"
                         : sortMode === "title"
-                        ? "Titre A–Z"
+                        ? "A–Z"
                         : "Longueur"}
                     </span>
                   </button>
@@ -1175,7 +1282,7 @@ export default function Library() {
                   {[
                     { id: "recent" as const, label: "Plus récents" },
                     { id: "title" as const, label: "Ordre alphabétique" },
-                    { id: "length" as const, label: "Plus volumineux" },
+                    { id: "length" as const, label: "Plus complets" },
                   ].map((opt) => (
                     <DropdownMenuItem
                       key={opt.id}
@@ -1189,75 +1296,40 @@ export default function Library() {
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {/* Sélecteur de vue : Dossiers / Grille / Liste */}
-              <div
-                role="tablist"
-                aria-label="Mode d'affichage des cours"
-                className="inline-flex items-center rounded-xl border border-border/80 bg-muted/60 p-1"
+              {/* Action directe d'import minimaliste */}
+              <Button
+                type="button"
+                onClick={() =>
+                  openUploadModal(openedFolder || (selectedSubject !== "Tous" ? selectedSubject : ""))
+                }
+                aria-label="Importer un cours"
+                title="Importer un cours"
+                className="h-9 gap-1.5 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-3 text-xs font-semibold transition-colors active:scale-[0.97]"
               >
-                {[
-                  { id: "folders" as const, label: "Matières", icon: Folder },
-                  { id: "grid" as const, label: "Grille", icon: LayoutGrid },
-                  { id: "list" as const, label: "Liste", icon: ListIcon },
-                ].map((tab) => {
-                  const Icon = tab.icon;
-                  const active = viewMode === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setViewMode(tab.id);
-                        if (tab.id !== "folders") setOpenedFolder(null);
-                      }}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                        active
-                          ? "bg-card text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="hidden md:inline">{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">Ajouter</span>
+              </Button>
             </div>
           </div>
 
-          {/* Filtre par matière (uniquement matières réelles, hors vue dossiers) */}
+          {/* Filtre par matière (uniquement hors vue dossiers) */}
           {!showingFoldersGrid && !openedFolder && availableSubjects.length > 2 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               {availableSubjects.map((subj) => {
                 const active = selectedSubject === subj;
-                const count =
-                  subj === "Tous"
-                    ? courses.length
-                    : subjectGroups.find((g) => g.name === subj)?.items.length || 0;
                 return (
                   <button
                     key={subj}
                     type="button"
                     onClick={() => setSelectedSubject(subj)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                      "inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer",
                       active
                         ? "bg-foreground text-background"
                         : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                     )}
                   >
                     <span>{subj}</span>
-                    <span
-                      className={cn(
-                        "font-mono text-[10.5px] tabular-nums",
-                        active ? "text-background/75" : "text-muted-foreground/75"
-                      )}
-                    >
-                      {count}
-                    </span>
                   </button>
                 );
               })}
@@ -1267,42 +1339,44 @@ export default function Library() {
 
         {/* CONTENU PRINCIPAL */}
         {isHydrating && courses.length === 0 ? (
-          <div className="py-20 text-center space-y-3">
-            <Loader2 className="h-6 w-6 text-primary animate-spin mx-auto" />
-            <p className="text-sm text-muted-foreground">Chargement de vos cours…</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 py-2">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="h-32 rounded-2xl border border-border/60 bg-card/60 animate-pulse" />
+            ))}
           </div>
         ) : courses.length === 0 ? (
           /* ÉTAT VIDE INITIAL : INVITATION CALME AU PREMIER IMPORT */
-          <div className="rounded-3xl border border-dashed border-border bg-card/60 px-6 py-16 text-center space-y-4">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-foreground">
+          <div className="rounded-2xl border border-dashed border-border bg-card/60 px-6 py-16 text-center space-y-4">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-foreground">
               <BookOpen className="h-5 w-5" />
             </div>
             <div className="space-y-1 max-w-md mx-auto">
-              <h2 className="font-serif text-xl font-semibold text-foreground">
-                Votre bibliothèque de cours est vide
+              <h2 className="font-display text-lg font-semibold text-foreground">
+                Aucun cours importé
               </h2>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Glissez un PDF, un PowerPoint ou un document Word ici pour centraliser vos leçons et générer synthèses, QCM et cartes mémoire en un clic.
+                Glissez un PDF, un PowerPoint ou un Word ici pour ouvrir le lecteur fidèle et créer synthèses, QCM ou flashcards.
               </p>
             </div>
             <div className="pt-1">
               <Button
                 type="button"
                 onClick={() => openUploadModal()}
-                className="h-10 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-5 text-xs font-semibold"
+                className="h-9 gap-2 rounded-xl bg-foreground text-background hover:bg-primary hover:text-primary-foreground px-4 text-xs font-semibold active:scale-[0.97]"
               >
-                <FileUp className="h-4 w-4" />
-                <span>Importer mon premier cours</span>
+                <Plus className="h-4 w-4" />
+                <span>Importer un cours</span>
               </Button>
             </div>
           </div>
         ) : showingFoldersGrid ? (
-          /* VUE DOSSIERS PAR MATIÈRE / UE */
+          /* VUE DOSSIERS ARCHITECTURALE PAR MATIÈRE / UE (ZÉRO BRUIT VISUEL) */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredFolders.map((folder) => {
               const linkedSummariesCount = folder.items.filter((c) =>
                 summaryLookup.has(normalizeEntityKey(c.title))
               ).length;
+              const previewTitles = folder.items.slice(0, 2).map((c) => c.title);
 
               return (
                 <div
@@ -1316,12 +1390,25 @@ export default function Library() {
                       setOpenedFolder(folder.name);
                     }
                   }}
-                  className="group rounded-2xl border border-border/80 bg-card p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,transform] duration-200 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className="group relative rounded-2xl border border-border/80 bg-card p-4 sm:p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-foreground/25 hover:shadow-[0_12px_30px_-16px_rgba(18,22,20,0.18)] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted/80 text-foreground group-hover:bg-primary/10 group-hover:text-primary transition-colors">
-                        <FolderOpen className="h-5 w-5" />
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
+                          <Folder className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="font-display text-[15.5px] font-semibold tracking-tight text-foreground group-hover:text-primary transition-colors truncate">
+                            {folder.name}
+                          </h2>
+                          <p className="text-xs text-muted-foreground tabular-nums">
+                            {folder.items.length} cours
+                            {linkedSummariesCount > 0
+                              ? ` · ${linkedSummariesCount} synthèse${linkedSummariesCount > 1 ? "s" : ""}`
+                              : ""}
+                          </p>
+                        </div>
                       </div>
 
                       <DropdownMenu modal={false}>
@@ -1330,7 +1417,7 @@ export default function Library() {
                             type="button"
                             onClick={(e) => e.stopPropagation()}
                             aria-label={`Options pour ${folder.name}`}
-                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                            className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-lg text-muted-foreground opacity-70 group-hover:opacity-100 hover:text-foreground hover:bg-muted transition-[color,background-color,opacity] cursor-pointer"
                           >
                             <MoreHorizontal className="h-4 w-4" />
                           </button>
@@ -1345,7 +1432,7 @@ export default function Library() {
                             className="rounded-lg text-xs cursor-pointer gap-2 py-2"
                           >
                             <Plus className="h-3.5 w-3.5 text-primary" />
-                            Importer dans cette matière
+                            Ajouter dans cette matière
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() =>
@@ -1358,7 +1445,7 @@ export default function Library() {
                             className="rounded-lg text-xs cursor-pointer gap-2 py-2"
                           >
                             <Pencil className="h-3.5 w-3.5" />
-                            Renommer la matière
+                            Renommer
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
@@ -1378,26 +1465,17 @@ export default function Library() {
                       </DropdownMenu>
                     </div>
 
-                    <div>
-                      <h2 className="font-serif text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                        {folder.name}
-                      </h2>
-                      <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
-                        {folder.items.length} cours · ~{folder.readingMinutes} min de lecture
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
-                    <span className="tabular-nums">
-                      {folder.totalWords.toLocaleString("fr-FR")} mots
-                    </span>
-                    {linkedSummariesCount > 0 ? (
-                      <span className="text-primary font-medium tabular-nums">
-                        {linkedSummariesCount} synthèse{linkedSummariesCount > 1 ? "s" : ""}
-                      </span>
-                    ) : (
-                      <span>Ouvrir</span>
+                    {previewTitles.length > 0 && (
+                      <ul className="space-y-1 border-t border-border/50 pt-3">
+                        {previewTitles.map((t, i) => (
+                          <li
+                            key={i}
+                            className="truncate text-xs text-muted-foreground/90"
+                          >
+                            {t}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
                 </div>
@@ -1434,8 +1512,7 @@ export default function Library() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredCourses.map((course) => {
               const isSelected = selectedIds.includes(course.id);
-              const readMin = estimateReadingMinutes(course.wordCount);
-              const preview = buildCleanCoursePreview(course.content, 145);
+              const preview = buildCleanCoursePreview(course.content, 130);
               const courseKey = normalizeEntityKey(course.title);
               const linkedSummaryId = summaryLookup.get(courseKey);
               const hasQcm = qcmLessonKeys.has(courseKey);
@@ -1445,14 +1522,13 @@ export default function Library() {
                   key={course.id}
                   onClick={() => openCourseReader(course)}
                   className={cn(
-                    "group relative rounded-2xl border bg-card p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,background-color] duration-200",
+                    "group relative rounded-2xl border bg-card p-4 sm:p-5 flex flex-col justify-between gap-4 cursor-pointer transition-[border-color,box-shadow,background-color,transform] duration-200 ease-out hover:-translate-y-0.5 active:scale-[0.99]",
                     isSelected
                       ? "border-primary ring-2 ring-primary/20 bg-primary/[0.03]"
-                      : "border-border/80 hover:border-primary/45 hover:shadow-md"
+                      : "border-border/80 hover:border-foreground/25 hover:shadow-[0_12px_30px_-16px_rgba(18,22,20,0.16)]"
                   )}
                 >
                   <div className="space-y-3">
-                    {/* Ligne supérieure : sélection discrète + matière + menu ••• */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <button
@@ -1477,10 +1553,6 @@ export default function Library() {
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[11px] text-muted-foreground/80 tabular-nums">
-                          {formatCourseDate(course.updatedAt)}
-                        </span>
-
                         <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
                             <button
@@ -1526,17 +1598,24 @@ export default function Library() {
                               Créer une synthèse
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              onClick={(e) => launchShortcut(course, "/quiz", e)}
+                              onClick={(e) => launchShortcut(course, "/qcm", e)}
                               className="rounded-lg text-xs cursor-pointer gap-2 py-2"
                             >
                               <CheckSquare className="h-3.5 w-3.5 text-primary" />
                               Générer des QCM
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              onClick={(e) => launchShortcut(course, "/smart-flashcards", e)}
+                              onClick={(e) => launchShortcut(course, "/flashcards", e)}
                               className="rounded-lg text-xs cursor-pointer gap-2 py-2"
                             >
                               <Layers className="h-3.5 w-3.5 text-primary" />
+                              Flashcards (FSRS-6)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={(e) => launchShortcut(course, "/smart-flashcards", e)}
+                              className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                            >
+                              <Layers className="h-3.5 w-3.5 text-muted-foreground" />
                               Smart Flashcards
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
@@ -1552,26 +1631,22 @@ export default function Library() {
                       </div>
                     </div>
 
-                    {/* Titre & extrait lisible */}
                     <div className="space-y-1.5">
-                      <h3 className="font-serif text-[17px] font-semibold text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
+                      <h3 className="font-display text-[15.5px] font-semibold tracking-tight text-foreground group-hover:text-primary transition-colors leading-snug line-clamp-2">
                         {course.title}
                       </h3>
                       {preview && (
-                        <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                        <p className="hidden sm:block text-xs text-muted-foreground line-clamp-2 leading-relaxed">
                           {preview}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  {/* Pied calme : métadonnées + signaux vivants + action discrète au survol */}
-                  <div className="pt-3 border-t border-border/60 flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 text-muted-foreground tabular-nums min-w-0">
-                      <span>{(course.wordCount || 0).toLocaleString("fr-FR")} mots</span>
-                      <span className="text-border">·</span>
-                      <span>~{readMin} min</span>
-                    </div>
+                  <div className="pt-3 border-t border-border/50 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[11.5px] text-muted-foreground/80 tabular-nums">
+                      {formatCourseDate(course.updatedAt)}
+                    </span>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {linkedSummaryId && (
@@ -1622,7 +1697,6 @@ export default function Library() {
           <div className="rounded-2xl border border-border/80 bg-card divide-y divide-border/70 overflow-hidden">
             {filteredCourses.map((course) => {
               const isSelected = selectedIds.includes(course.id);
-              const readMin = estimateReadingMinutes(course.wordCount);
               const courseKey = normalizeEntityKey(course.title);
               const linkedSummaryId = summaryLookup.get(courseKey);
               const hasQcm = qcmLessonKeys.has(courseKey);
@@ -1669,8 +1743,8 @@ export default function Library() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground truncate tabular-nums mt-0.5">
-                        {course.subject} · {(course.wordCount || 0).toLocaleString("fr-FR")} mots · ~{readMin} min · {formatCourseDate(course.updatedAt)}
+                      <p className="text-xs text-muted-foreground truncate mt-0.5">
+                        {course.subject} · {formatCourseDate(course.updatedAt)}
                       </p>
                     </div>
                   </div>
@@ -1691,7 +1765,7 @@ export default function Library() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={(e) => launchShortcut(course, "/quiz", e)}
+                      onClick={(e) => launchShortcut(course, "/qcm", e)}
                       className="hidden md:inline-flex h-8 rounded-lg text-xs text-muted-foreground hover:text-foreground"
                     >
                       QCM
@@ -1742,17 +1816,24 @@ export default function Library() {
                           Créer une synthèse
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={(e) => launchShortcut(course, "/quiz", e)}
+                          onClick={(e) => launchShortcut(course, "/qcm", e)}
                           className="rounded-lg text-xs cursor-pointer gap-2 py-2"
                         >
                           <CheckSquare className="h-3.5 w-3.5 text-primary" />
                           Générer des QCM
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={(e) => launchShortcut(course, "/smart-flashcards", e)}
+                          onClick={(e) => launchShortcut(course, "/flashcards", e)}
                           className="rounded-lg text-xs cursor-pointer gap-2 py-2"
                         >
                           <Layers className="h-3.5 w-3.5 text-primary" />
+                          Flashcards (FSRS-6)
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={(e) => launchShortcut(course, "/smart-flashcards", e)}
+                          className="rounded-lg text-xs cursor-pointer gap-2 py-2"
+                        >
+                          <Layers className="h-3.5 w-3.5 text-muted-foreground" />
                           Smart Flashcards
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
@@ -1781,10 +1862,13 @@ export default function Library() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card/95 backdrop-blur-md px-4 py-2.5 shadow-xl"
+            className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-wrap w-[calc(100vw-1.5rem)] sm:w-auto sm:flex-nowrap items-center justify-between sm:justify-center gap-1.5 sm:gap-2 rounded-2xl border border-border bg-card/95 backdrop-blur-md px-3 sm:px-4 py-2.5 shadow-xl"
           >
             <span className="text-xs font-semibold text-foreground tabular-nums pr-1">
-              {selectedIds.length} sélectionné{selectedIds.length > 1 ? "s" : ""}
+              {selectedIds.length}
+              <span className="hidden sm:inline">
+                {" "}sélectionné{selectedIds.length > 1 ? "s" : ""}
+              </span>
             </span>
             <Button
               type="button"
@@ -1840,231 +1924,32 @@ export default function Library() {
       </AnimatePresence>
 
       {/* =====================================================================
-          LECTEUR & INSPECTEUR DE COURS INTÉGRÉ (65ch SERENE READING)
+          LECTEUR IMMERSIF DE COURS (FLOU D'ARRIÈRE-PLAN, RECONSTRUCTION FIDÈLE)
          ===================================================================== */}
-      <Dialog
-        open={Boolean(readerCourse)}
-        onOpenChange={(open) => {
-          if (!open) setReaderCourseId(null);
+      <CourseDocumentReader
+        course={readerCourse}
+        objectives={readerObjectives}
+        isMastered={readerCourse ? masteredCourseIds.includes(readerCourse.id) : false}
+        onClose={() => setReaderCourseId(null)}
+        onSaveMetadata={saveCourseMetadata}
+        onDelete={(id) => void handleDeleteCourses([id])}
+        onToggleMastered={() => {
+          if (readerCourse) toggleCourseMastered(readerCourse);
         }}
-      >
-        <DialogContent className="sm:max-w-[780px] max-h-[88dvh] flex flex-col p-0 overflow-hidden rounded-2xl border border-border bg-card gap-0">
-          {readerCourse && (
-            <>
-              <DialogHeader className="px-6 pt-5 pb-4 border-b border-border/80 space-y-3 shrink-0">
-                <div className="flex items-start justify-between gap-3 pr-8">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    {readerEditingMeta ? (
-                      <div className="space-y-2 pt-0.5">
-                        <Input
-                          value={readerDraftTitle}
-                          onChange={(e) => setReaderDraftTitle(e.target.value)}
-                          placeholder="Titre du cours"
-                          className="h-9 text-sm font-semibold"
-                        />
-                        <div className="flex items-center gap-2">
-                          <Input
-                            value={readerDraftSubject}
-                            onChange={(e) => setReaderDraftSubject(e.target.value)}
-                            placeholder="Matière / UE"
-                            list="dawjang-subjects-datalist"
-                            className="h-8 text-xs flex-1"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={async () => {
-                              await saveCourseMetadata(
-                                readerCourse.id,
-                                readerDraftTitle,
-                                readerDraftSubject
-                              );
-                              setReaderEditingMeta(false);
-                            }}
-                            className="h-8 rounded-lg text-xs"
-                          >
-                            Enregistrer
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setReaderEditingMeta(false)}
-                            className="h-8 rounded-lg text-xs"
-                          >
-                            Annuler
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                          <span className="font-medium text-primary">{readerCourse.subject}</span>
-                          <span>·</span>
-                          <span className="tabular-nums">
-                            {(readerCourse.wordCount || 0).toLocaleString("fr-FR")} mots
-                          </span>
-                          <span>·</span>
-                          <span className="tabular-nums">
-                            ~{estimateReadingMinutes(readerCourse.wordCount)} min
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <DialogTitle className="font-serif text-xl font-semibold tracking-tight text-foreground leading-snug">
-                            {readerCourse.title}
-                          </DialogTitle>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReaderDraftTitle(readerCourse.title);
-                              setReaderDraftSubject(readerCourse.subject);
-                              setReaderEditingMeta(true);
-                            }}
-                            aria-label="Modifier le titre ou la matière"
-                            className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </>
-                    )}
-                    <DialogDescription className="sr-only">
-                      Aperçu du texte intégral et actions de révision pour ce cours
-                    </DialogDescription>
-                  </div>
-                </div>
-
-                {/* Barre d'actions directes du cours */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={(e) =>
-                        launchShortcut(readerCourse, "/summaries/new", e, "objectives_verbatim")
-                      }
-                      className="h-8 gap-1.5 rounded-lg bg-foreground text-background hover:bg-primary hover:text-primary-foreground text-xs font-medium"
-                    >
-                      <FileText className="h-3.5 w-3.5" />
-                      <span>Créer une synthèse</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={(e) => launchShortcut(readerCourse, "/quiz", e)}
-                      className="h-8 gap-1.5 rounded-lg text-xs"
-                    >
-                      <CheckSquare className="h-3.5 w-3.5 text-primary" />
-                      <span>QCM</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={(e) => launchShortcut(readerCourse, "/smart-flashcards", e)}
-                      className="h-8 gap-1.5 rounded-lg text-xs"
-                    >
-                      <Layers className="h-3.5 w-3.5 text-primary" />
-                      <span>Cartes</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={masteredCourseIds.includes(readerCourse.id) ? "secondary" : "outline"}
-                      size="sm"
-                      onClick={() => toggleCourseMastered(readerCourse)}
-                      className={cn(
-                        "h-8 gap-1.5 rounded-lg text-xs",
-                        masteredCourseIds.includes(readerCourse.id) &&
-                          "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                      )}
-                    >
-                      <Award className="h-3.5 w-3.5" />
-                      <span>
-                        {masteredCourseIds.includes(readerCourse.id)
-                          ? "Maîtrisé"
-                          : "Marquer maîtrisé (+20 XP)"}
-                      </span>
-                    </Button>
-                  </div>
-
-                  <div className="relative w-full sm:w-52">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                    <Input
-                      value={readerSearch}
-                      onChange={(e) => setReaderSearch(e.target.value)}
-                      placeholder="Chercher dans ce cours…"
-                      className="h-8 pl-8 pr-7 text-xs rounded-lg bg-background"
-                    />
-                    {readerSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setReaderSearch("")}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </DialogHeader>
-
-              <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 bg-background/50">
-                <div className="mx-auto max-w-[65ch] space-y-5">
-                  {readerObjectives.length > 0 && !readerSearch.trim() && (
-                    <div className="rounded-xl border border-border/80 bg-card p-4 space-y-2">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                        <Target className="h-3.5 w-3.5 text-primary" />
-                        <span>
-                          {readerObjectives.length} objectif{readerObjectives.length > 1 ? "s" : ""} repéré{readerObjectives.length > 1 ? "s" : ""} dans le support
-                        </span>
-                      </div>
-                      <ol className="space-y-1 pl-4 list-decimal text-xs text-muted-foreground leading-relaxed">
-                        {readerObjectives.slice(0, 8).map((obj, idx) => (
-                          <li key={idx}>{obj}</li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-
-                  {readerParagraphs.length === 0 ? (
-                    <p className="py-10 text-center text-sm text-muted-foreground">
-                      Aucun passage trouvé pour « {readerSearch} ».
-                    </p>
-                  ) : (
-                    <div className="space-y-3.5 text-[14.5px] leading-[1.7] text-foreground/90 whitespace-pre-wrap">
-                      {readerParagraphs.map((para, idx) => (
-                        <p key={idx}>{para}</p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <DialogFooter className="px-6 py-3 border-t border-border/80 bg-card flex items-center justify-between gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteCourses([readerCourse.id])}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Supprimer ce cours</span>
-                </button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setReaderCourseId(null)}
-                  className="rounded-lg text-xs"
-                >
-                  Fermer
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+        onLaunchSummary={(e) => {
+          if (readerCourse)
+            launchShortcut(readerCourse, "/summaries/new", e, "objectives_verbatim");
+        }}
+        onLaunchQcm={(e) => {
+          if (readerCourse) launchShortcut(readerCourse, "/qcm", e);
+        }}
+        onLaunchRemFlashcards={(e) => {
+          if (readerCourse) launchShortcut(readerCourse, "/flashcards", e);
+        }}
+        onLaunchFlashcards={(e) => {
+          if (readerCourse) launchShortcut(readerCourse, "/smart-flashcards", e);
+        }}
+      />
 
       {/* =====================================================================
           MODALE RAPIDE : RENOMMER / CHANGER LA MATIÈRE D'UN COURS
@@ -2077,7 +1962,7 @@ export default function Library() {
       >
         <DialogContent className="sm:max-w-[440px] rounded-2xl border border-border bg-card">
           <DialogHeader>
-            <DialogTitle className="font-serif text-lg font-semibold">
+            <DialogTitle className="font-display text-lg font-semibold">
               Modifier le cours
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -2086,8 +1971,10 @@ export default function Library() {
           </DialogHeader>
           <div className="space-y-3.5 py-2">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">Titre du cours</label>
+              <label htmlFor="library-edit-title" className="text-xs font-medium text-foreground">Titre du cours</label>
               <Input
+                id="library-edit-title"
+                name="courseTitle"
                 value={editTitleDraft}
                 onChange={(e) => setEditTitleDraft(e.target.value)}
                 placeholder="Ex : Hémophilie et troubles de l'hémostase"
@@ -2095,8 +1982,10 @@ export default function Library() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">Matière / Unité d&apos;enseignement</label>
+              <label htmlFor="library-edit-subject" className="text-xs font-medium text-foreground">Matière / Unité d&apos;enseignement</label>
               <Input
+                id="library-edit-subject"
+                name="courseSubject"
                 value={editSubjectDraft}
                 onChange={(e) => setEditSubjectDraft(e.target.value)}
                 list="dawjang-subjects-datalist"
@@ -2140,7 +2029,7 @@ export default function Library() {
           {folderModalState?.kind === "delete_folder" ? (
             <>
               <DialogHeader>
-                <DialogTitle className="font-serif text-lg font-semibold">
+                <DialogTitle className="font-display text-lg font-semibold">
                   Supprimer le dossier « {folderModalState.folderName} » ?
                 </DialogTitle>
                 <DialogDescription className="text-xs">
@@ -2176,7 +2065,7 @@ export default function Library() {
           ) : folderModalState ? (
             <>
               <DialogHeader>
-                <DialogTitle className="font-serif text-lg font-semibold">
+                <DialogTitle className="font-display text-lg font-semibold">
                   {folderModalState.kind === "rename"
                     ? "Renommer la matière"
                     : `Classer ${folderModalState.ids.length} cours`}
@@ -2240,8 +2129,8 @@ export default function Library() {
          ===================================================================== */}
       <Dialog open={isUploadModalOpen} onOpenChange={setIsUploadModalOpen}>
         <DialogContent className="sm:max-w-[680px] max-h-[88dvh] flex flex-col p-0 overflow-hidden rounded-2xl border border-border bg-card gap-0">
-          <DialogHeader className="px-6 pt-5 pb-4 border-b border-border/80 shrink-0">
-            <DialogTitle className="font-serif text-xl font-semibold tracking-tight">
+          <DialogHeader className="px-4 sm:px-6 pt-5 pb-4 border-b border-border/80 shrink-0">
+            <DialogTitle className="font-display text-lg font-semibold tracking-tight">
               Importer des cours
             </DialogTitle>
             <DialogDescription className="text-xs">
@@ -2249,7 +2138,7 @@ export default function Library() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 px-6 py-4 flex-1 min-h-0 overflow-y-auto bg-background/40">
+          <div className="space-y-4 px-4 sm:px-6 py-4 flex-1 min-h-0 overflow-y-auto bg-background/40">
             {/* Mode + Matière optionnelle */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
               <div className="sm:col-span-5 inline-flex rounded-xl border border-border bg-muted/60 p-1">
@@ -2264,7 +2153,7 @@ export default function Library() {
                     className={cn(
                       "flex-1 rounded-lg py-1.5 px-2.5 text-xs font-medium transition-colors cursor-pointer",
                       uploadMode === m.id
-                        ? "bg-card text-foreground shadow-2xs"
+                        ? "bg-card text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
                     )}
                   >
@@ -2298,6 +2187,7 @@ export default function Library() {
             {/* Zone Drag & Drop (disparaît en mode fichier unique dès qu'un fichier est chargé) */}
             {!(uploadMode === "single" && stagedFiles.length > 0) && (
               <label
+                htmlFor="library-course-upload"
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDraggingOver(true);
@@ -2323,6 +2213,8 @@ export default function Library() {
                   PDF, PPTX, PPT, DOCX, DOC, ODT, RTF, TXT ou images
                 </span>
                 <input
+                  id="library-course-upload"
+                  name="courseFiles"
                   ref={fileInputRef}
                   type="file"
                   multiple={uploadMode === "bulk"}
@@ -2480,7 +2372,7 @@ export default function Library() {
             )}
           </div>
 
-          <DialogFooter className="px-6 py-3.5 border-t border-border/80 bg-card flex items-center justify-between gap-2 shrink-0">
+          <DialogFooter className="px-4 sm:px-6 py-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] sm:pb-3.5 border-t border-border/80 bg-card flex items-center justify-between gap-2 shrink-0">
             <span className="text-xs text-muted-foreground hidden sm:inline">
               {readingCount > 0
                 ? `Extraction en cours (${readingCount} restant${readingCount > 1 ? "s" : ""})…`

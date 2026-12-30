@@ -126,7 +126,9 @@ export function buildOpenRouterReasoningConfig(
     return undefined;
   }
   if (level === "NONE") {
-    return { effort: "minimal", exclude: true };
+    return /gemini-2\.5/.test(lower)
+      ? { max_tokens: 0, exclude: true }
+      : { effort: "minimal", exclude: true };
   }
   if (/gemini-2\.5/.test(lower)) {
     return { max_tokens: level === "MEDIUM" ? 1024 : 512, exclude: true };
@@ -547,7 +549,7 @@ async function invokeSingleSonnetKey(params: {
         headers: openRouterHeaders(entry.key),
         body: JSON.stringify({
           model: openrouterModel,
-          temperature,
+          ...(modelSupportsTemperature(openrouterModel) ? { temperature } : {}),
           max_tokens: maxTokens,
           ...(sessionId ? { user: sessionId } : {}),
           messages,
@@ -748,7 +750,9 @@ async function invokeSingleGeminiKey(params: {
             max_tokens: maxTokens,
             ...(reasoningCfg ? { reasoning: reasoningCfg } : {}),
             ...(entry.provider === "openrouter" && sessionId ? { user: sessionId } : {}),
-            ...(expectJson ? { response_format: { type: "json_object" } } : {}),
+            ...(expectJson && !/^anthropic\//i.test(targetModel)
+              ? { response_format: { type: "json_object" } }
+              : {}),
             messages: effectiveMessages,
           }),
         },
@@ -1070,7 +1074,7 @@ export async function callMistralPdfOcr(params: {
           headers: openRouterHeaders(entry.key),
           body: JSON.stringify({
             model: openrouterModel,
-            temperature: 0.05,
+            ...(modelSupportsTemperature(openrouterModel) ? { temperature: 0.05 } : {}),
             max_tokens: 8192,
             reasoning: buildOpenRouterReasoningConfig(openrouterModel, "NONE"),
             plugins: [

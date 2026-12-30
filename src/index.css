@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Gloria+Hallelujah&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Gloria+Hallelujah&family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import './styles/editorBureautique.css';
 
 @tailwind base;
@@ -8,6 +8,11 @@
 @layer base {
   :root {
     /* Palette inspirée de Claude (Anthropic) — Chaleur éditoriale, zéro aspect froid/IA */
+    --font-sans: 'Plus Jakarta Sans', 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-studio-heading: 'Instrument Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-editorial: 'Instrument Serif', Georgia, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
     --background: 40 33% 97%;        /* #FAF8F5 - Fond de châssis & Sidebar */
     --foreground: 30 6% 9%;          /* #181715 - Encre principale */
 
@@ -38,6 +43,9 @@
     --ring: 16 56% 52%;
 
     --radius: 0.65rem;
+    --mobile-header-h: 52px;
+    --mobile-nav-h: 64px;
+    --mobile-dock-offset: calc(4rem + env(safe-area-inset-bottom, 0px));
 
     /* Tokens Sidebar — Légère nuance lin sablé (#F2EDE4) pour se détacher délicatement du châssis #FAF8F5 */
     --sidebar-background: 38 29% 92%;     /* #F2EDE4 - Ton légèrement plus soutenu que les pages #FAF8F5 */
@@ -593,6 +601,10 @@
     @apply border-border;
   }
 
+  html {
+    position: relative;
+  }
+
   html,
   body {
     overflow-x: clip;
@@ -600,8 +612,24 @@
 
   body {
     @apply bg-background text-foreground antialiased selection:bg-primary/15 selection:text-primary;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--font-sans);
     letter-spacing: -0.011em;
+    caret-color: hsl(var(--primary));
+    text-underline-offset: 3px;
+  }
+
+  /* Politique typographique du Studio : police ouverte « Studio Académique » (Instrument Sans / Plus Jakarta Sans),
+     jamais de serif condensée/comprimée sur les cartes, grilles ou titres applicatifs. */
+  html:not([data-landing="true"]) .font-serif {
+    font-family: var(--font-studio-heading) !important;
+    letter-spacing: -0.022em;
+  }
+
+  html:not([data-landing="true"]) h1,
+  html:not([data-landing="true"]) h2,
+  html:not([data-landing="true"]) h3 {
+    font-family: var(--font-studio-heading);
+    text-wrap: balance;
   }
 
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -620,13 +648,10 @@
     }
   }
 
-  /* Échange chromatique automatique des titres de sections (exclu du Constructeur QCM et de la Landing pour zéro bruit visuel) */
-  :not([data-qcm-surface="true"]):not([data-landing-surface="true"]) > section:hover > h1,
-  :not([data-qcm-surface="true"]):not([data-landing-surface="true"]) > section:hover > h2,
-  :not([data-qcm-surface="true"]):not([data-landing-surface="true"]) > section:hover > div > h2,
+  /* Échange chromatique opt-in uniquement (zéro scintillement involontaire sur les <section>) */
   .group:hover .section-title-swap {
     color: hsl(var(--primary));
-    transition: color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: color 200ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .landing-root {
@@ -776,7 +801,7 @@
 @layer components {
   /* Carte interactive */
   .surface-interactive {
-    @apply bg-[hsl(var(--surface))] border border-border/80 rounded-xl transition-all duration-200;
+    @apply bg-[hsl(var(--surface))] border border-border/80 rounded-xl transition-[color,background-color,border-color,box-shadow] duration-200;
   }
   .surface-interactive:hover {
     @apply border-foreground/20 bg-[hsl(var(--surface-hover))]/40 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.05)];
@@ -884,7 +909,7 @@ main::-webkit-scrollbar-thumb:hover {
   main label:has(input[type="radio"]),
   main [role="menuitem"],
   main [role="option"] {
-    transition: all 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: color 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   main label:has(input[type="checkbox"]):hover,
@@ -955,10 +980,8 @@ body {
 /* Adaptation automatique des listes d'onglets (TabsList) sur mobile */
 @media (max-width: 640px) {
   [role="tablist"] {
-    display: flex !important;
-    width: 100% !important;
-    overflow-x: auto !important;
-    justify-content: flex-start !important;
+    max-width: 100%;
+    overflow-x: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -966,14 +989,11 @@ body {
     display: none;
   }
   [role="tab"] {
-    flex-shrink: 0 !important;
-    font-size: 12px !important;
-    padding-left: 0.65rem !important;
-    padding-right: 0.65rem !important;
+    flex-shrink: 0;
   }
 
-  /* Empêche toute modale classique de dépasser sur petit écran (sans altérer le tiroir latéral mobile de la Sidebar ni les modales flex personnalisées) */
-  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]):not([data-dialog-custom="true"]) {
+  /* Empêche toute modale classique de dépasser sur petit écran (sans altérer le tiroir latéral mobile de la Sidebar ni les tiroirs bas Vaul/modales personnalisées) */
+  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]):not([data-dialog-custom="true"]):not([data-vaul-drawer]):not([data-mobile-sheet="true"]) {
     width: calc(100vw - 1.25rem) !important;
     max-width: calc(100vw - 1.25rem) !important;
     max-height: 86dvh !important;
@@ -992,8 +1012,8 @@ body {
     bottom: 0 !important;
     left: 0 !important;
     right: auto !important;
-    height: 100dvh !important;
     height: 100vh !important;
+    height: 100dvh !important;
     max-height: 100dvh !important;
     width: min(86vw, 305px) !important;
     max-width: min(86vw, 305px) !important;
@@ -1020,7 +1040,7 @@ body {
 
 /* Adaptation des grandes modales sur écrans portables 13 pouces (hors Sidebar et modales flex personnalisées) */
 @media (min-width: 641px) and (max-width: 1024px) {
-  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]):not([data-dialog-custom="true"]) {
+  [role="dialog"]:not(.sidebar-mobile-drawer):not([data-sidebar="sidebar"]):not([data-mobile="true"]):not([data-slot="sheet-content"]):not([data-sheet="true"]):not([data-dialog-custom="true"]):not([data-vaul-drawer]):not([data-mobile-sheet="true"]) {
     max-width: min(90vw, 680px) !important;
     max-height: 86vh !important;
   }
@@ -1036,8 +1056,8 @@ body {
     bottom: 0 !important;
     left: 0 !important;
     right: auto !important;
-    height: 100dvh !important;
     height: 100vh !important;
+    height: 100dvh !important;
     max-height: 100dvh !important;
     width: 305px !important;
     max-width: 305px !important;
@@ -1099,26 +1119,10 @@ body {
   }
 }
 
-@keyframes dragon-rays-spin {
-  from {
-    transform: translate(-50%, -50%) rotate(0deg);
-  }
-  to {
-    transform: translate(-50%, -50%) rotate(360deg);
-  }
-}
-
-.dragon-volumetric-rays {
-  animation: dragon-rays-spin 26s linear infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .badge-medallion-sheen {
     transition: none;
     opacity: 0;
-  }
-  .dragon-volumetric-rays {
-    animation: none;
   }
 }
 

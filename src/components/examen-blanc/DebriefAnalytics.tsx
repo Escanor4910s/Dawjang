@@ -140,7 +140,7 @@ export const DebriefAnalytics: React.FC<DebriefAnalyticsProps> = ({
                 </div>
                 <div className="h-1.5 rounded-full bg-slate-500/15 overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all ${
+                    className={`h-full rounded-full transition-[width,background-color] ${
                       row.pct >= 80
                         ? "bg-emerald-500"
                         : row.pct >= 55
@@ -182,7 +182,7 @@ export const DebriefAnalytics: React.FC<DebriefAnalyticsProps> = ({
                 </div>
                 <div className="h-1.5 rounded-full bg-slate-500/15 overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all ${
+                    className={`h-full rounded-full transition-[width,background-color] ${
                       row.pct >= 80
                         ? "bg-emerald-500"
                         : row.pct >= 55

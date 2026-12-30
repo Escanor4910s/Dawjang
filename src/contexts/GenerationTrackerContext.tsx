@@ -6,9 +6,22 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import { generationSound } from "@/lib/audio/generationSoundEngine";
+import { ORB_ENGINE_PRESETS } from "@/components/generation/orbPresets";
 
-export type GenerationJobKind = "qcm" | "summary";
-export type GenerationJobStatus = "running" | "completed" | "error" | "cancelled";
+export type GenerationJobKind =
+  | "qcm"
+  | "summary"
+  | "exam"
+  | "flashcards"
+  | "smart_flashcards";
+
+export type GenerationJobStatus =
+  | "running"
+  | "paused"
+  | "completed"
+  | "error"
+  | "cancelled";
 
 export interface TrackedGenerationJob {
   id: string;
@@ -27,13 +40,47 @@ export interface TrackedGenerationJob {
   updatedAt: number;
   finishedAt?: number;
   onCancel?: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
+  onRetry?: () => void;
+}
+
+export function getGenerationKindLabel(kind: GenerationJobKind): string {
+  switch (kind) {
+    case "qcm":
+      return "QCM";
+    case "summary":
+      return "Résumé";
+    case "exam":
+      return "Examen";
+    case "flashcards":
+      return "Flashcards";
+    case "smart_flashcards":
+      return "Smart Cards";
+  }
+}
+
+function getCompletedStepLabel(kind: GenerationJobKind): string {
+  switch (kind) {
+    case "qcm":
+      return "Série QCM prête";
+    case "summary":
+      return "Résumé complet prêt";
+    case "exam":
+      return "Sujet d'épreuve prêt";
+    case "flashcards":
+      return "Fiches prêtes";
+    case "smart_flashcards":
+      return "Deck interactif prêt";
+  }
 }
 
 const SOUND_STORAGE_KEY = "dawjang_generation_sound_enabled_v1";
+export const AUTO_DISMISS_COMPLETED_MS = 3800;
+export const AUTO_DISMISS_ERROR_MS = 8500;
+
 const ORIGINAL_TITLE =
-  typeof document !== "undefined"
-    ? document.title || "DawJang · Studio Académique"
-    : "DawJang · Studio Académique";
+  typeof document !== "undefined" ? document.title || "DawJang" : "DawJang";
 
 type Listener = () => void;
 
@@ -43,6 +90,8 @@ class GenerationTrackerStore {
   private soundEnabled = true;
   private originalFaviconHref: string | null = null;
   private titleRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private creepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -64,7 +113,59 @@ class GenerationTrackerStore {
     };
   };
 
+  private clearAutoDismiss(id: string) {
+    const existing = this.autoDismissTimers.get(id);
+    if (existing) {
+      clearTimeout(existing);
+      this.autoDismissTimers.delete(id);
+    }
+  }
+
+  private scheduleAutoDismiss(id: string, delayMs: number) {
+    this.clearAutoDismiss(id);
+    const timer = setTimeout(() => {
+      this.autoDismissTimers.delete(id);
+      this.dismissJob(id);
+    }, delayMs);
+    this.autoDismissTimers.set(id, timer);
+  }
+
+  /**
+   * Asymptote douce anti-gel : évite qu'un appel IA long fige la jauge à 22 % pendant 20 s.
+   * Ne dépasse jamais 92 % et ne bouge jamais lorsque le job est en pause.
+   */
+  private syncCreepTicker() {
+    const hasRunning = this.jobs.some((j) => j.status === "running");
+    if (hasRunning && !this.creepTimer) {
+      this.creepTimer = setInterval(() => {
+        const now = Date.now();
+        let mutated = false;
+        this.jobs = this.jobs.map((job) => {
+          if (job.status !== "running") return job;
+          if (job.pct >= 92 || now - job.updatedAt < 2200) return job;
+          const remaining = 92 - job.pct;
+          const step = remaining > 25 ? 2 : 1;
+          mutated = true;
+          return {
+            ...job,
+            pct: Math.min(92, job.pct + step),
+            etaSeconds:
+              job.etaSeconds !== undefined && job.etaSeconds > 2
+                ? job.etaSeconds - 2
+                : job.etaSeconds,
+            updatedAt: now,
+          };
+        });
+        if (mutated) this.emit();
+      }, 2400);
+    } else if (!hasRunning && this.creepTimer) {
+      clearInterval(this.creepTimer);
+      this.creepTimer = null;
+    }
+  }
+
   private emit() {
+    this.syncCreepTicker();
     this.syncBrowserChrome();
     this.listeners.forEach((fn) => fn());
   }
@@ -106,9 +207,12 @@ class GenerationTrackerStore {
     targetRoute: string;
     targetState?: Record<string, unknown>;
     onCancel?: () => void;
+    onPause?: () => void;
+    onResume?: () => void;
+    onRetry?: () => void;
   }): string {
     const now = Date.now();
-    this.requestNotificationPermission();
+    this.clearAutoDismiss(input.id);
 
     const nextJob: TrackedGenerationJob = {
       id: input.id,
@@ -125,9 +229,11 @@ class GenerationTrackerStore {
       startedAt: now,
       updatedAt: now,
       onCancel: input.onCancel,
+      onPause: input.onPause,
+      onResume: input.onResume,
+      onRetry: input.onRetry,
     };
 
-    // Keep latest 6 jobs; replace any existing with same id
     this.jobs = [nextJob, ...this.jobs.filter((j) => j.id !== input.id)].slice(0, 6);
     if (this.titleRestoreTimer) {
       clearTimeout(this.titleRestoreTimer);
@@ -151,12 +257,17 @@ class GenerationTrackerStore {
         | "targetRoute"
         | "targetState"
         | "onCancel"
+        | "onPause"
+        | "onResume"
+        | "onRetry"
       >
     >
   ) {
     let changed = false;
     this.jobs = this.jobs.map((job) => {
-      if (job.id !== id || job.status !== "running") return job;
+      if (job.id !== id || (job.status !== "running" && job.status !== "paused")) {
+        return job;
+      }
       changed = true;
       return {
         ...job,
@@ -169,6 +280,64 @@ class GenerationTrackerStore {
       };
     });
     if (changed) this.emit();
+  }
+
+  pauseJob(id: string) {
+    let paused = false;
+    this.jobs = this.jobs.map((job) => {
+      if (job.id !== id || job.status !== "running" || !job.onPause) return job;
+      paused = true;
+      try {
+        job.onPause();
+      } catch {
+        // ignore handler error
+      }
+      return {
+        ...job,
+        status: "paused",
+        stepLabel: "En pause — prêt à reprendre",
+        updatedAt: Date.now(),
+      };
+    });
+    if (paused) {
+      if (this.soundEnabled) generationSound.play("pause");
+      this.emit();
+    }
+  }
+
+  resumeJob(id: string) {
+    let resumed = false;
+    this.jobs = this.jobs.map((job) => {
+      if (job.id !== id || job.status !== "paused" || !job.onResume) return job;
+      resumed = true;
+      try {
+        job.onResume();
+      } catch {
+        // ignore handler error
+      }
+      return {
+        ...job,
+        status: "running",
+        stepLabel: "Reprise de la génération…",
+        updatedAt: Date.now(),
+      };
+    });
+    if (resumed) {
+      if (this.soundEnabled) generationSound.play("resume");
+      this.emit();
+    }
+  }
+
+  retryJob(id: string) {
+    const target = this.jobs.find((j) => j.id === id);
+    if (!target?.onRetry) return;
+    const handler = target.onRetry;
+    this.dismissJob(id);
+    try {
+      handler();
+    } catch {
+      // ignore retry handler error
+    }
   }
 
   completeJob(
@@ -191,21 +360,23 @@ class GenerationTrackerStore {
         ...patch,
         pct: 100,
         status: "completed",
-        stepLabel:
-          patch?.stepLabel ||
-          (job.kind === "qcm" ? "Série QCM prête" : "Résumé complet prêt"),
+        stepLabel: patch?.stepLabel || getCompletedStepLabel(job.kind),
         etaSeconds: 0,
         updatedAt: now,
         finishedAt: now,
         onCancel: undefined,
+        onPause: undefined,
+        onResume: undefined,
       };
       return completedJob;
     });
 
-    if (completedJob) {
+    const finished = completedJob as TrackedGenerationJob | null;
+    if (finished) {
       this.emit();
-      this.playSoftChime("success");
-      this.sendOsNotification(completedJob);
+      if (this.soundEnabled) generationSound.play("complete", finished.kind);
+      this.sendOsNotification(finished);
+      this.scheduleAutoDismiss(id, AUTO_DISMISS_COMPLETED_MS);
     }
   }
 
@@ -217,22 +388,27 @@ class GenerationTrackerStore {
       failedJob = {
         ...job,
         status: "error",
-        stepLabel: "Échec de génération",
+        stepLabel: "Génération interrompue",
         errorMessage,
         updatedAt: now,
         finishedAt: now,
         onCancel: undefined,
+        onPause: undefined,
+        onResume: undefined,
       };
       return failedJob;
     });
 
     if (failedJob) {
       this.emit();
+      if (this.soundEnabled) generationSound.play("error");
       this.sendOsNotification(failedJob);
+      this.scheduleAutoDismiss(id, AUTO_DISMISS_ERROR_MS);
     }
   }
 
   cancelJob(id: string) {
+    this.clearAutoDismiss(id);
     const target = this.jobs.find((j) => j.id === id);
     if (target?.onCancel) {
       try {
@@ -242,51 +418,28 @@ class GenerationTrackerStore {
       }
     }
     this.jobs = this.jobs.filter((j) => j.id !== id);
+    if (this.soundEnabled && target) generationSound.play("cancel");
     this.emit();
   }
 
   dismissJob(id: string) {
-    this.jobs = this.jobs.filter((j) => j.id !== id);
+    this.clearAutoDismiss(id);
+    const next = this.jobs.filter((j) => j.id !== id);
+    if (next.length === this.jobs.length) return;
+    this.jobs = next;
     this.emit();
   }
 
   clearFinished() {
-    this.jobs = this.jobs.filter((j) => j.status === "running");
+    this.jobs.forEach((j) => {
+      if (j.status !== "running" && j.status !== "paused") {
+        this.clearAutoDismiss(j.id);
+      }
+    });
+    this.jobs = this.jobs.filter(
+      (j) => j.status === "running" || j.status === "paused"
+    );
     this.emit();
-  }
-
-  private playSoftChime(tone: "success" | "error") {
-    if (!this.soundEnabled || typeof window === "undefined") return;
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      const notes = tone === "success" ? [523.25, 659.25, 783.99] : [330, 261.63];
-
-      notes.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, now + idx * 0.085);
-        gain.gain.setValueAtTime(0.0001, now + idx * 0.085);
-        gain.gain.exponentialRampToValueAtTime(0.055, now + idx * 0.085 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 0.34);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.085);
-        osc.stop(now + idx * 0.085 + 0.36);
-      });
-
-      setTimeout(() => {
-        ctx.close().catch(() => {});
-      }, 900);
-    } catch {
-      // Browser autoplay policy blocked audio without gesture — safely ignore
-    }
   }
 
   private sendOsNotification(job: TrackedGenerationJob) {
@@ -297,14 +450,12 @@ class GenerationTrackerStore {
     try {
       const isOk = job.status === "completed";
       const heading = isOk
-        ? job.kind === "qcm"
-          ? "DawJang · Série QCM prête"
-          : "DawJang · Résumé terminé"
+        ? `DawJang · ${getCompletedStepLabel(job.kind)}`
         : "DawJang · Génération interrompue";
 
       const body = isOk
-        ? `${job.title} est disponible. Cliquez pour ouvrir.`
-        : job.errorMessage || "Réessayez depuis votre atelier.";
+        ? `${job.title} — cliquez pour ouvrir directement.`
+        : job.errorMessage || "Cliquez pour revenir à l'atelier.";
 
       const notif = new Notification(heading, {
         body,
@@ -330,9 +481,13 @@ class GenerationTrackerStore {
     }
   }
 
-  private setDynamicFavicon(pct: number | null, state: "running" | "done" | "reset") {
+  private setDynamicFavicon(
+    pct: number | null,
+    state: "running" | "paused" | "done" | "reset",
+    accentHex = "#D96B43"
+  ) {
     if (typeof document === "undefined") return;
-    let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+    let link = document.querySelector<HTMLLinkElement>("link[rel*='icon']");
     if (!link) {
       link = document.createElement("link");
       link.rel = "icon";
@@ -346,44 +501,53 @@ class GenerationTrackerStore {
       return;
     }
 
-    const r = 13;
+    const r = 12.5;
     const c = 2 * Math.PI * r;
     const offset = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
-    const stroke = state === "done" ? "#14533E" : "#D96B43";
+    const stroke =
+      state === "done" ? "#10B981" : state === "paused" ? "#71717A" : accentHex;
     const centerMark =
       state === "done"
-        ? `<path d="M11 16.5 L14.5 20 L21.5 12.5" stroke="#14533E" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
-        : `<circle cx="16" cy="16" r="4" fill="#D96B43"/>`;
+        ? `<path d="M11 16.5 L14.5 20 L21.5 12.5" stroke="#10B981" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
+        : `<circle cx="16" cy="16" r="3.4" fill="${stroke}"/>`;
 
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#FAF8F5"/><circle cx="16" cy="16" r="${r}" fill="none" stroke="#E5DEC9" stroke-width="3"/><circle cx="16" cy="16" r="${r}" fill="none" stroke="${stroke}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 16 16)"/>${centerMark}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#FAF8F5"/><circle cx="16" cy="16" r="${r}" fill="none" stroke="#E5DEC9" stroke-width="2.8"/><circle cx="16" cy="16" r="${r}" fill="none" stroke="${stroke}" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 16 16)"/>${centerMark}</svg>`;
     link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   }
 
   private syncBrowserChrome() {
     if (typeof document === "undefined") return;
-    const running = this.jobs.filter((j) => j.status === "running");
+    const active = this.jobs.filter(
+      (j) => j.status === "running" || j.status === "paused"
+    );
 
-    if (running.length > 0) {
-      const lead = running[0];
-      const tag = lead.kind === "qcm" ? "QCM" : "Résumé";
-      document.title = `[${lead.pct}%] ${tag} · DawJang`;
-      this.setDynamicFavicon(lead.pct, "running");
+    if (active.length > 0) {
+      const lead = active[0];
+      const tag = getGenerationKindLabel(lead.kind);
+      const prefix = lead.status === "paused" ? "❚❚" : `${lead.pct}%`;
+      const leadAccent = ORB_ENGINE_PRESETS[lead.kind]?.accentHex ?? "#D96B43";
+      document.title = `[${prefix}] ${tag} · DawJang`;
+      this.setDynamicFavicon(
+        lead.pct,
+        lead.status === "paused" ? "paused" : "running",
+        leadAccent
+      );
       return;
     }
 
     const latestDone = this.jobs.find((j) => j.status === "completed");
     if (latestDone) {
-      const tag = latestDone.kind === "qcm" ? "QCM prêt" : "Résumé prêt";
+      const tag = getCompletedStepLabel(latestDone.kind);
       document.title = `✓ ${tag} · DawJang`;
       this.setDynamicFavicon(100, "done");
 
       if (this.titleRestoreTimer) clearTimeout(this.titleRestoreTimer);
       this.titleRestoreTimer = setTimeout(() => {
-        if (this.jobs.every((j) => j.status !== "running")) {
+        if (this.jobs.every((j) => j.status !== "running" && j.status !== "paused")) {
           document.title = ORIGINAL_TITLE;
           this.setDynamicFavicon(null, "reset");
         }
-      }, 15000);
+      }, 4500);
       return;
     }
 
@@ -394,13 +558,55 @@ class GenerationTrackerStore {
 
 export const generationTracker = new GenerationTrackerStore();
 
+/**
+ * Helper léger pour ajouter une vraie pause coopérative entre lots dans les moteurs itératifs
+ * (useQcmGeneration, ExamenBlanc, GenerateSummary).
+ */
+export function createCooperativePauseGate(signal?: AbortSignal) {
+  let paused = false;
+  let resumeResolver: (() => void) | null = null;
+
+  const pause = () => {
+    paused = true;
+  };
+
+  const resume = () => {
+    paused = false;
+    if (resumeResolver) {
+      const fn = resumeResolver;
+      resumeResolver = null;
+      fn();
+    }
+  };
+
+  const waitIfPaused = async () => {
+    if (!paused || signal?.aborted) return;
+    await new Promise<void>((resolve) => {
+      const onAbort = () => {
+        resumeResolver = null;
+        resolve();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      resumeResolver = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+    });
+  };
+
+  return { pause, resume, waitIfPaused, isPaused: () => paused };
+}
+
 interface GenerationTrackerContextValue {
   jobs: TrackedGenerationJob[];
   runningJobs: TrackedGenerationJob[];
   hasActiveGeneration: boolean;
   soundEnabled: boolean;
   setSoundEnabled: (enabled: boolean) => void;
+  pauseJob: (id: string) => void;
+  resumeJob: (id: string) => void;
   cancelJob: (id: string) => void;
+  retryJob: (id: string) => void;
   dismissJob: (id: string) => void;
   clearFinished: () => void;
   requestNotificationPermission: () => void;
@@ -431,8 +637,20 @@ export const GenerationTrackerProvider: React.FC<{ children: React.ReactNode }> 
     generationTracker.setSoundEnabled(enabled);
   }, []);
 
+  const pauseJob = useCallback((id: string) => {
+    generationTracker.pauseJob(id);
+  }, []);
+
+  const resumeJob = useCallback((id: string) => {
+    generationTracker.resumeJob(id);
+  }, []);
+
   const cancelJob = useCallback((id: string) => {
     generationTracker.cancelJob(id);
+  }, []);
+
+  const retryJob = useCallback((id: string) => {
+    generationTracker.retryJob(id);
   }, []);
 
   const dismissJob = useCallback((id: string) => {
@@ -448,7 +666,7 @@ export const GenerationTrackerProvider: React.FC<{ children: React.ReactNode }> 
   }, []);
 
   const runningJobs = useMemo(
-    () => jobs.filter((j) => j.status === "running"),
+    () => jobs.filter((j) => j.status === "running" || j.status === "paused"),
     [jobs]
   );
 
@@ -456,10 +674,13 @@ export const GenerationTrackerProvider: React.FC<{ children: React.ReactNode }> 
     () => ({
       jobs,
       runningJobs,
-      hasActiveGeneration: runningJobs.length > 0,
+      hasActiveGeneration: runningJobs.some((j) => j.status === "running"),
       soundEnabled,
       setSoundEnabled,
+      pauseJob,
+      resumeJob,
       cancelJob,
+      retryJob,
       dismissJob,
       clearFinished,
       requestNotificationPermission,
@@ -469,7 +690,10 @@ export const GenerationTrackerProvider: React.FC<{ children: React.ReactNode }> 
       runningJobs,
       soundEnabled,
       setSoundEnabled,
+      pauseJob,
+      resumeJob,
       cancelJob,
+      retryJob,
       dismissJob,
       clearFinished,
       requestNotificationPermission,

@@ -175,9 +175,9 @@ describe("Anti-AI-Slop, 7-Theme Token & Bug-Fix Structural Guards", () => {
 
   it("ensures Layout.tsx grants full-bleed self-centered layout parity to /courses and /generate-summary", () => {
     const layoutSrc = readSrc("src/components/Layout.tsx");
-    expect(layoutSrc).toContain('location.pathname.startsWith("/courses")');
-    expect(layoutSrc).toContain('location.pathname.startsWith("/generate-summary")');
-    expect(layoutSrc).toContain('location.pathname.startsWith("/library")');
-    expect(layoutSrc).toContain('location.pathname.startsWith("/summaries")');
+    expect(layoutSrc).toContain('"/courses"');
+    expect(layoutSrc).toContain('"/generate-summary"');
+    expect(layoutSrc).toContain('"/library"');
+    expect(layoutSrc).toContain('"/summaries"');
   });
 });

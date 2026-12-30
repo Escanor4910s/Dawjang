@@ -40,5 +40,6 @@ eslint-report.json
 test_key.js
 audit_supabase.cjs
 fix-lint.cjs
+CODE_COMPLET_*.md
 
 

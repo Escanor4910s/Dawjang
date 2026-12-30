@@ -1,10 +1,18 @@
 // ============================================================================
 // src/lib/jsonRepair.ts
-// RÉPARATEUR JSON AUTO-CICATRISANT ET EXTRACTION INDESTRUCTIBLE MULTI-QCM
+// RÉPARATEUR JSON AUTO-CICATRISANT ET EXTRACTION MULTI-FORMATS (QCM & SMART CARDS)
 // ============================================================================
 
 function isQuestionLikeObject(obj: any): boolean {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+
+  // Format Smart Flashcard (v1 / v2)
+  const isSmartCard =
+    Boolean(obj.prompt) &&
+    Boolean(obj.answer || obj.mcq || obj.cloze || obj.trueFalse || obj.deepDive);
+  if (isSmartCard) return true;
+
+  // Format QCM classique / cas clinique
   const hasStem = Boolean(
     obj.stem || obj.question || obj.enonce || obj.question_text || obj.title
   );
@@ -16,6 +24,17 @@ function isQuestionLikeObject(obj: any): boolean {
       obj.jumelageStatements
   );
   return hasStem && hasOptions;
+}
+
+function hasKnownCollection(obj: any): boolean {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+  return (
+    (Array.isArray(obj.items) && obj.items.length > 0) ||
+    (Array.isArray(obj.questions) && obj.questions.length > 0) ||
+    (Array.isArray(obj.qcm) && obj.qcm.length > 0) ||
+    (Array.isArray(obj.cards) && obj.cards.length > 0) ||
+    (Array.isArray(obj.flashcards) && obj.flashcards.length > 0)
+  );
 }
 
 function extractBalancedQuestionObjects(source: string): any[] {
@@ -91,17 +110,24 @@ export function repairAndParseQuizJson(rawLlmOutput: string): any {
     const direct = JSON.parse(text);
     if (Array.isArray(direct) && direct.length > 0) return direct;
     if (direct && typeof direct === "object") {
-      if (Array.isArray(direct.items) && direct.items.length > 0) return direct;
-      if (Array.isArray(direct.questions) && direct.questions.length > 0) return direct;
-      if (Array.isArray(direct.qcm) && direct.qcm.length > 0) return direct;
-      for (const k of ["bloc", "cas_clinique", "cas", "clinical_case", "data", "result", "payload"]) {
+      if (hasKnownCollection(direct)) return direct;
+      for (const k of [
+        "bloc",
+        "cas_clinique",
+        "cas",
+        "clinical_case",
+        "data",
+        "result",
+        "payload",
+      ]) {
         if (direct[k] && typeof direct[k] === "object") {
           const sub = direct[k];
-          if (Array.isArray(sub.items) || Array.isArray(sub.questions) || Array.isArray(sub.qcm)) {
+          if (hasKnownCollection(sub)) {
             return {
               ...direct,
               ...sub,
-              items: sub.items || sub.questions || sub.qcm,
+              items: sub.items || sub.questions || sub.qcm || sub.cards || sub.flashcards,
+              cards: sub.cards || sub.flashcards,
               vignette: sub.vignette || direct.vignette || sub.observation || direct.observation,
               header: sub.header || direct.header || sub.titre || direct.titre,
             };
@@ -110,7 +136,9 @@ export function repairAndParseQuizJson(rawLlmOutput: string): any {
       }
       if (isQuestionLikeObject(direct)) return [direct];
     }
-  } catch { /* Passe à la stratégie de réparation suivante. */ }
+  } catch {
+    /* Passe à la stratégie de réparation suivante. */
+  }
 
   // 3. Détection de l'indice de début du JSON ([ ou {)
   const firstArr = text.indexOf("[");
@@ -134,12 +162,10 @@ export function repairAndParseQuizJson(rawLlmOutput: string): any {
     try {
       const parsedCandidate = JSON.parse(candidate);
       if (Array.isArray(parsedCandidate) && parsedCandidate.length > 0) return parsedCandidate;
-      if (parsedCandidate && typeof parsedCandidate === "object") {
-        if (Array.isArray(parsedCandidate.items)) return parsedCandidate;
-        if (Array.isArray(parsedCandidate.questions)) return parsedCandidate;
-        if (Array.isArray(parsedCandidate.qcm)) return parsedCandidate;
-      }
-    } catch { /* Passe à la stratégie de réparation suivante. */ }
+      if (hasKnownCollection(parsedCandidate)) return parsedCandidate;
+    } catch {
+      /* Passe à la stratégie de réparation suivante. */
+    }
   }
 
   // 5. Machine d'états : échappement des guillemets internes et équilibrage de pile
@@ -215,7 +241,6 @@ export function repairAndParseQuizJson(rawLlmOutput: string): any {
     }
   }
 
-  // Extraction granulaire sur la chaîne réparée (prioritaire en cas de troncature)
   const extractedFromRepaired = extractBalancedQuestionObjects(repaired);
   const extractedFromRaw = extractBalancedQuestionObjects(text);
   const bestExtracted =
@@ -240,18 +265,20 @@ export function repairAndParseQuizJson(rawLlmOutput: string): any {
 
   try {
     const fullParsed = JSON.parse(closedRepaired);
-    if (fullParsed && typeof fullParsed === "object") {
-      if (Array.isArray(fullParsed.items) && fullParsed.items.length > 0) return fullParsed;
-      if (Array.isArray(fullParsed.questions) && fullParsed.questions.length > 0) return fullParsed;
-      if (Array.isArray(fullParsed.qcm) && fullParsed.qcm.length > 0) return fullParsed;
-    }
+    if (hasKnownCollection(fullParsed)) return fullParsed;
     const fullArray = Array.isArray(fullParsed)
       ? fullParsed
-      : fullParsed?.items || fullParsed?.questions || fullParsed?.qcm || [fullParsed];
+      : fullParsed?.items ||
+        fullParsed?.questions ||
+        fullParsed?.qcm ||
+        fullParsed?.cards ||
+        fullParsed?.flashcards || [fullParsed];
     if (Array.isArray(fullArray) && fullArray.length >= bestExtracted.length) {
       return fullArray;
     }
-  } catch { /* Passe à la stratégie de réparation suivante. */ }
+  } catch {
+    /* Passe à la stratégie de réparation suivante. */
+  }
 
   if (bestExtracted.length > 0) {
     return bestExtracted;
@@ -262,6 +289,6 @@ export function repairAndParseQuizJson(rawLlmOutput: string): any {
 
 export const STRICT_JSON_PROMPT_GUARD = `
 RÈGLE DE SYNTAXE JSON CRITIQUE (ZÉRO CRASH) :
-- Réponds UNIQUEMENT avec un tableau JSON valide [ { ... }, { ... } ], sans texte avant ni après.
+- Réponds UNIQUEMENT avec un JSON valide, sans texte avant ni après.
 - N'utilise JAMAIS de guillemets doubles droits (") à l'intérieur d'un texte français (énoncé, proposition ou explication). Utilise exclusivement des guillemets français (« ... ») ou des apostrophes (').
 - N'insère aucun retour à la ligne brut à l'intérieur d'une valeur texte JSON.`;

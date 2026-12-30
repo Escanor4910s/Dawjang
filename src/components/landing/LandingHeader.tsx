@@ -73,7 +73,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
         initial={{ y: -100 }}
         animate={{ y: 0 }}
         transition={{ type: "spring", stiffness: 100, damping: 20 }}
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${
+        className={`fixed top-0 left-0 right-0 z-50 transition-[background-color,border-color,box-shadow,padding,backdrop-filter] duration-500 ${
           solid
             ? "bg-[#1A1A1A]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_4px_30px_rgba(0,0,0,0.15)]"
             : "bg-transparent"
@@ -84,8 +84,8 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
             
             {/* Logo */}
             <Link to="/" className="flex items-center gap-3 group flex-shrink-0">
-              <img src="/favicon.png" alt="Hippocampus Logo" className="w-6 h-6 md:w-7 md:h-7 object-contain transition-transform duration-500 group-hover:rotate-12" />
-              <span className={`font-serif font-bold text-lg md:text-xl tracking-tight transition-colors duration-300 ${solid ? 'text-white' : 'text-white'}`}>Hippocampus</span>
+              <img src="/favicon.png" alt="DawJang Logo" className="w-6 h-6 md:w-7 md:h-7 object-contain transition-transform duration-500 group-hover:rotate-12" />
+              <span className={`font-serif font-bold text-lg md:text-xl tracking-tight transition-colors duration-300 ${solid ? 'text-white' : 'text-white'}`}>DawJang</span>
             </Link>
 
             {/* Desktop Nav — Fidèle à la Landing Page */}
@@ -94,7 +94,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
                 <button
                   key={link.href}
                   onClick={() => handleNavClick(link.href, link.route)}
-                  className={`px-5 py-2.5 rounded-full transition-all duration-300 ${
+                  className={`px-5 py-2.5 rounded-full transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 ${
                     solid 
                       ? 'text-white/50 hover:text-white hover:bg-white/5' 
                       : 'text-white/50 hover:text-white hover:bg-white/5'
@@ -109,7 +109,7 @@ const LandingHeader = ({ forceSolid = false }: { forceSolid?: boolean }) => {
             <div className="hidden md:flex items-center gap-4 flex-shrink-0">
               {user ? (
                 <div className="flex items-center gap-4">
-                  <Link to="/dashboard" className="text-sm font-semibold bg-white text-[#1A1A1A] px-5 py-2 rounded-full hover:bg-emerald-50 hover:shadow-[0_0_15px_rgba(255,255,255,0.3)] transition-all duration-300 flex items-center gap-2">
+                  <Link to="/dashboard" className="text-sm font-semibold bg-white text-[#1A1A1A] px-5 py-2 rounded-full hover:bg-emerald-50 hover:shadow-[0_0_15px_rgba(255,255,255,0.3)] transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300 flex items-center gap-2">
                     <LayoutDashboard className="w-4 h-4" /> Dashboard
                   </Link>
                   <button onClick={handleLogout} className="text-white/40 hover:text-red-400 transition-colors p-2">

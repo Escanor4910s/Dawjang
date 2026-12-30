@@ -883,7 +883,7 @@ export const ENZYMOPATHIES_SMART_DECK: SmartFlashcard[] = [
 // ============================================================================
 // GESTIONNAIRE DE LA BIBLIOTHÈQUE SMART & ROTATION POLYMORPHE ANTI-RÉPÉTITION
 // ============================================================================
-const SMART_LIBRARY_STORAGE_KEY = "dawjang_smart_flashcards_library_v3";
+export const SMART_LIBRARY_STORAGE_KEY = "dawjang_smart_flashcards_library_v3";
 
 export class SmartLibraryManager {
   static getAllDecks(): SmartDeckLibraryEntry[] {
@@ -914,14 +914,9 @@ export class SmartLibraryManager {
         localStorage.setItem(SMART_LIBRARY_STORAGE_KEY, JSON.stringify(initial));
         return initial;
       }
-      // Assainit tous les paquets pour éliminer tout placeholder résiduel
+      // Assainit tous les paquets sans jamais écraser un cours utilisateur par un jeu de démo
       const sanitized = parsed.map((d) => {
-        const hasPlaceholder = d.cards?.some((c: any) =>
-          isGenericPlaceholder(c.categorize?.categoryA) ||
-          isGenericPlaceholder(c.categorize?.categoryB) ||
-          c.categorize?.items?.some((it: any) => isGenericPlaceholder(it.label || it.text))
-        );
-        if (d.id === "deck-enzymopathies-ucad" || hasPlaceholder) {
+        if (d.id === "deck-enzymopathies-ucad") {
           return {
             ...d,
             cards: ENZYMOPATHIES_SMART_DECK,
@@ -963,6 +958,13 @@ export class SmartLibraryManager {
       all.unshift(entry);
     }
     localStorage.setItem(SMART_LIBRARY_STORAGE_KEY, JSON.stringify(all));
+  }
+
+  static deleteDeck(deckId: string): SmartDeckLibraryEntry[] {
+    if (typeof window === "undefined") return [];
+    const remaining = this.getAllDecks().filter((d) => d.id !== deckId);
+    localStorage.setItem(SMART_LIBRARY_STORAGE_KEY, JSON.stringify(remaining));
+    return remaining;
   }
 
   /**
@@ -1053,20 +1055,14 @@ export class SmartLibraryManager {
   }
 }
 
-// Vérifie si une valeur est un placeholder générique interdit
-function isGenericPlaceholder(str?: string): boolean {
+// Vérifie si une valeur est un placeholder générique interdit (sans bloquer le vocabulaire médical français courant !)
+export function isGenericPlaceholder(str?: string): boolean {
   if (!str || !str.trim()) return true;
   const s = str.trim().toLowerCase();
-  if (
-    s.includes("catégorie") ||
-    s.includes("categorie") ||
-    s.includes("élément") ||
-    s.includes("element") ||
-    s.includes("placeholder")
-  ) {
+  if (s === "placeholder" || /^placeholder\b/.test(s)) {
     return true;
   }
-  return /^(cat[eéè]gorie(\s*[ab\d]+)?|[\d\s\W]*[eéè]l[eéè]ment(\s*\d+)?|option\s*[abcd\d]+|item\s*\d+|terme\s*alternatif\s*\d+|placeholder)$/i.test(
+  return /^(?:vrai(?:e)?\s+)?(?:cat[eéè]gorie(?:\s*[a-d\d]+)?|[\d\s\W]*[eéè]l[eéè]ment(?:\s*\d+)?|option\s*[a-d\d]+|proposition\s*[a-d\d]+|item\s*\d+|terme(?:\s+alternatif)?\s*\d+|terme\s+manquant|concept\s*\d+|d[eé]finition\s*\d+|distracteur\s*\d+)$/i.test(
     s
   );
 }
@@ -1081,8 +1077,80 @@ function extractCleanConcept(text: string, maxLen = 68): string {
   return cleaned.slice(0, maxLen).trim() + "…";
 }
 
+interface RawSmartCatItem {
+  label?: string;
+  text?: string;
+  target?: string;
+  correctCategory?: string;
+}
+
+interface RawSmartMcqOption {
+  text?: string;
+  isCorrect?: boolean;
+}
+
+interface RawSmartMatchingPair {
+  left?: string;
+  right?: string;
+}
+
+export interface RawSmartCardInput {
+  id?: string;
+  subjectTag?: string;
+  tag?: string;
+  courseSection?: string;
+  objectiveTitle?: string;
+  customTags?: string[];
+  createdAt?: number;
+  difficulty?: number;
+  prompt?: string;
+  question?: string;
+  answer?: string;
+  back?: string;
+  keywords?: unknown[];
+  variants?: {
+    level1Prompt?: string;
+    level2Prompt?: string;
+    level3Prompt?: string;
+  };
+  wordBank?: {
+    correctWord?: string;
+  };
+  cloze?: {
+    sentenceBefore?: string;
+    missingTerm?: string;
+    sentenceAfter?: string;
+    distractors?: string[];
+  };
+  categorize?: {
+    instruction?: string;
+    categoryA?: string;
+    categoryB?: string;
+    items?: RawSmartCatItem[];
+  };
+  mcq?: {
+    question?: string;
+    options?: RawSmartMcqOption[];
+  };
+  trueFalse?: {
+    statement?: string;
+    isTrue?: boolean;
+  };
+  matching?: {
+    instruction?: string;
+    pairs?: RawSmartMatchingPair[];
+  };
+  deepDive?: {
+    expectedSummary?: string;
+    coreExplanation?: string;
+    distinctionOrCounterExample?: string;
+    commonPitfall?: string;
+    causalChainProTip?: string;
+  };
+}
+
 export function normalizeSmartDeck(
-  rawCards: any[],
+  rawCards: RawSmartCardInput[],
   fallbackSubject = "HÉMATOLOGIE"
 ): SmartFlashcard[] {
   if (!Array.isArray(rawCards) || rawCards.length === 0) {
@@ -1123,43 +1191,47 @@ export function normalizeSmartDeck(
       ? String(rawCatB).trim()
       : fallbackRef.categorize.categoryB;
 
-    const rawCatItems = Array.isArray(raw.categorize?.items)
+    const rawCatItems: RawSmartCatItem[] = Array.isArray(raw.categorize?.items)
       ? raw.categorize.items
       : [];
     const hasValidCatItems =
       rawCatItems.length >= 4 &&
-      rawCatItems.every((it: any) => !isGenericPlaceholder(it?.label || it?.text));
+      rawCatItems.every((it) => !isGenericPlaceholder(it?.label || it?.text));
 
     const normalizedCatItems = hasValidCatItems
-      ? rawCatItems.slice(0, 4).map((it: any, i: number) => ({
+      ? rawCatItems.slice(0, 4).map((it, i: number) => ({
           id: String(i + 1),
           label: String(it.label || it.text).trim(),
           target: (it.target === "B" || it.correctCategory === "B" ? "B" : "A") as "A" | "B",
         }))
       : fallbackRef.categorize.items;
 
-    const rawMcqOpts = Array.isArray(raw.mcq?.options) ? raw.mcq.options : [];
+    const rawMcqOpts: RawSmartMcqOption[] = Array.isArray(raw.mcq?.options)
+      ? raw.mcq.options
+      : [];
     const hasValidMcq =
       rawMcqOpts.length === 4 &&
-      rawMcqOpts.every((o: any) => !isGenericPlaceholder(o?.text));
+      rawMcqOpts.every((o) => !isGenericPlaceholder(o?.text));
 
     const normalizedMcqOptions = hasValidMcq
-      ? rawMcqOpts.map((o: any, i: number) => ({
+      ? rawMcqOpts.map((o, i: number) => ({
           id: (["A", "B", "C", "D"] as const)[i],
           text: String(o.text).trim(),
           isCorrect: Boolean(o.isCorrect),
         }))
       : fallbackRef.mcq.options;
 
-    const rawPairs = Array.isArray(raw.matching?.pairs) ? raw.matching.pairs : [];
+    const rawPairs: RawSmartMatchingPair[] = Array.isArray(raw.matching?.pairs)
+      ? raw.matching.pairs
+      : [];
     const hasValidPairs =
       rawPairs.length >= 3 &&
       rawPairs.every(
-        (p: any) => !isGenericPlaceholder(p?.left) && !isGenericPlaceholder(p?.right)
+        (p) => !isGenericPlaceholder(p?.left) && !isGenericPlaceholder(p?.right)
       );
 
     const normalizedPairs = hasValidPairs
-      ? rawPairs.slice(0, 3).map((p: any, i: number) => ({
+      ? rawPairs.slice(0, 3).map((p, i: number) => ({
           id: `pair-${idx}-${i}`,
           left: String(p.left).trim(),
           right: String(p.right).trim(),

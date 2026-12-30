@@ -168,7 +168,7 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
     <section className="rounded-2xl border border-border/80 bg-card p-6 sm:p-7 space-y-6">
       {/* En-tête sobre */}
       <div className="space-y-1">
-        <h2 className="font-serif text-lg sm:text-xl font-semibold text-foreground">
+        <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-foreground">
           Cours &amp; annales à croiser
         </h2>
         <p className="text-xs sm:text-sm text-muted-foreground">
@@ -179,10 +179,15 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
       {/* Intitulé & Matière */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="sm:col-span-2 space-y-1.5">
-          <label className="text-xs font-medium text-foreground block">
+          <label
+            htmlFor="mode2-summary-title"
+            className="text-xs font-medium text-foreground block"
+          >
             Intitulé de la synthèse
           </label>
           <Input
+            id="mode2-summary-title"
+            name="mode2SummaryTitle"
             value={title}
             onChange={(e) => onTitleChange?.(e.target.value)}
             placeholder="Ex : Hémoglobinopathies, drépanocytose et thalassémies"
@@ -192,7 +197,12 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <label className="text-xs font-medium text-foreground">Matière</label>
+            <label
+              htmlFor="mode2-summary-subject"
+              className="text-xs font-medium text-foreground"
+            >
+              Matière
+            </label>
             {subject && subject !== "Auto-détection selon le cours" && (
               <button
                 type="button"
@@ -212,6 +222,8 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
             subject !== "Auto-détection selon le cours") ? (
             <div className="flex items-center gap-1.5">
               <Input
+                id="mode2-summary-subject"
+                name="mode2SummarySubject"
                 value={subject === "Auto-détection selon le cours" ? "" : subject}
                 onChange={(e) => onSubjectChange?.(e.target.value)}
                 placeholder="Ex : Hématologie, Cardiologie…"
@@ -232,6 +244,8 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
             </div>
           ) : (
             <select
+              id="mode2-summary-subject"
+              name="mode2SummarySubject"
               value={
                 subjectFilters.includes(subject)
                   ? subject
@@ -358,6 +372,8 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
                 )}
               >
                 <input
+                  id="mode2-course-file"
+                  name="mode2CourseFile"
                   ref={courseInputRef}
                   type="file"
                   accept=".pdf,.doc,.docx,.txt,.pptx,.ppt,.odt,.rtf"
@@ -477,6 +493,8 @@ export const ObjectiveExamBatchUploader: React.FC<BatchExamSummaryModalProps> = 
               )}
             >
               <input
+                id="mode2-exam-files"
+                name="mode2ExamFiles"
                 ref={examsInputRef}
                 type="file"
                 accept=".pdf,.doc,.docx,.txt,.pptx,.odt,.rtf"

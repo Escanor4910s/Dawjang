@@ -717,7 +717,7 @@ export default function Auth() {
                       setMagicLinkSent(false);
                     }}
                     className={cn(
-                      "rounded-lg py-2 text-[12.5px] font-medium transition-all duration-200",
+                      "rounded-lg py-2 text-[12.5px] font-medium transition-colors duration-200",
                       active
                         ? "bg-card text-foreground font-semibold shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
@@ -745,7 +745,7 @@ export default function Auth() {
                 type="button"
                 onClick={handleGoogleSignIn}
                 disabled={isGoogleLoading || isLoading}
-                className="w-full flex items-center justify-center gap-3 rounded-xl border border-border bg-background hover:bg-secondary/60 hover:border-foreground/30 h-10 px-4 text-[13px] font-semibold text-foreground transition-all duration-200 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                className="w-full flex items-center justify-center gap-3 rounded-xl border border-border bg-background hover:bg-secondary/60 hover:border-foreground/30 h-10 px-4 text-[13px] font-semibold text-foreground transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
               >
                 {isGoogleLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin text-primary" />
@@ -772,11 +772,13 @@ export default function Auth() {
               className="space-y-4 animate-in fade-in duration-150"
             >
               <div className="space-y-1.5">
-                <label className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
+                <label htmlFor="auth-signin-email" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
                   <Mail className="h-3.5 w-3.5 text-primary" />
                   Adresse e-mail
                 </label>
                 <Input
+                  id="auth-signin-email"
+                  name="email"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -789,7 +791,7 @@ export default function Auth() {
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
+                  <label htmlFor="auth-signin-password" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
                     <Lock className="h-3.5 w-3.5 text-primary" />
                     Mot de passe
                   </label>
@@ -808,6 +810,8 @@ export default function Auth() {
 
                 <div className="relative">
                   <Input
+                    id="auth-signin-password"
+                    name="password"
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -867,7 +871,7 @@ export default function Auth() {
               <div className="flex items-center gap-3.5 rounded-xl border border-border/80 bg-background/50 p-2.5">
                 <div
                   onClick={() => avatarInputRef.current?.click()}
-                  className="group relative h-12 w-12 shrink-0 cursor-pointer rounded-xl border border-dashed border-primary/50 bg-secondary/70 hover:border-primary flex items-center justify-center overflow-hidden transition-all"
+                  className="group relative h-12 w-12 shrink-0 cursor-pointer rounded-xl border border-dashed border-primary/50 bg-secondary/70 hover:border-primary flex items-center justify-center overflow-hidden transition-colors"
                   title="Ajouter une photo de profil"
                 >
                   {avatarPreview ? (
@@ -880,6 +884,8 @@ export default function Auth() {
                     <Camera className="h-4 w-4 text-primary group-hover:scale-110 transition-transform" />
                   )}
                   <input
+                    id="auth-signup-avatar"
+                    name="avatar"
                     ref={avatarInputRef}
                     type="file"
                     accept="image/*"
@@ -889,10 +895,10 @@ export default function Auth() {
                 </div>
 
                 <div className="flex-1 space-y-1">
-                  <label className="text-[11.5px] font-medium text-foreground flex items-center justify-between">
-                    <span className="flex items-center gap-1">
+                  <div className="text-[11.5px] font-medium text-foreground flex items-center justify-between">
+                    <label htmlFor="auth-signup-fullname" className="flex items-center gap-1">
                       <User className="h-3 w-3 text-primary" /> Nom complet
-                    </span>
+                    </label>
                     <button
                       type="button"
                       onClick={() => avatarInputRef.current?.click()}
@@ -900,12 +906,15 @@ export default function Auth() {
                     >
                       {avatarPreview ? "Changer photo" : "+ Photo de profil"}
                     </button>
-                  </label>
+                  </div>
                   <Input
+                    id="auth-signup-fullname"
+                    name="fullName"
                     type="text"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Ex: Talla Thiam"
+                    autoComplete="name"
                     className="h-9 text-[13px]"
                     required
                   />
@@ -914,30 +923,36 @@ export default function Auth() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
+                  <label htmlFor="auth-signup-email" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
                     <Mail className="h-3 w-3 text-primary" />
                     Adresse e-mail
                   </label>
                   <Input
+                    id="auth-signup-email"
+                    name="email"
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="etudiant@ucad.edu.sn"
+                    autoComplete="email"
                     className="h-9 text-[13px]"
                     required
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
+                  <label htmlFor="auth-signup-phone" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
                     <Phone className="h-3 w-3 text-primary" />
                     Numéro de téléphone
                   </label>
                   <Input
+                    id="auth-signup-phone"
+                    name="phone"
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+221 77 123 45 67"
+                    autoComplete="tel"
                     className="h-9 text-[13px]"
                     required
                   />
@@ -946,11 +961,13 @@ export default function Auth() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
+                  <label htmlFor="auth-signup-study-level" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
                     <GraduationCap className="h-3.5 w-3.5 text-primary" />
                     Niveau / Année d'études
                   </label>
                   <select
+                    id="auth-signup-study-level"
+                    name="studyLevel"
                     value={studyLevel}
                     onChange={(e) => setStudyLevel(e.target.value)}
                     className="w-full h-9 rounded-xl border border-border bg-card px-2.5 text-[12.5px] font-semibold text-foreground focus:outline-none focus:border-primary"
@@ -964,11 +981,13 @@ export default function Auth() {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
+                  <label htmlFor="auth-signup-university" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
                     <Building2 className="h-3 w-3 text-primary" />
                     Université / Faculté
                   </label>
                   <select
+                    id="auth-signup-university"
+                    name="university"
                     value={university}
                     onChange={(e) => setUniversity(e.target.value)}
                     className="w-full h-9 rounded-xl border border-border bg-card px-2.5 text-[12px] text-foreground focus:outline-none focus:border-primary"
@@ -983,16 +1002,19 @@ export default function Auth() {
               </div>
 
               <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
+                <label htmlFor="auth-signup-password" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
                   <Lock className="h-3 w-3 text-primary" />
                   Mot de passe
                 </label>
                 <div className="relative">
                   <Input
+                    id="auth-signup-password"
+                    name="password"
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 6 caractères…"
+                    autoComplete="new-password"
                     className="h-9 pr-10 text-[13px]"
                     required
                   />
@@ -1080,15 +1102,18 @@ export default function Auth() {
               ) : (
                 <form onSubmit={handleSendMagicLink} className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
+                    <label htmlFor="auth-magic-email" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
                       <Wand2 className="h-3.5 w-3.5 text-primary" />
                       Votre adresse e-mail
                     </label>
                     <Input
+                      id="auth-magic-email"
+                      name="email"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="prenom.nom@ucad.edu.sn"
+                      autoComplete="email"
                       className="h-10 text-[13.5px]"
                       required
                     />
@@ -1134,15 +1159,18 @@ export default function Auth() {
               ) : (
                 <form onSubmit={handleResetPassword} className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
+                    <label htmlFor="auth-reset-email" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
                       <KeyRound className="h-3.5 w-3.5 text-primary" />
                       Adresse e-mail du compte
                     </label>
                     <Input
+                      id="auth-reset-email"
+                      name="email"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="prenom.nom@ucad.edu.sn"
+                      autoComplete="email"
                       className="h-10 text-[13.5px]"
                       required
                     />
@@ -1194,7 +1222,7 @@ export default function Auth() {
         <div
           className="pointer-events-none absolute inset-0 transition-opacity duration-300"
           style={{
-            background: `radial-gradient(620px circle at ${lightPos.x}% ${lightPos.y}%, rgba(201, 100, 66, 0.24), transparent 68%)`, }} /> <div className="pointer-events-none absolute -top-28 -right-20 h-[480px] w-[480px] rounded-full bg-primary/25 blur-[110px]" /> <div className="pointer-events-none absolute top-1/4 -left-24 h-[380px] w-[380px] rounded-full bg-amber-500/10 blur-[95px]" /> {/* 2. AGRANDISSEMENT FLOUTÉ LATÉRAL (Jeu d'optique et de lumière en arrière-plan) */} <div className="pointer-events-none absolute -right-24 -top-12 h-[92%] w-[540px] filter blur-[6px] dawjang-runner-echo"> <KineticHatchedRunnerArtwork className="w-full h-full text-primary" /> </div> {/* 3. LE COUREUR HACHURÉ PRINCIPAL EN FONDU VERTICAL (.dawjang-art-mask) */} <div className="pointer-events-none absolute inset-0 flex justify-center items-start pt-4 dawjang-art-mask"> <div className="dawjang-runner-float h-[88%] flex justify-center"> <KineticHatchedRunnerArtwork className="h-full w-auto text-[#FAF8F5] opacity-[0.42] drop-shadow-[0_18px_40px_rgba(201,100,66,0.28)]" /> </div> </div> {/* Badge supérieur discret en haut du monolithe */} <div className="relative z-10 mb-auto flex items-center justify-between"> <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md px-3.5 py-1.5 font-mono text-[11px] font-medium text-white/85"> <span className="h-2 w-2 rounded-full bg-primary animate-pulse" /> Studio DawJang • L1 à Doctorat </span> {/* Sélecteur discret pour tester les 3 cartes de progression */} <div className="flex items-center gap-1.5"> {SHOWCASE_PROGRESS_ITEMS.map((_, idx) => ( <button key={idx} type="button" onClick={() => setActiveCardIdx(idx)} aria-label={`Aperçu ${idx + 1}`} className={cn( "h-1.5 rounded-full transition-all duration-300", activeCardIdx === idx ? "w-6 bg-primary" : "w-1.5 bg-white/25 hover:bg-white/50" )} /> ))} </div> </div> {/* 4. SECTION DES MESSAGES ÉDITORIAUX (Inspirée de la disposition de référence) */} <div className="relative z-10 space-y-3 max-w-[560px]"> <h2 className="font-serif text-[38px] xl:text-[50px] font-normal leading-[1.06] tracking-[-0.01em] text-white"> Chaque réussite commence par un{" "} <em className="font-daw-scribble text-primary not-italic"> objectif </em> . </h2> <p className="text-[15.5px] text-white/80 max-w-[450px] leading-relaxed"> Du premier cours importé jusqu'au jour de l'examen, objectif par objectif, sans jamais perdre le fil. </p> </div> {/* 5. CARTE BLANCHE DE PROGRESSION À 16 SEGMENTS ANIMÉS */} <div key={currentShowcase.title} onClick={() => setActiveCardIdx( (prev) => (prev + 1) % SHOWCASE_PROGRESS_ITEMS.length ) } title="Cliquez pour faire défiler vos modules" className="relative z-10 max-w-[430px] mt-2 rounded-[18px] bg-background text-[#141413] p-[18px_20px] shadow-[0_20px_48px_-12px_rgba(0,0,0,0.45)] border border-white/20 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5" > {/* En-tête de la carte : Catégorie + Pastille de statut */} <div className="flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E5D59]"> <span>{currentShowcase.category}</span> <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F6E7C8] px-2.5 py-0.5 text-[11.5px] font-semibold normal-case tracking-normal text-[#8A5A00]"> <span className="h-1.5 w-1.5 rounded-full bg-[#8A5A00]" /> {currentShowcase.status} </span> </div> {/* Titre du cours/module en Serif */} <strong className="block font-serif text-[22px] font-normal leading-[1.2] text-[#141413] my-2"> {currentShowcase.title} </strong> {/* Jauge de 16 bâtonnets groupés en 4 paliers (espacements aux 5e, 10e et 14e bâtonnets) */} <div className="relative flex gap-[2.5px] mt-3"> {Array.from({ length: 16 }).map((_, i) => ( <i key={`bg-${i}`}
+            background: `radial-gradient(620px circle at ${lightPos.x}% ${lightPos.y}%, rgba(201, 100, 66, 0.24), transparent 68%)`, }} /> <div className="pointer-events-none absolute -top-28 -right-20 h-[480px] w-[480px] rounded-full bg-primary/25 blur-[110px]" /> <div className="pointer-events-none absolute top-1/4 -left-24 h-[380px] w-[380px] rounded-full bg-amber-500/10 blur-[95px]" /> {/* 2. AGRANDISSEMENT FLOUTÉ LATÉRAL (Jeu d'optique et de lumière en arrière-plan) */} <div className="pointer-events-none absolute -right-24 -top-12 h-[92%] w-[540px] filter blur-[6px] dawjang-runner-echo"> <KineticHatchedRunnerArtwork className="w-full h-full text-primary" /> </div> {/* 3. LE COUREUR HACHURÉ PRINCIPAL EN FONDU VERTICAL (.dawjang-art-mask) */} <div className="pointer-events-none absolute inset-0 flex justify-center items-start pt-4 dawjang-art-mask"> <div className="dawjang-runner-float h-[88%] flex justify-center"> <KineticHatchedRunnerArtwork className="h-full w-auto text-[#FAF8F5] opacity-[0.42] drop-shadow-[0_18px_40px_rgba(201,100,66,0.28)]" /> </div> </div> {/* Badge supérieur discret en haut du monolithe */} <div className="relative z-10 mb-auto flex items-center justify-between"> <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md px-3.5 py-1.5 font-mono text-[11px] font-medium text-white/85"> <span className="h-2 w-2 rounded-full bg-primary animate-pulse" /> Studio DawJang • L1 à Doctorat </span> {/* Sélecteur discret pour tester les 3 cartes de progression */} <div className="flex items-center gap-1.5"> {SHOWCASE_PROGRESS_ITEMS.map((_, idx) => ( <button key={idx} type="button" onClick={() => setActiveCardIdx(idx)} aria-label={`Aperçu ${idx + 1}`} className={cn( "h-1.5 rounded-full transition-[width,background-color] duration-300", activeCardIdx === idx ? "w-6 bg-primary" : "w-1.5 bg-white/25 hover:bg-white/50" )} /> ))} </div> </div> {/* 4. SECTION DES MESSAGES ÉDITORIAUX (Inspirée de la disposition de référence) */} <div className="relative z-10 space-y-3 max-w-[560px]"> <h2 className="font-serif text-[38px] xl:text-[50px] font-normal leading-[1.06] tracking-[-0.01em] text-white"> Chaque réussite commence par un{" "} <em className="font-daw-scribble text-primary not-italic"> objectif </em> . </h2> <p className="text-[15.5px] text-white/80 max-w-[450px] leading-relaxed"> Du premier cours importé jusqu'au jour de l'examen, objectif par objectif, sans jamais perdre le fil. </p> </div> {/* 5. CARTE BLANCHE DE PROGRESSION À 16 SEGMENTS ANIMÉS */} <div key={currentShowcase.title} onClick={() => setActiveCardIdx( (prev) => (prev + 1) % SHOWCASE_PROGRESS_ITEMS.length ) } title="Cliquez pour faire défiler vos modules" className="relative z-10 max-w-[430px] mt-2 rounded-[18px] bg-background text-[#141413] p-[18px_20px] shadow-[0_20px_48px_-12px_rgba(0,0,0,0.45)] border border-white/20 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5" > {/* En-tête de la carte : Catégorie + Pastille de statut */} <div className="flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E5D59]"> <span>{currentShowcase.category}</span> <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F6E7C8] px-2.5 py-0.5 text-[11.5px] font-semibold normal-case tracking-normal text-[#8A5A00]"> <span className="h-1.5 w-1.5 rounded-full bg-[#8A5A00]" /> {currentShowcase.status} </span> </div> {/* Titre du cours/module en Serif */} <strong className="block font-serif text-[22px] font-normal leading-[1.2] text-[#141413] my-2"> {currentShowcase.title} </strong> {/* Jauge de 16 bâtonnets groupés en 4 paliers (espacements aux 5e, 10e et 14e bâtonnets) */} <div className="relative flex gap-[2.5px] mt-3"> {Array.from({ length: 16 }).map((_, i) => ( <i key={`bg-${i}`}
                 className={cn(
                   "flex-1 h-[18px] rounded-[3px] bg-secondary",
                   (i === 4 || i === 9 || i === 13) && "ml-1.5"

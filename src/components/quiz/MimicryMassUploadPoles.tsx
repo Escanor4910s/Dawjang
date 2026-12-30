@@ -68,7 +68,7 @@ export const CollisionFreeQcmHeader: React.FC<{
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 ${
+                className={`relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-center gap-2 ${
                   isActive
                     ? "bg-card text-foreground shadow-sm border border-border/60"
                     : "text-muted-foreground hover:text-foreground"
@@ -167,9 +167,11 @@ export const DualMassUploadMimicryStudio: React.FC<{
             {/* Cadre d'upload de masse Pôle A (identique au Pôle B) */}
             <div
               onClick={() => poleAInputRef.current?.click()}
-              className="group rounded-2xl border-2 border-dashed border-border hover:border-primary/60 bg-card hover:bg-primary/5 p-5 text-center cursor-pointer transition-all space-y-2"
+              className="group rounded-2xl border-2 border-dashed border-border hover:border-primary/60 bg-card hover:bg-primary/5 p-5 text-center cursor-pointer transition-colors space-y-2"
             >
               <input
+                id="mimicry-pole-a-upload"
+                name="poleAFiles"
                 ref={poleAInputRef}
                 type="file"
                 multiple
@@ -208,7 +210,7 @@ export const DualMassUploadMimicryStudio: React.FC<{
                 {poleACourses.map((course) => (
                   <span
                     key={course.id}
-                    className="inline-flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-xl bg-card border border-border text-xs font-semibold text-foreground shadow-sm group hover:border-primary/40 transition-all"
+                    className="inline-flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-xl bg-card border border-border text-xs font-semibold text-foreground shadow-sm group hover:border-primary/40 transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                   >
                     <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
                     <span className="truncate max-w-[190px]">{course.name}</span>
@@ -259,9 +261,11 @@ export const DualMassUploadMimicryStudio: React.FC<{
             {/* Cadre d'upload de masse Pôle B */}
             <div
               onClick={() => poleBInputRef.current?.click()}
-              className="group rounded-2xl border-2 border-dashed border-primary/35 hover:border-primary bg-card hover:bg-primary/5 p-5 text-center cursor-pointer transition-all space-y-2"
+              className="group rounded-2xl border-2 border-dashed border-primary/35 hover:border-primary bg-card hover:bg-primary/5 p-5 text-center cursor-pointer transition-colors space-y-2"
             >
               <input
+                id="mimicry-pole-b-upload"
+                name="poleBFiles"
                 ref={poleBInputRef}
                 type="file"
                 multiple

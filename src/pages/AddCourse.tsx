@@ -637,7 +637,7 @@ export const AddCourse = () => {
                     {batchCourseFiles.length === 0 ? (
                       <label
                         htmlFor="batch-courses-qcm"
-                        className="block border-2 border-dashed border-primary/30 rounded-lg p-4 text-center hover:bg-primary/5 transition-all cursor-pointer"
+                        className="block border-2 border-dashed border-primary/30 rounded-lg p-4 text-center hover:bg-primary/5 transition-colors cursor-pointer"
                       >
                         <Upload className="h-7 w-7 text-primary mx-auto mb-1.5" />
                         <p className="text-xs sm:text-sm font-medium text-foreground">
@@ -711,7 +711,7 @@ export const AddCourse = () => {
                     {batchExamFiles.length === 0 ? (
                       <label
                         htmlFor="batch-exams-qcm"
-                        className="block border-2 border-dashed border-amber-500/30 rounded-lg p-4 text-center hover:bg-amber-500/5 transition-all cursor-pointer"
+                        className="block border-2 border-dashed border-amber-500/30 rounded-lg p-4 text-center hover:bg-amber-500/5 transition-colors cursor-pointer"
                       >
                         <FolderPlus className="h-7 w-7 text-amber-500 mx-auto mb-1.5" />
                         <p className="text-xs sm:text-sm font-medium text-foreground">
@@ -745,7 +745,7 @@ export const AddCourse = () => {
                   <div className="rounded-xl border bg-muted/30 p-4 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <Label className="text-sm font-bold text-foreground">
+                        <Label htmlFor="addcourse-mimicry-count" className="text-sm font-bold text-foreground">
                           Nombre de QCM & Format de l'épreuve
                         </Label>
                         <p className="text-xs text-muted-foreground">
@@ -755,7 +755,7 @@ export const AddCourse = () => {
 
                       <div className="flex items-center gap-2 shrink-0">
                         <Select value={questionCount} onValueChange={setQuestionCount}>
-                          <SelectTrigger className="w-44">
+                          <SelectTrigger id="addcourse-mimicry-count" className="w-44">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -814,7 +814,7 @@ export const AddCourse = () => {
                                 key={t.id}
                                 type="button"
                                 onClick={() => toggleCloneType(t.id)}
-                                className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-left transition-all ${
+                                className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                                   active
                                     ? "border-primary bg-primary/10 shadow-sm"
                                     : "border-border bg-background hover:border-primary/40"
@@ -865,7 +865,7 @@ export const AddCourse = () => {
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="file-upload">Document de cours</Label>
-                        <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-4 sm:p-6 text-center hover:border-primary/50 transition-all cursor-pointer bg-muted/10">
+                        <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-4 sm:p-6 text-center hover:border-primary/50 transition-colors cursor-pointer bg-muted/10">
                           <input
                             id="file-upload"
                             type="file"
@@ -900,10 +900,11 @@ export const AddCourse = () => {
 
                   {sourceMode === "existing" && (
                     <div className="space-y-2">
-                      <Label>Sélectionner un cours dans la bibliothèque locale</Label>
+                      <Label htmlFor="addcourse-local-course">Sélectionner un cours dans la bibliothèque locale</Label>
                       <Popover open={coursePopoverOpen} onOpenChange={setCoursePopoverOpen}>
                         <PopoverTrigger asChild>
                           <Button
+                            id="addcourse-local-course"
                             variant="outline"
                             className="w-full justify-between h-11 border-foreground/30 text-foreground"
                           >
@@ -991,7 +992,7 @@ export const AddCourse = () => {
 
                   {/* Paramètres manuels pour les modes classiques */}
                   <div className="space-y-3">
-                    <Label className="text-base font-semibold">Niveau de difficulté</Label>
+                    <p className="text-base font-semibold leading-none">Niveau de difficulté</p>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       {[
                         {
@@ -1017,7 +1018,7 @@ export const AddCourse = () => {
                           key={d.val}
                           type="button"
                           onClick={() => setDifficultyLevel(d.val)}
-                          className={`p-3 sm:p-4 rounded-xl border-2 transition-all text-left ${
+                          className={`p-3 sm:p-4 rounded-xl border-2 transition-[color,background-color,border-color,box-shadow,transform,opacity] text-left ${
                             difficultyLevel === d.val
                               ? "border-primary bg-primary/10 shadow-md"
                               : "border-muted hover:border-muted-foreground/30"
@@ -1035,9 +1036,9 @@ export const AddCourse = () => {
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="space-y-2">
-                      <Label>Type de QCM</Label>
+                      <Label htmlFor="addcourse-qtype">Type de QCM</Label>
                       <Select value={questionType} onValueChange={setQuestionType}>
-                        <SelectTrigger>
+                        <SelectTrigger id="addcourse-qtype">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1052,9 +1053,9 @@ export const AddCourse = () => {
                     </div>
 
                     <div className="space-y-2">
-                      <Label>Nombre de questions</Label>
+                      <Label htmlFor="addcourse-qcount">Nombre de questions</Label>
                       <Select value={questionCount} onValueChange={setQuestionCount}>
-                        <SelectTrigger>
+                        <SelectTrigger id="addcourse-qcount">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1071,9 +1072,9 @@ export const AddCourse = () => {
                     </div>
 
                     <div className="space-y-2">
-                      <Label>Modèle d'IA</Label>
+                      <Label htmlFor="addcourse-aimodel">Modèle d'IA</Label>
                       <Select value={aiModel} onValueChange={setAiModel}>
-                        <SelectTrigger>
+                        <SelectTrigger id="addcourse-aimodel">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>

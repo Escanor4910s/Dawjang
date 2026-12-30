@@ -1,44 +1,44 @@
 // src/components/mascot/DawJangDragonRive.tsx
-// Façade rétrocompatible zéro-WASM déléguant directement à DawJangDragonPuppet
-// (moteur marionnette corps entier 100 % open-source : 0 filigrane Rive, 0 chargement .riv).
+// Façade fine rétrocompatible déléguant directement à DragonDotLottie (100 % gratuit, MIT, zéro Rive/GSAP).
 
 import React from "react";
+import { DragonDotLottie } from "@/gamification/mascot/DragonDotLottie";
 import {
-  DEFAULT_DRAGON_RIV_SRC,
-  resetRiveAssetVerificationCache,
-} from "@/contexts/DragonRiveContext";
-import {
-  DawJangDragonPuppet,
-  DRAGON_STATIC_HERO_SRC,
-} from "@/components/mascot/DawJangDragonPuppet";
+  DRAGON_DOTLOTTIE_SRC,
+  MOOD_TO_SM_INDEX,
+  getStagePosterSrc,
+  normalizeMoodToDotLottie,
+} from "@/gamification/mascot/dotLottieManifest";
 import type {
   DragonMood,
   DragonProp,
   DragonStageNumber,
 } from "@/lib/dragonEventBus";
 
-export { DEFAULT_DRAGON_RIV_SRC, DRAGON_STATIC_HERO_SRC };
+/** Conservé pour rétrocompatibilité stricte des appels existants. */
+export const DEFAULT_DRAGON_RIV_SRC = DRAGON_DOTLOTTIE_SRC;
+export const DRAGON_STATIC_HERO_SRC = getStagePosterSrc(1);
 
 export function resetRiveBinaryCache(): void {
-  resetRiveAssetVerificationCache();
+  // No-op : le runtime dotLottie gère nativement le cache de dawjang-dragon.lottie.
 }
 
 /** Correspondance numérique couvrant les 11 stances + 3 alias rétrocompatibles (14 clés) */
 export const DRAGON_MOOD_INDEX: Record<DragonMood, number> = {
-  idle: 0,
-  greeting: 7,
-  focus: 1,
-  forging: 1,
-  celebrate: 2,
-  proudCoach: 2,
-  encourage: 3,
-  wrongWince: 3,
-  skeptical: 3,
-  streak: 4,
-  streakFire: 4,
-  resting: 5,
-  levelUp: 6,
-  trumpetFanfare: 6,
+  idle: MOOD_TO_SM_INDEX.idle,
+  greeting: MOOD_TO_SM_INDEX.greeting,
+  focus: MOOD_TO_SM_INDEX.focus,
+  forging: MOOD_TO_SM_INDEX.forging,
+  celebrate: MOOD_TO_SM_INDEX.celebrate,
+  proudCoach: MOOD_TO_SM_INDEX.proud,
+  encourage: MOOD_TO_SM_INDEX.wrong,
+  wrongWince: MOOD_TO_SM_INDEX.wrong,
+  skeptical: MOOD_TO_SM_INDEX.skeptical,
+  streak: MOOD_TO_SM_INDEX.streak,
+  streakFire: MOOD_TO_SM_INDEX.streak,
+  resting: MOOD_TO_SM_INDEX.resting,
+  levelUp: MOOD_TO_SM_INDEX.levelUp,
+  trumpetFanfare: MOOD_TO_SM_INDEX.celebrate,
 };
 
 export interface DawJangDragonRiveProps {
@@ -54,6 +54,7 @@ export interface DawJangDragonRiveProps {
   lookY?: number;
   accentHex?: string;
   src?: string;
+  renderMode?: "full" | "micro";
   interactive?: boolean;
   locked?: boolean;
   compact?: boolean;
@@ -66,38 +67,34 @@ export const DawJangDragonRive: React.FC<DawJangDragonRiveProps> = ({
   stage,
   ascension = 0,
   mood,
-  prop = "none",
   isSpeaking = false,
-  triggerType,
   burstNonce = 0,
-  lookX = 0,
-  lookY = 0,
-  accentHex,
+  src,
+  renderMode,
   interactive = false,
   locked = false,
   compact = false,
   className,
   onTap,
-  onRuntimeChange,
 }) => {
+  const effectiveSrc =
+    src && src.endsWith(".lottie") ? src : DRAGON_DOTLOTTIE_SRC;
+  const effectiveRenderMode = renderMode ?? (compact ? "micro" : "full");
+
   return (
-    <DawJangDragonPuppet
+    <DragonDotLottie
       stage={stage}
       ascension={ascension}
-      mood={mood}
-      prop={prop}
+      mood={normalizeMoodToDotLottie(mood)}
       isSpeaking={isSpeaking}
-      triggerType={triggerType}
       burstNonce={burstNonce}
-      lookX={lookX}
-      lookY={lookY}
-      accentHex={accentHex}
+      src={effectiveSrc}
+      renderMode={effectiveRenderMode}
       interactive={interactive}
       locked={locked}
-      compact={compact}
+      fallbackPosterSrc={getStagePosterSrc(stage)}
       className={className}
       onTap={onTap}
-      onRuntimeChange={onRuntimeChange}
     />
   );
 };

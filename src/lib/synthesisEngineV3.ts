@@ -98,6 +98,29 @@ export function computeSectionQuotas(config: SynthesisConfig): {
  * Génère le System Prompt dynamique et verrouillé pour le modèle LLM
  * en prenant en compte 100 % des paramètres définis par l'utilisateur.
  */
+function buildPerObjectiveScopeInstructions(objectives: string[]): string {
+  if (!objectives || objectives.length === 0) return '';
+  const rules = objectives.map((raw, idx) => {
+    const clean = raw
+      .replace(/^(?:objectif\s*\d+\s*[:.\-–—]\s*|\d+\s*[.)\-–—]\s*)/i, '')
+      .trim();
+    const norm = clean
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const isPureDefinition =
+      /^(?:definir|definition|donner\s+la\s+definition|preciser\s+la\s+definition)\b/.test(norm) &&
+      !/\b(interet|epidemiolog|physiopatholog|mecanisme|clinique|signes?|paraclinique|diagnostic|etiolog|pronostic|complications?|traitement|prise\s+en\s+charge)\b/.test(
+        norm
+      );
+    if (isPureDefinition) {
+      return `  - **Cloisonnement strict Objectif ${idx + 1} (« ${clean} »)** : rédige EXCLUSIVEMENT la définition médicale officielle du cours (et ses seuils chiffrés définitionnels s'ils en font partie) en un paragraphe fluide de 2 à 4 phrases complètes. INTERDICTION FORMELLE d'y ajouter l'intérêt, l'épidémiologie, la physiopathologie, le diagnostic, le pronostic ou le traitement.`;
+    }
+    return `  - **Cloisonnement strict Objectif ${idx + 1} (« ${clean} »)** : réponds EXCLUSIVEMENT au périmètre exact de cet intitulé sans empiéter sur les autres objectifs ni ajouter de préambule hors-sujet (intérêt général, historique).`;
+  });
+  return `\n### ÉTANCHÉITÉ TAXONOMIQUE ENTRE OBJECTIFS (ZÉRO HORS-SUJET) :\n${rules.join('\n')}`;
+}
+
 export function buildDynamicSynthesisPrompt(config: SynthesisConfig): string {
   const quotas = computeSectionQuotas(config);
 
@@ -120,7 +143,8 @@ export function buildDynamicSynthesisPrompt(config: SynthesisConfig): string {
 - Le résumé DOIT être organisé EXCLUSIVEMENT autour des objectifs pédagogiques fournis (ou extraits du cours si la liste est vide).
 - Chaque objectif constitue une grande section obligatoire titrée exactement : \`## Objectif N : [Intitulé exact de l'objectif]\`.
 - Traite chaque objectif dans son ordre exact d'apparition, sans en fusionner ni en omettre aucun.
-- Sous chaque objectif, développe méthodiquement toutes les notions, mécanismes, classifications, critères diagnostiques et conduites à tenir présents dans le cours.`,
+- CLOISONNEMENT STRICT PAR OBJECTIF : sous chaque objectif, traite UNIQUEMENT ce que demande son verbe et son intitulé exact. Si un objectif demande de « Définir X », donne exclusivement la définition officielle et ses seuils définitionnels — n'y ajoute JAMAIS l'intérêt, l'épidémiologie, la physiopathologie, le diagnostic, le pronostic ou le traitement.
+- RÉDACTION MAGISTRALE EN PHRASES COMPLÈTES : rédige comme un Professeur Titulaire (style Collèges / AMBOSS). Commence chaque objectif par un paragraphe fluide de 2 à 4 phrases complètes, suivi (lorsqu'une liste est pertinente) de points rédigés en phrases complètes ou de tableaux comparatifs Markdown. N'écris jamais de mots isolés hachés à la ligne ni de marqueurs « Page N » ou « --- ».`,
 
     harvard_method: `
 ### DOCTRINE 2 : MÉTHODE DE HARVARD (4 PILIERS ANALYTIQUES & ILLNESS SCRIPTS)
@@ -154,10 +178,10 @@ ${config.objectives
   .map(
     (obj, idx) =>
       `${idx + 1}. **Objectif ${idx + 1}** : "${obj}"${
-        !quotas.isUnlimited ? ` *(Cible : ~${quotas.wordsPerSection} mots)*` : ` *(Couverture 100 % exhaustive)*`
+        !quotas.isUnlimited ? ` *(Cible : ~${quotas.wordsPerSection} mots)*` : ` *(Couverture 100 % fidèle au périmètre de l'objectif)*`
       }`
   )
-  .join('\n')}`
+  .join('\n')}${buildPerObjectiveScopeInstructions(config.objectives)}`
       : `### EXTRACTION AUTOMATIQUE DES SECTIONS DU COURS :
 Aucun objectif séparé n'ayant été fourni, identifie toutes les parties du cours du début jusqu'à la dernière page (${quotas.sectionCount} grandes sections minimum) et traite-les intégralement.`;
 
@@ -188,17 +212,17 @@ Aucun objectif séparé n'ayant été fourni, identifie toutes les parties du co
 
   const connectorsRule =
     config.useLogicalConnectors !== false
-      ? `- **SYNTAXE TÉLÉGRAPHIQUE & OPÉRATEURS LOGIQUES (ACTIVÉS)** : Utilise les opérateurs logiques médicaux pour condenser les chaînes causales : \`→\` (entraîne / implique), \`↑\` (augmentation), \`↓\` (diminution), \`±\` (inconstant), \`≠\` (différent de).`
+      ? `- **PROSE MÉDICALE FLUIDE & CONNECTEURS LOGIQUES (ACTIVÉS)** : Rédige toujours des phrases grammaticalement complètes et fluides (zéro mots hachés à la ligne) ; tu peux utiliser \`→\`, \`↑\`, \`↓\`, \`±\` à l'intérieur des tableaux ou séquences causales sans jamais sacrifier la lisibilité des phrases.`
       : `- **RÉDACTION COMPLÈTE SANS ABRÉVIATIONS FLÉCHÉES (ACTIVÉE)** : Rédige les liens de causalité en toutes lettres avec des phrases complètes sans utiliser de flèches télégraphiques.`;
 
   const strictFilterRule =
     config.strictObjectivesFilter !== false
-      ? `- **PURGE STRICTE DU BRUIT ET DES HORS-SUJETS (ACTIVÉE)** : Élimine impérativement les métadonnées administratives (noms des professeurs, faculté, dates, numéros de diapositives, objectifs recopiés en préambule, anecdotes historiques non évaluables).`
+      ? `- **PURGE STRICTE DU BRUIT ET DES HORS-SUJETS (ACTIVÉE)** : Élimine impérativement les métadonnées administratives (noms des professeurs, faculté, dates, mentions « Page X » ou « Diapositive X », lignes de séparation « --- », objectifs recopiés en préambule, intérêt général ou anecdotes historiques non demandés par un objectif).`
       : `- **CONTEXTUALISATION ÉLARGIE (ACTIVÉE)** : Conserve les éléments de contexte historique, épidémiologique général et les rappels introductifs du cours.`;
 
   const clinicalPearlsRule =
     config.includeClinicalPearls !== false
-      ? `- **FOCUS CONCOURS, PIÈGES QCM & RED FLAGS (ACTIVÉ)** : À la fin de chaque grande section ou objectif, inclus un sous-bloc synthétique **\`> ⚠️ Pièges d'examen & Réflexes cliniques\`** mettant en évidence les confusions classiques aux QCM et les signes de gravité immédiate.`
+      ? `- **FOCUS CONCOURS & PIÈGES QCM PERTINENTS (ACTIVÉ)** : Uniquement sur les objectifs cliniques, paracliniques, diagnostiques ou thérapeutiques comportant un vrai piège dans le cours (JAMAIS sur un objectif pur de définition « Définir... »), tu peux conclure par une brève note **\`> ⚠️ Point de vigilance : ...\`** en une phrase complète.`
       : `- **EXPOSÉ FACTUEL DIRECT (ACTIVÉ)** : Ne rajoute pas d'encadrés supplémentaires de pièges QCM en fin de section ; reste strictement sur le déroulé factuel du cours.`;
 
   const customRule =
@@ -281,8 +305,13 @@ export function postProcessSynthesisOutput(
     .replace(/\n?```\s*$/i, '')
     // Suppression des phrases méta d'introduction IA
     .replace(/^(Voici|Bien sûr|Absolument|En tant que).*?\n+/i, '')
+    // Suppression des marqueurs de pages/diapositives parasites et séparateurs ---
+    .replace(/(?:^|\n)\s*-{2,}\s*(?:page|diapositive|diapo|slide)s?\s*\d+(?:\s*(?:\/|sur|-)\s*\d+)?\s*-{2,}\s*(?=\n|$)/gi, '\n\n')
+    .replace(/^\s*#{1,6}\s*(?:page|diapositive|diapo|slide)s?\s*\d+\s*$/gim, '')
+    .replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, '')
     // Normalisation des séparateurs === Objectif X === en ## Objectif X
     .replace(/^===\s*(.+?)\s*===$/gm, '## $1')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   const words = cleaned.split(/\s+/).filter(Boolean);

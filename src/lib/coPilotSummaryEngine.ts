@@ -4,6 +4,13 @@ import { callGeminiAcademicEngine } from "@/lib/syncEngine";
 // Objectif : ~350 à 450 mots au total (2 à 3 pages PDF) • Budget strict par objectif • Adaptatif toutes matières
 
 import { getAdaptiveConfrontationRows } from "@/lib/disciplineProfileEngine";
+import {
+  PROFESSOR_EDITORIAL_PROSE_DOCTRINE,
+  buildObjectiveCompartmentalizationMatrix,
+  classifyObjectiveScope,
+  repairInlineAsterisksOnLine,
+  stripSlideAndPageMarkers,
+} from "@/lib/summaryScopeAndSanitizer";
 
 export interface CourseObjectiveSuggestion {
   objectiveNumber: number;
@@ -36,7 +43,7 @@ export interface MasterSummaryResult {
 export function sanitizeAndFormatForDawJang(markdown: string): string {
   if (!markdown) return "";
 
-  let text = markdown
+  let text = stripSlideAndPageMarkers(markdown)
     // 0. PURGE CIBLÉE DES PRÉAMBULES REDONDANTS (sans jamais supprimer les blockquotes `>` de Partie III / IV ni PARTIE I)
     .replace(/<blockquote\b[^>]*>[\s\S]*?(?:Synth[eèé]se\s*M[eèé]dicale\s*Ultra-Condens|Sommaire\s*Ex[eèé]cutif|Moins de)[\s\S]*?<\/blockquote>/gi, "")
     .replace(/<h[1-3]\b[^>]*>[\s\S]*?(?:Synth[eèé]se\s*&?\s*Cadre|Sommaire\s*Ex[eèé]cutif)[\s\S]*?<\/h[1-3]>/gi, "")
@@ -111,6 +118,14 @@ export function sanitizeAndFormatForDawJang(markdown: string): string {
 
   // H. Normalisation stricte des tableaux Markdown pour l'export PDF (avec réparation des cellules multi-lignes et préservation du **gras**)
   text = normalizeMarkdownTables(text);
+
+  // I. Suppression des lignes de tirets horizontales "---" ("tirets surmontés de tirets") et réparation des astérisques orphelins sans casser le gras valide
+  text = text
+    .split("\n")
+    .filter((line) => !/^\s*(?:-{3,}|\*{3,}|_{3,}|—{2,}|–{2,})\s*$/.test(line))
+    .map((line) => (/^\s*\|\s*[:\-| ]+\|\s*$/.test(line) ? line : repairInlineAsterisksOnLine(line)))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
 
   return text.trim();
 }
@@ -409,34 +424,25 @@ export function deduplicateAndCleanSections(rawSections: FinalSectionOutput[]): 
  * 3. PROMPT DE COMPRESSION ULTRA-HAUTE DENSITÉ (MAX 450 MOTS / 2-3 PAGES PDF)
  * ============================================================================
  */
-export const ULTRA_COMPRESSED_SONNET_PROMPT = `Tu es un Rédacteur Synthétique Médical Universitaire multi-spécialités des Éditions DawJang Press.
-Ta mission : produire une MONOGRAPHIE DE SYNTHÈSE HAUTE PRÉCISION (format "High-Yield Pédagogique"), 100 % adaptée à la discipline réelle du cours fourni, parfaitement équilibrée entre concision chirurgicale et clarté logique.
-BUDGET GLOBAL : 550 à 750 mots AU TOTAL pour l'ensemble du cours (soit environ 80 à 120 mots par objectif).
-RÈGLE D'OR : Moins de mots que le diaporama original, mais avec toute la logique clinique, anatomo-radiologique, biologique ou thérapeutique propre à la matière pour que l'étudiant comprenne et retienne la marche à suivre.
+export const ULTRA_COMPRESSED_SONNET_PROMPT = `Tu es un Professeur Titulaire de Médecine et Directeur Éditorial des Éditions DawJang Press.
+Ta mission : rédiger une SYNTHÈSE ACADÉMIQUE HAUTE PRÉCISION 100 % adaptée à la discipline réelle du cours fourni, alliant rigueur docimologique, cloisonnement strict par objectif et rédaction fluide en phrases complètes.
 
-LOIS PÉDAGOGIQUES ET RÉDACTIONNELLES ADAPTATIVES :
-1. CALIBRAGE STRICT : 80 à 120 mots par objectif. Ni trop sec, ni encyclopédique : juste l'explication logique et les repères clés authentiquement présents dans le cours.
-2. DÉMARCHE LOGIQUE D'ANALYSE ET D'INTERPRÉTATION ADAPTÉE À LA MATIÈRE DU COURS :
-   - Adapte IMPÉRATIVEMENT ta grille de lecture à la discipline réelle du support (sans jamais plaquer les critères d'une autre matière) :
-     * Si le cours relève de la Traumatologie / Orthopédie / Chirurgie : structure mécanisme lésionnel (haute/basse énergie, choc direct/indirect), bilan vasculo-nerveux et cutané (ouverture Gustilo), lecture radiographique & classifications de référence (Garden, Schatzker, Neer, Salter-Harris, Pauwels, etc. si présentes dans le cours), urgence et choix orthopédique vs chirurgical, complications précoces et tardives (loge, pseudarthrose, nécrose, raideur).
-     * Si le cours relève d'une spécialité Médicale d'organe (Cardiologie, Pneumologie, Neurologie, Néphrologie, Hépato-Gastro, Endocrinologie, Infectiologie, Rhumatologie, Pédiatrie, Gynécologie...) : structure signes positifs et seuils de gravité, examens paracliniques clés (ECG, imagerie, endoscopie, sérologies, bilans biologiques du cours), scores et diagnostics différentiels, conduite à tenir d'urgence et de fond.
-     * Si et SEULEMENT SI le cours porte sur un bilan biologique ou hématologique : développe l'interprétation méthodique des paramètres et seuils fournis par ce cours.
-3. DÉMARCHE DIAGNOSTIQUE ÉTIOLOGIQUE & DIFFÉRENTIELLE :
-   - Structure un arbre décisionnel clair reliant les tableaux cliniques du cours aux examens de 1re intention, aux étiologies maîtresses et aux diagnostics différentiels.
-4. DÉFINITION, SCORES & EXCEPTIONS :
-   - Définition officielle en 1-2 phrases avec seuils chiffrés, stades ou pièges diagnostiques précisés dans le support.
-5. TRIADES, SIGNES CLÉS & URGENCES :
-   - Indique les signes cardinaux, complications vitales ou fonctionnelles et éléments pronostiques nettement mis en relief.
-6. ÉLÉMENTS À ÉVITER & TRAITEMENTS :
-   - Précise les molécules, gestes, immobilisations, indications opératoires, posologies/durées et contre-indications formelles du cours.
-7. ZÉRO INTRO / ZÉRO CONCLUSION / ZÉRO SOMMAIRE / ZÉRO ROBOTIQUE :
-   - N'écris jamais "Voici la rédaction...", "Cette pathologie est définie comme...", "Ce cours aborde...".
-   - Attaque directement le contenu sous le titre ## Objectif X.
-   - STRICTEMENT INTERDIT : Ne génère JAMAIS de sommaire introductif, de cartouche de synthèse préalable, de citation blockquote listant les objectifs (ex: jamais de "> Synthèse Médicale Ultra-Condensée..."), ni de liste numérotée des objectifs en tête de document. Le document commence directement et exclusivement à l'Objectif 1 !
-8. FORMATAGE STRICT SÉCURISÉ POUR LE PDF :
-   - N'utilise JAMAIS les symboles bruts "<" ou ">" non sécurisés : écris toujours "inférieur à", "supérieur à", "≤" ou "≥".
-   - Ne laisse aucun astérisque orphelin "**" en fin de ligne (ferme toujours les balises Markdown proprement).
-   - Tableaux Markdown propres encadrés de lignes vides.`;
+${PROFESSOR_EDITORIAL_PROSE_DOCTRINE}
+
+LOIS PÉDAGOGIQUES ET RÉDACTIONNELLES INVIOLABLES :
+1. ÉTANCHÉITÉ ABSOLUE ENTRE OBJECTIFS :
+   - Chaque section "Objectif N" traite EXCLUSIVEMENT ce que demande son intitulé.
+   - Si un objectif demande de « Définir X » (sans mentionner d'autres volets dans son titre), rédige UNIQUEMENT la définition médicale officielle du cours et ses seuils définitionnels en un paragraphe fluide de 2 à 4 phrases complètes. N'y ajoute JAMAIS l'intérêt, l'épidémiologie, la physiopathologie, les signes cliniques, le diagnostic, le pronostic ou le traitement !
+2. ADAPTATION STRICTE À LA DISCIPLINE DU SUPPORT :
+   - N'importe jamais de critères, bilans ou formules appartenant à une autre spécialité médicale que celle du cours.
+3. PRÉCISION FACTUELLE INTÉGRALE DANS LE PÉRIMÈTRE DE CHAQUE OBJECTIF :
+   - Préserve fidèlement les seuils chiffrés, classifications, critères diagnostiques, posologies et contre-indications relevant de l'objectif traité, mis en relief en **gras**.
+4. ZÉRO INTRO / ZÉRO SOMMAIRE / ZÉRO BRUIT :
+   - N'écris jamais "Voici la rédaction...", "Ce cours aborde...", "Page X", "Diapositive X", ni de séparateur "---".
+   - Le document commence directement et exclusivement à l'Objectif 1.
+5. FORMATAGE SÉCURISÉ :
+   - Utilise "≤" ou "≥" ou "inférieur à" / "supérieur à" pour les comparaisons numériques.
+   - Ferme toujours proprement chaque paire de gras "**terme**" sans jamais laisser d'astérisque orphelin.`;
 
 /**
  * ÉTAPE 1 : GEMINI 2.5 FLASH AGIT COMME "CONSEILLER / CARTOGRAPHE"
@@ -501,20 +507,24 @@ ${courseText.slice(0, 50000)}`;
   }
 
   if (parsedSuggestions.length === 0 && predefinedObjectives && predefinedObjectives.length > 0) {
-    parsedSuggestions = predefinedObjectives.map((obj, idx) => ({
-      objectiveNumber: idx + 1,
-      objectiveTitle: obj,
-      sourceSlides: `Section ${idx + 1}`,
-      mandatoryFactsAndNumbers: [obj],
-      strictlyForbiddenToInclude: "Ne traiter que cet objectif sans déborder sur les autres.",
-      maxWordBudget: 120,
-    }));
+    parsedSuggestions = predefinedObjectives.map((obj, idx) => {
+      const scope = classifyObjectiveScope(obj, predefinedObjectives, idx);
+      return {
+        objectiveNumber: idx + 1,
+        objectiveTitle: obj,
+        sourceSlides: `Section ${idx + 1}`,
+        mandatoryFactsAndNumbers: [scope.allowedTopicsLabel],
+        strictlyForbiddenToInclude: scope.forbiddenTopicsList.join(" ; "),
+        maxWordBudget: scope.recommendedWordRange.max,
+      };
+    });
   }
 
   // Dédoublonnage absolu des suggestions
   const uniqueMap = new Map<string, CourseObjectiveSuggestion>();
   for (const item of parsedSuggestions) {
-    const rawTitle = String(item?.objectiveTitle || (item as any)?.title || "").trim();
+    const itemRec = item as unknown as Record<string, unknown>;
+    const rawTitle = String(item?.objectiveTitle || itemRec?.title || "").trim();
     const key = rawTitle
       .toLowerCase()
       .normalize("NFD")
@@ -541,15 +551,20 @@ export async function writeCondensedSummaryWithSonnet(
   suggestions: CourseObjectiveSuggestion[],
   anthropicApiKey?: string
 ): Promise<FinalSectionOutput[]> {
-  const userPrompt = `Voici le support de cours original et les suggestions directrices préparées pour les ${suggestions.length} objectifs uniques.
-Rédige chaque objectif avec la logique clinique et le format demandé (80 à 120 mots par objectif, total du cours entre 550 et 750 mots).
-Adapte strictement les critères d'analyse, d'interprétation (sémiologique, radiologique, morphologique, biologique, classifications, scores ou prise en charge) à la discipline réelle du support, étape par étape, sans jamais importer de paramètres d'une autre matière !
+  const scopeMatrix = buildObjectiveCompartmentalizationMatrix(
+    suggestions.map((s) => s.objectiveTitle)
+  );
+  const cleanedCourse = stripSlideAndPageMarkers(courseText);
+  const userPrompt = `Voici le support de cours original et les directives de périmètre pour les ${suggestions.length} objectifs uniques.
+Rédige chaque objectif en prose médicale magistrale (phrases complètes et fluides de Professeur Titulaire + points structurés complets ou tableaux Markdown), en respectant strictement son périmètre exclusif.
 
-=== PLAN DES ${suggestions.length} OBJECTIFS UNIQUES DE GEMINI 2.5 FLASH ===
+${scopeMatrix}
+
+=== PLAN DES ${suggestions.length} OBJECTIFS UNIQUES ===
 ${JSON.stringify(suggestions, null, 2)}
 
 === SUPPORT DE COURS ORIGINAL ===
-${courseText.slice(0, 50000)}
+${cleanedCourse.slice(0, 50000)}
 
 Renvoie UNIQUEMENT un objet JSON strict :
 {
@@ -557,7 +572,7 @@ Renvoie UNIQUEMENT un objet JSON strict :
     {
       "objectiveNumber": 1,
       "title": "Titre exact de l'objectif",
-      "content": "Contenu Markdown ultra-condensé télégraphique respectant le budget strict de 50-75 mots"
+      "content": "Paragraphe rédigé en phrases complètes de Professeur Titulaire + points complets ou tableau Markdown, strictement limité au périmètre de cet objectif (zéro Page X, zéro ---)"
     }
   ]
 }`;
@@ -574,10 +589,10 @@ Renvoie UNIQUEMENT un objet JSON strict :
 
   const rawSections: FinalSectionOutput[] = (
     Array.isArray(parsed?.sections) ? parsed.sections : []
-  ).map((s: any, idx: number) => ({
-    objectiveNumber: s.objectiveNumber || idx + 1,
-    title: s.title || `Objectif ${idx + 1}`,
-    content: s.content || "",
+  ).map((s: Record<string, unknown>, idx: number) => ({
+    objectiveNumber: Number(s.objectiveNumber) || idx + 1,
+    title: String(s.title || `Objectif ${idx + 1}`),
+    content: String(s.content || ""),
   }));
 
   // Filtrage chirurgical : dédoublonne l'Objectif 5 et assainit chaque section
@@ -641,7 +656,7 @@ export async function generateMasterMedicalSummary(options: {
   });
 
   const fullMarkdown = sanitizeAndFormatForDawJang(
-    bodySections.join("\n\n---\n\n")
+    bodySections.join("\n\n")
   );
 
   return {

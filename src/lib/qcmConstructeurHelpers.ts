@@ -3,13 +3,15 @@ import type {
   CourseChapterBlock,
   GroupageStatement,
   OptionLetter,
+  QcmModeV2,
   QuestionArchetype,
   QuizQuestion,
   QuizSeriesSession,
+  SubjectFamily,
   UserQuestionAnswerState,
 } from "@/types/quiz";
 import type { DocimologicalFormat, NormalizedQcmQuestion } from "@/lib/annalesMimicryEngine";
-import type { ProfessorStyleProfile } from "@/lib/dawiaQcmEngine";
+import type { ProfessorStyleProfile, ServerQuestionV2 } from "@/lib/dawiaQcmEngine";
 import type { QuizData } from "@/utils/QuizPDF";
 
 export const LETTERS: OptionLetter[] = ["A", "B", "C", "D", "E"];
@@ -33,7 +35,17 @@ export function createUuid(): string {
 }
 
 export type ConstructeurStage = "studio" | "library" | "reading" | "manual";
-export type StudioMode = "entrainement" | "concours" | "faculte";
+
+/**
+ * Mode moteur canonique = 2 modes stricts ("entrainement" | "concours").
+ * "faculte" reste accepté en type déprécié uniquement pour ne pas casser
+ * la compilation de StudioComposer.tsx avant la phase front-end.
+ */
+export type StudioMode = QcmModeV2 | "faculte";
+
+export function normalizeStudioMode(mode: StudioMode): QcmModeV2 {
+  return mode === "concours" || mode === "faculte" ? "concours" : "entrainement";
+}
 
 export interface ManualQuestionDraft {
   id: string;
@@ -67,11 +79,21 @@ export const QCM_FORMAT_CATALOG: {
 }[] = [
   { id: "election", name: "Élection", shortName: "Élection", rule: "1 seule proposition exacte sur 5" },
   { id: "censure", name: "Censure", shortName: "Censure", rule: "1 seule proposition fausse (« sauf une »)" },
-  { id: "complement_multiple", name: "Complément multiple", shortName: "QRM (1–5)", rule: "1 à 5 réponses exactes · barème EDN" },
-  { id: "groupage", name: "Groupage", shortName: "Groupage", rule: "4 assertions (1–4) · code UCAD A à E" },
+  {
+    id: "complement_multiple",
+    name: "Complément multiple",
+    shortName: "QRM (1–5)",
+    rule: "1 à 5 réponses exactes · barème par discordances",
+  },
+  { id: "groupage", name: "Groupage", shortName: "Groupage", rule: "5 assertions (1–5) · combinaisons A à E" },
   { id: "jumelage", name: "Jumelage", shortName: "Jumelage", rule: "Lien de causalité · barème A à E" },
   { id: "association", name: "Association", shortName: "Association", rule: "2 colonnes 1–5 ↔ A–E + 5 combinaisons" },
-  { id: "cas_clinique", name: "Cas cliniques", shortName: "Cas clinique", rule: "Dossier isolé ou progressif par étapes" },
+  {
+    id: "cas_clinique",
+    name: "Cas appliqués",
+    shortName: "Cas appliqué",
+    rule: "Mise en situation isolée ou progressive par étapes",
+  },
 ];
 
 export const FORMAT_TO_ARCHETYPE: Record<DocimologicalFormat, QuestionArchetype> = {
@@ -93,9 +115,11 @@ export const ARCHETYPE_TO_FORMAT: Record<QuestionArchetype, DocimologicalFormat>
   jumelage: "jumelage",
   association: "association",
   cas_clinique: "cas_clinique",
+  cas_applique: "cas_clinique",
 };
 
 export function getArchetypeLabel(archetype: QuestionArchetype): string {
+  if (archetype === "cas_applique") return "Cas appliqué";
   const found = QCM_FORMAT_CATALOG.find((f) => f.id === archetype);
   if (found) return found.name;
   if (archetype === "election_censure") return "Complément multiple";
@@ -156,18 +180,23 @@ export function extractCleanRootName(rawTitle: string): string {
   return words || "Cours";
 }
 
+/**
+ * Détection universelle de discipline/matière (zéro biais médical par défaut).
+ */
 export function detectSpecialtyLabel(title: string, content: string): string {
-  const combined = `${title} ${content.slice(0, 2500)}`.toLowerCase();
+  const combined = `${title} ${(content || "").slice(0, 3000)}`.toLowerCase();
+
+  // Disciplines médicales & biologiques
   if (/cardio|coronaire|ecg|infarctus|p[ée]ricardite|insuffisance cardiaque|hta|troponine/i.test(combined)) {
     return "Cardiologie";
   }
-  if (/an[ée]mie|h[ée]mato|ferritine|h[ée]mogramme|leuc[ée]mie|thrombop[ée]nie|biermer/i.test(combined)) {
+  if (/an[ée]mie|h[ée]mato|ferritine|h[ée]mogramme|leuc[ée]mie|thrombop[ée]nie|dr[ée]panocytose/i.test(combined)) {
     return "Hématologie";
   }
   if (/pneumo|asthme|bpco|embolie pulmonaire|pneumonie|tuberculose|dyspn[ée]e/i.test(combined)) {
     return "Pneumologie";
   }
-  if (/neuro|avc|[ée]pilepsie|m[ée]ningite|parkinson|sclerosis/i.test(combined)) {
+  if (/neuro|avc|[ée]pilepsie|m[ée]ningite|parkinson/i.test(combined)) {
     return "Neurologie";
   }
   if (/infect|paludisme|vih|antibiotique|sepsis|bact[ée]rie|virus/i.test(combined)) {
@@ -176,7 +205,7 @@ export function detectSpecialtyLabel(title: string, content: string): string {
   if (/n[ée]phro|insuffisance r[ée]nale|glom[ée]rulo|dialyse|cr[ée]atinine/i.test(combined)) {
     return "Néphrologie";
   }
-  if (/anatomie|art[èe]re|nerf|plexus|muscle|os|vert[èe]bre|p[ée]ritoine/i.test(combined)) {
+  if (/anatomie|art[èe]re|nerf|plexus|muscle|vert[èe]bre|p[ée]ritoine/i.test(combined)) {
     return "Anatomie";
   }
   if (/pharmacol|posologie|m[ée]dicament|cytochrome|demi-vie|toxicit[ée]/i.test(combined)) {
@@ -194,17 +223,47 @@ export function detectSpecialtyLabel(title: string, content: string): string {
   if (/gyn[ée]co|obst[ée]trique|grossesse|pr[ée]-[ée]clampsie|accouchement/i.test(combined)) {
     return "Gynéco-Obstétrique";
   }
-  return "Médecine";
+  if (/biochimie|biologie\s+cellulaire|g[ée]n[ée]tique|enzymologie|immunologie/i.test(combined)) {
+    return "Biologie";
+  }
+
+  // Droit, Économie, Gestion, STEM & Sciences humaines
+  if (/droit|jurisprudence|code\s+(?:civil|p[ée]nal)|constitution|contrat|responsabilit[ée]\s+civile|contentieux/i.test(combined)) {
+    return "Droit";
+  }
+  if (/macro[ée]conomie|micro[ée]conomie|inflation|pib|politique\s+mon[ée]taire|march[ée]\s+financier/i.test(combined)) {
+    return "Économie";
+  }
+  if (/comptabilit[ée]|bilan\s+comptable|tr[ée]sorerie|audit|finance|marketing|management/i.test(combined)) {
+    return "Gestion & Finance";
+  }
+  if (/algorithme|complexit[ée]|base\s+de\s+donn[ée]es|r[ée]seau|tcp|compilateur|syst[èe]me\s+d['’]exploitation|programmation/i.test(combined)) {
+    return "Informatique";
+  }
+  if (/th[ée]or[èe]me|matrice|int[ée]grale|probabilit[ée]|statistique|[ée]quation\s+diff[ée]rentielle|alg[èe]bre/i.test(combined)) {
+    return "Mathématiques";
+  }
+  if (/thermodynamique|[ée]lectromagn[ée]tisme|m[ée]canique\s+quantique|optique|cin[ée]matique/i.test(combined)) {
+    return "Physique";
+  }
+  if (/chimie\s+organique|st[ée]r[ée]ochimie|r[ée]action\s+chimique|liaison\s+covalente|oxydor[ée]duction/i.test(combined)) {
+    return "Chimie";
+  }
+  if (/histoire|historiographie|si[èe]cle|r[ée]volution|g[ée]opolitique/i.test(combined)) {
+    return "Histoire & Géopolitique";
+  }
+  if (/philosophie|sociologie|anthropologie|psychologie|[ée]pist[ée]mologie/i.test(combined)) {
+    return "Sciences humaines";
+  }
+
+  return "Cours universitaire";
 }
 
-/**
- * Formate proprement la seconde proposition d'un Jumelage sans jamais corrompre
- * les acronymes médicaux (VGM, ECG, VIH, HbS, TDM, IRM, Na+, etc.).
- */
 export function formatJumelageSecondClause(statementTwo: string): string {
   const raw = (statementTwo || "").trim();
   if (!raw) return "";
-  const startsWithAcronym = /^[A-ZÀ-Ÿ]{2,}\b|^(?:Hb|Na|Ca|Pa|Sa|Fe|Ig|Ph|pH)[A-Z0-9+-]?/.test(raw);
+  const startsWithAcronym =
+    /^[A-ZÀ-Ÿ]{2,}\b|^(?:Hb|Na|Ca|Pa|Sa|Fe|Ig|Ph|pH|PIB|UE|ONU)[A-Z0-9+-]?/.test(raw);
   const cased =
     startsWithAcronym || raw.length <= 1
       ? raw
@@ -226,21 +285,19 @@ export function getEffectivePickedLetters(ans?: UserQuestionAnswerState): Option
   return ans.picked ? [ans.picked] : [];
 }
 
-/**
- * Autorise la sélection multiple pour tout Complément multiple ET pour tout Cas clinique
- * possédant plusieurs bonnes réponses (élimine les cas cliniques multi-réponses insolubles !).
- */
 export function isMultiSelectArchetype(q: QuizQuestion): boolean {
   if (q.matchingColumns || q.groupageStatements || q.jumelageData) return false;
   if (q.archetype === "complement_multiple" || q.archetype === "election_censure") return true;
-  if (q.archetype === "cas_clinique" && q.correctLetters && q.correctLetters.length > 1) return true;
+  if (
+    (q.archetype === "cas_clinique" || q.archetype === "cas_applique") &&
+    q.correctLetters &&
+    q.correctLetters.length > 1
+  ) {
+    return true;
+  }
   return false;
 }
 
-/**
- * Source de vérité unique pour le verrouillage des tiroirs progressifs
- * (partagée entre rendu, clics, raccourcis clavier, grille et Cmd+K).
- */
 export function isLockedProgressiveStep(
   questions: QuizQuestion[],
   idx: number,
@@ -259,9 +316,6 @@ export function isLockedProgressiveStep(
   return !userAnswers?.[prevStep.id]?.validated;
 }
 
-/**
- * Récupère la vignette clinique initiale d'un dossier progressif (depuis l'étape 1 si absente de l'étape N).
- */
 export function resolveCaseInitialVignette(
   questions: QuizQuestion[],
   q: QuizQuestion
@@ -320,10 +374,6 @@ export function computeSeriesStats(series: QuizSeriesSession) {
   };
 }
 
-/**
- * Découpe un cours sans couper au milieu d'une phrase ou d'un tableau,
- * et conserve un préfixe fixe quand le cours <= 26 000 caractères (Prompt Caching 100 % efficace).
- */
 export function sliceCourseSafely(
   content: string,
   batchIndex: number,
@@ -348,12 +398,6 @@ export function sliceCourseSafely(
   return text.slice(start, end).trim();
 }
 
-/**
- * Planifie les formats d'une série en gérant proprement :
- * 1) Les poids d'annale (qu'ils soient en 0..100 OU en 0..1 décimaux, avec alias choix_multiple/complement_multiple)
- * 2) L'entrelacement équilibré entre lots (jamais toutes les associations coupées à la fin)
- * 3) Les cas cliniques progressifs regroupés en blocs contigus indivisibles de 4–5 étapes !
- */
 export function resolveScheduledDocimologicalFormats(params: {
   targetCount: number;
   mode: StudioMode;
@@ -365,9 +409,10 @@ export function resolveScheduledDocimologicalFormats(params: {
   docFormats: DocimologicalFormat[];
   archetypes: QuestionArchetype[];
 } {
-  const { targetCount, mode, selectedFormats, clinicalCaseMode, useAnnaleCalibration, professorStyle } = params;
+  const { targetCount, mode, selectedFormats, clinicalCaseMode, useAnnaleCalibration, professorStyle } =
+    params;
+  const normalizedMode = normalizeStudioMode(mode);
 
-  // 1. Calibrage sur annale avec poids réels
   if (useAnnaleCalibration && professorStyle?.formatWeights) {
     const w = professorStyle.formatWeights;
     const candidates: Array<{ fmt: DocimologicalFormat; weight: number }> = [
@@ -377,13 +422,11 @@ export function resolveScheduledDocimologicalFormats(params: {
       { fmt: "groupage", weight: Number(w.groupage || 0) },
       { fmt: "jumelage", weight: Number(w.jumelage || 0) },
       { fmt: "association", weight: Number(w.association || 0) },
-      { fmt: "cas_clinique", weight: Number(w.cas_clinique || 0) },
+      { fmt: "cas_clinique", weight: Number(w.cas_applique ?? w.cas_clinique ?? 0) },
     ];
     const rawEntries = candidates.filter((e) => Number.isFinite(e.weight) && e.weight > 0);
-
     const totalWeight = rawEntries.reduce((acc, e) => acc + e.weight, 0);
     if (totalWeight > 0) {
-      // Distribution proportionnelle exacte (Largest Remainder Method — fonctionne pour 0..100 ET 0..1 !)
       const exactQuotas = rawEntries.map((e) => {
         const raw = (e.weight / totalWeight) * targetCount;
         return { fmt: e.fmt, count: Math.floor(raw), rem: raw - Math.floor(raw) };
@@ -394,7 +437,6 @@ export function resolveScheduledDocimologicalFormats(params: {
         exactQuotas[i].count++;
       }
 
-      // Entrelacer les formats non-progressifs + garder les cas cliniques progressifs contigus
       const clinicalItem = exactQuotas.find((q) => q.fmt === "cas_clinique");
       const clinicalCount = clinicalItem ? clinicalItem.count : 0;
       const others = exactQuotas
@@ -424,7 +466,6 @@ export function resolveScheduledDocimologicalFormats(params: {
     }
   }
 
-  // 2. Sélection manuelle explicite de l'étudiant
   if (selectedFormats.length > 0) {
     const mapped = selectedFormats.map((a) => ARCHETYPE_TO_FORMAT[a]);
     const hasProgressiveCase = mapped.includes("cas_clinique") && clinicalCaseMode === "progressif";
@@ -435,7 +476,6 @@ export function resolveScheduledDocimologicalFormats(params: {
       };
     }
     if (hasProgressiveCase && targetCount >= 5) {
-      // Réserver un bloc contigu de 4 ou 5 étapes pour le dossier progressif au lieu de l'éclater
       const caseSteps = Math.min(5, Math.max(4, Math.floor(targetCount / mapped.length)));
       const nonCase = mapped.filter((f) => f !== "cas_clinique");
       const docFormats: DocimologicalFormat[] = [];
@@ -455,8 +495,7 @@ export function resolveScheduledDocimologicalFormats(params: {
     return { docFormats, archetypes: [...selectedFormats] };
   }
 
-  // 3. Automatique équilibré selon le mode
-  const isExam = mode === "concours" || mode === "faculte";
+  const isExam = normalizedMode === "concours";
   const autoPool: DocimologicalFormat[] = isExam
     ? ["election", "censure", "choix_multiple", "groupage", "jumelage", "association"]
     : ["election", "censure", "choix_multiple", "groupage", "jumelage"];
@@ -474,10 +513,6 @@ export function resolveScheduledDocimologicalFormats(params: {
   return { docFormats, archetypes };
 }
 
-/**
- * Découpe le plan de formats en lots de 8 QCM maximum en gardant chaque dossier clinique progressif
- * dans un SEUL lot indivisible (jamais coupé en deux entre le lot 1 et le lot 2 !).
- */
 export function partitionFormatsIntoBatches(
   docFormats: DocimologicalFormat[],
   maxBatchSize = 8
@@ -504,6 +539,120 @@ export function partitionFormatsIntoBatches(
   return batches;
 }
 
+/**
+ * Convertit proprement les questions validées du Moteur v2 (`ServerQuestionV2`)
+ * vers le type `QuizQuestion` consommé par le Store & l'UI (prêt pour la sidebar).
+ */
+export function mapV2QuestionsToQuizQuestions(
+  v2Questions: ServerQuestionV2[],
+  seriesId: string,
+  startIndex: number,
+  tier: CognitiveTier,
+  fallbackConcept: string,
+  chapterIndex?: number,
+  domainAdapterId?: string,
+  sourceKind?: "slide" | "page" | "section"
+): QuizQuestion[] {
+  const familyMap: Record<string, SubjectFamily> = {
+    health_sciences: "clinique",
+    law_governance: "droit_gouvernance",
+    stem_quantitative: "sciences_ingenierie",
+    economics_management: "economie_gestion",
+    humanities_social: "lettres_sciences_humaines",
+  };
+  const resolvedFamily: SubjectFamily = (domainAdapterId && familyMap[domainAdapterId]) || "universal";
+  const humanKind =
+    sourceKind === "slide" ? "Diapositive" : sourceKind === "page" ? "Page" : "Section";
+
+  return v2Questions
+    .filter((q) => Array.isArray(q.options) && q.options.length === 5 && q.correctLetters.length > 0)
+    .map((q, idx) => {
+      const archetype: QuestionArchetype =
+        q.archetype === "cas_applique" ? "cas_clinique" : q.archetype;
+
+      const groupageStatements: GroupageStatement[] | null =
+        q.groupageStatements && q.groupageStatements.length >= 4
+          ? q.groupageStatements.slice(0, 5).map((gs, gi) => ({
+              numeral: String(gi + 1) as GroupageStatement["numeral"],
+              num: gi + 1,
+              text: gs.text,
+              isTrue: gs.isTrue,
+            }))
+          : null;
+
+      const jumelageData = q.jumelageData
+        ? {
+            statementOne: q.jumelageData.statementOne,
+            connector: q.jumelageData.connector || ("PARCE QUE" as const),
+            statementTwo: q.jumelageData.statementTwo,
+          }
+        : null;
+
+      const rawLabel = (q.sourceAnchor?.unitLabel || "").trim();
+      const unitLabel =
+        rawLabel && !/^unit[ée]\s+\d+$/i.test(rawLabel)
+          ? rawLabel
+          : typeof q.sourceAnchor?.unitIndex === "number"
+          ? `${humanKind} ${q.sourceAnchor.unitIndex}`
+          : undefined;
+
+      return {
+        id: `${seriesId}_q_${startIndex + idx + 1}_${q.id.slice(0, 6)}`,
+        index: startIndex + idx + 1,
+        archetype,
+        cognitiveTier: tier,
+        stem: q.stem,
+        conceptTag: q.conceptTag || fallbackConcept,
+        matchingColumns: q.matchingColumns ?? null,
+        groupageStatements,
+        jumelageData,
+        clinicalCase: q.appliedCase
+          ? {
+              ...q.appliedCase,
+              family: resolvedFamily,
+            }
+          : null,
+        options: q.options.map((o) => ({
+          letter: o.letter,
+          text: o.text,
+          rationale: o.rationale,
+        })),
+        correctLetter: q.correctLetters[0],
+        correctLetters: [...q.correctLetters],
+        globalExplanation: q.globalExplanation,
+        sourceAnchor: q.sourceAnchor
+          ? {
+              pageOrSlide: unitLabel,
+              exactQuote: q.sourceAnchor.exactQuote,
+              segmentId: q.sourceAnchor.segmentId || q.segmentId,
+              unitIndex: q.sourceAnchor.unitIndex,
+              unitLabel,
+              atomIds: q.atomIds,
+            }
+          : null,
+        sourceRef: q.sourceRef ?? (q.sourceAnchor?.unitIndex
+          ? {
+              page: q.sourceAnchor.unitIndex,
+              quote: q.sourceAnchor.exactQuote,
+              label: unitLabel,
+            }
+          : null),
+        clinicalHint: q.pedagogicalHint ?? null,
+        pivotClues: q.pivotClues,
+        r2cUnacceptable: Boolean(q.criticalErrorFlag),
+        originFingerprint: q.fingerprint,
+        chapterIndex,
+        segmentId: q.segmentId,
+        atomIds: q.atomIds,
+        cognitiveAngle: q.cognitiveAngle,
+        rigorScore: q.rigorScore,
+      };
+    });
+}
+
+/**
+ * Mapper rétrocompatible sans options bouche-trous (rejette tout item < 5 options valides).
+ */
 export function mapNormalizedToQuizQuestions(
   validated: NormalizedQcmQuestion[],
   seriesId: string,
@@ -512,98 +661,90 @@ export function mapNormalizedToQuizQuestions(
   fallbackConcept: string,
   chapterIndex?: number
 ): QuizQuestion[] {
-  return validated.map((vq, idx) => {
-    const archetype = FORMAT_TO_ARCHETYPE[vq.format] || "election";
-    const opts = vq.options.slice(0, 5).map((o, oi) => ({
-      letter: LETTERS[oi],
-      text: o.text,
-      rationale: o.detailedWhy,
-    }));
-    while (opts.length < 5) {
-      opts.push({
-        letter: LETTERS[opts.length],
-        text: `Proposition complémentaire ${opts.length + 1}`,
-        rationale: "Distracteur complémentaire.",
-      });
-    }
+  return validated
+    .filter((vq) => Array.isArray(vq.options) && vq.options.length >= 5)
+    .map((vq, idx): QuizQuestion | null => {
+      const archetype = FORMAT_TO_ARCHETYPE[vq.format] || "election";
+      const opts = vq.options.slice(0, 5).map((o, oi) => ({
+        letter: LETTERS[oi],
+        text: o.text,
+        rationale: o.detailedWhy,
+      }));
 
-    const correctLetters: OptionLetter[] = vq.options
-      .map((o, oi) => (o.isCorrectSelection ? LETTERS[oi] : null))
-      .filter((l): l is OptionLetter => Boolean(l));
-    const effectiveCorrectLetters: OptionLetter[] =
-      correctLetters.length > 0 ? correctLetters : ["A"];
+      const correctLetters: OptionLetter[] = vq.options
+        .slice(0, 5)
+        .map((o, oi) => (o.isCorrectSelection ? LETTERS[oi] : null))
+        .filter((l): l is OptionLetter => Boolean(l));
+      if (correctLetters.length === 0) return null;
 
-    const groupageStatements: GroupageStatement[] | null =
-      vq.groupStatements && vq.groupStatements.length >= 4
-        ? vq.groupStatements.slice(0, 5).map((gs, gi) => ({
-            numeral: String(gi + 1) as GroupageStatement["numeral"],
-            num: gi + 1,
-            text: gs.text,
-            isTrue: gs.isTrue,
-          }))
+      const groupageStatements: GroupageStatement[] | null =
+        vq.groupStatements && vq.groupStatements.length >= 4
+          ? vq.groupStatements.slice(0, 5).map((gs, gi) => ({
+              numeral: String(gi + 1) as GroupageStatement["numeral"],
+              num: gi + 1,
+              text: gs.text,
+              isTrue: gs.isTrue,
+            }))
+          : null;
+
+      const jumelageData = vq.jumelageStatements
+        ? {
+            statementOne: vq.jumelageStatements.statement1,
+            connector: vq.jumelageStatements.connector || ("PARCE QUE" as const),
+            statementTwo: vq.jumelageStatements.statement2,
+          }
         : null;
 
-    const jumelageData = vq.jumelageStatements
-      ? {
-          statementOne: vq.jumelageStatements.statement1,
-          connector: vq.jumelageStatements.connector || ("PARCE QUE" as const),
-          statementTwo: vq.jumelageStatements.statement2,
-        }
-      : null;
+      const matchingColumns = vq.matchingColumns
+        ? vq.matchingColumns
+        : vq.associationPairs && vq.associationPairs.length >= 4
+        ? {
+            leftColumnTitle: "Éléments (1–5)",
+            rightColumnTitle: "Correspondances (A–E)",
+            leftItems: vq.associationPairs.map((p, pi) => ({
+              id: String(p.leftIndex || pi + 1),
+              text: p.leftText,
+            })),
+            rightItems: vq.associationPairs.map((p, pi) => ({
+              id: p.rightLetter || LETTERS[pi],
+              text: p.rightText,
+            })),
+          }
+        : null;
 
-    const matchingColumns = vq.matchingColumns
-      ? vq.matchingColumns
-      : vq.associationPairs && vq.associationPairs.length >= 4
-      ? {
-          leftColumnTitle: "Éléments cliniques (1–5)",
-          rightColumnTitle: "Correspondances (A–E)",
-          leftItems: vq.associationPairs.map((p, pi) => ({
-            id: String(p.leftIndex || pi + 1),
-            text: p.leftText,
-          })),
-          rightItems: vq.associationPairs.map((p, pi) => ({
-            id: p.rightLetter || LETTERS[pi],
-            text: p.rightText,
-          })),
-        }
-      : null;
-
-    return {
-      id: `${seriesId}_q_${startIndex + idx + 1}_${Math.random().toString(36).slice(2, 6)}`,
-      index: startIndex + idx + 1,
-      archetype,
-      cognitiveTier: tier,
-      stem: vq.stem,
-      conceptTag: vq.conceptTag || vq.subject || fallbackConcept,
-      matchingColumns,
-      groupageStatements,
-      jumelageData,
-      clinicalCase: vq.clinicalCase ?? null,
-      options: opts,
-      correctLetter: effectiveCorrectLetters[0],
-      correctLetters: effectiveCorrectLetters,
-      globalExplanation:
-        vq.globalSynthesis ||
-        vq.options.map((o) => `${o.letter} : ${o.detailedWhy || ""}`).join(" "),
-      sourceAnchor: vq.sourceAnchor ?? null,
-      clinicalHint: vq.clinicalHint ?? null,
-      pivotClues: vq.pivotClues,
-      r2cUnacceptable: Boolean(vq.r2cUnacceptable),
-      chapterIndex,
-    };
-  });
+      return {
+        id: `${seriesId}_q_${startIndex + idx + 1}_${Math.random().toString(36).slice(2, 6)}`,
+        index: startIndex + idx + 1,
+        archetype,
+        cognitiveTier: tier,
+        stem: vq.stem,
+        conceptTag: vq.conceptTag || vq.subject || fallbackConcept,
+        matchingColumns,
+        groupageStatements,
+        jumelageData,
+        clinicalCase: vq.clinicalCase ?? null,
+        options: opts,
+        correctLetter: correctLetters[0],
+        correctLetters,
+        globalExplanation:
+          vq.globalSynthesis ||
+          vq.options.map((o) => `${o.letter} : ${o.detailedWhy || ""}`).join(" "),
+        sourceAnchor: vq.sourceAnchor ?? null,
+        clinicalHint: vq.clinicalHint ?? null,
+        pivotClues: vq.pivotClues,
+        r2cUnacceptable: Boolean(vq.r2cUnacceptable),
+        chapterIndex,
+      };
+    })
+    .filter((q): q is QuizQuestion => q !== null);
 }
 
 export function buildQuizDataForPdf(series: QuizSeriesSession): QuizData {
   const seenCaseIds = new Set<string>();
   return {
     title: `${series.courseRootTitle} — ${series.displayTitle}`,
-    subject: series.courseRootTitle,
-    difficultyLabel: series.isFacultyExamPreset
-      ? "Épreuve Faculté (45 QCM / 60 min)"
-      : series.isCompetitionLevel
-      ? "Niveau Concours"
-      : "Entraînement guidé",
+    subject: series.domainLabel || series.courseRootTitle,
+    difficultyLabel: series.isCompetitionLevel ? "Niveau Concours" : "Entraînement ciblé",
     durationMin: series.examTimeLimitSec
       ? Math.round(series.examTimeLimitSec / 60)
       : Math.max(15, Math.round(series.questions.length * 1.5)),
@@ -623,7 +764,7 @@ export function buildQuizDataForPdf(series: QuizSeriesSession): QuizData {
         isClinicalCase: Boolean(q.clinicalCase),
         clinicalCase: shouldShowInitialVignette ? q.clinicalCase?.initialVignette : undefined,
         clinicalCaseHeader: q.clinicalCase
-          ? `${q.clinicalCase.mode === "progressif" ? "DOSSIER PROGRESSIF" : "CAS CLINIQUE"} — ${q.clinicalCase.caseTitle} (${q.clinicalCase.stepLabel})`
+          ? `${q.clinicalCase.mode === "progressif" ? "DOSSIER PROGRESSIF" : "MISE EN SITUATION"} — ${q.clinicalCase.caseTitle} (${q.clinicalCase.stepLabel})`
           : undefined,
         clinicalLead: q.clinicalCase?.progressiveReveal || undefined,
         matchingColumns: q.matchingColumns ?? null,
@@ -636,7 +777,7 @@ export function buildQuizDataForPdf(series: QuizSeriesSession): QuizData {
             }))
           : null,
         groupageCodeHint: q.groupageStatements
-          ? "A = 1,2,3 · B = 1,3 · C = 2,4 · D = 4 seule · E = Autre choix"
+          ? "A = 1,2,3 · B = 1,3 · C = 2,4 · D = 4 seule · E = Autre combinaison"
           : undefined,
         options: q.options.map((o) => ({
           label: o.letter,
@@ -665,23 +806,23 @@ export function buildChapterListForCourse(
 }
 
 /**
- * Source de vérité unique pour le volume réel généré (partagé entre le libellé du bouton CTA et useQcmGeneration).
+ * Volume cible unifié sur 2 modes stricts (entrainement | concours).
+ * Purge du verrou 45 QCM et du bridage arbitraire par nombre de phrases.
  */
 export function resolveEffectiveQuestionTarget(
   mode: StudioMode,
   requestedCount: number,
   activeChapter: CourseChapterBlock | null
 ): number {
-  const clamped = mode === "faculte" ? 45 : Math.max(4, Math.min(50, requestedCount));
-  if (mode === "entrainement" && activeChapter) {
-    return Math.min(clamped, Math.max(5, activeChapter.maxQuestions));
+  const normalizedMode = normalizeStudioMode(mode);
+  const safeRequested = Number.isFinite(requestedCount) ? Math.floor(requestedCount) : 10;
+  if (normalizedMode === "entrainement") {
+    const fallback = activeChapter?.recommendedInitialCount ?? 10;
+    return Math.max(5, Math.min(30, safeRequested > 0 ? safeRequested : fallback));
   }
-  return clamped;
+  return Math.max(5, Math.min(30, safeRequested > 0 ? safeRequested : 20));
 }
 
-/**
- * Normalise un titre de leçon pour regrouper les parties d'entraînement et associer les fiches de synthèse.
- */
 export function normalizeLessonKey(title: string): string {
   return extractCleanRootName(title || "")
     .normalize("NFD")
@@ -713,11 +854,15 @@ function tokenizeLessonTitle(text: string): string[] {
     .filter((w) => w.length >= 3 && !FRENCH_STOPWORDS.has(w));
 }
 
-/**
- * Associe une fiche de synthèse existante (localStorage / Supabase `summaries`) à une leçon.
- */
 export function matchSummaryForLesson<
-  T extends { id: string; title: string; subject: string; updatedAt: string; wordCount: number; htmlContent: string }
+  T extends {
+    id: string;
+    title: string;
+    subject: string;
+    updatedAt: string;
+    wordCount: number;
+    htmlContent: string;
+  }
 >(summaries: T[], lessonTitle: string): T | null {
   if (!summaries.length || !lessonTitle.trim()) return null;
   const lessonNorm = normalizeLessonKey(lessonTitle);
@@ -757,11 +902,15 @@ function stripMarkupToPlain(raw: string): string {
     .trim();
 }
 
-/**
- * Extrait d'une fiche de synthèse l'extrait le plus pertinent pour une partie précise de la leçon.
- */
 export function extractPartExcerptFromSummary(
-  summary: { id: string; title: string; subject: string; updatedAt: string; wordCount: number; htmlContent: string },
+  summary: {
+    id: string;
+    title: string;
+    subject: string;
+    updatedAt: string;
+    wordCount: number;
+    htmlContent: string;
+  },
   partTitle?: string
 ): LinkedSummaryPreview {
   const raw = summary.htmlContent || "";
@@ -775,7 +924,9 @@ export function extractPartExcerptFromSummary(
     let bestSec: { title: string; body: string; score: number } | null = null;
 
     for (const sec of sections) {
-      const firstLineMatch = sec.match(/^(?:#{1,3}\s+|===\s*|<h[1-4][^>]*>)(.+?)(?:===|<\/h[1-4]>|\n|$)/i);
+      const firstLineMatch = sec.match(
+        /^(?:#{1,3}\s+|===\s*|<h[1-4][^>]*>)(.+?)(?:===|<\/h[1-4]>|\n|$)/i
+      );
       const secHeading = firstLineMatch ? stripMarkupToPlain(firstLineMatch[1]) : "";
       const secText = stripMarkupToPlain(sec);
       const headingTokens = new Set(tokenizeLessonTitle(secHeading || secText.slice(0, 120)));
@@ -814,10 +965,10 @@ export function extractPartExcerptFromSummary(
   };
 }
 
-/**
- * Construit les points mémo clés d'une partie à partir des QCM déjà générés / corrigés (0 crédit IA).
- */
-export function buildPartMemoPoints(series: QuizSeriesSession, maxPoints = 6): Array<{
+export function buildPartMemoPoints(
+  series: QuizSeriesSession,
+  maxPoints = 6
+): Array<{
   id: string;
   concept: string;
   takeaway: string;
@@ -848,7 +999,8 @@ export function buildPartMemoPoints(series: QuizSeriesSession, maxPoints = 6): A
     seen.add(key);
     out.push({
       id: q.id,
-      concept: q.conceptTag && q.conceptTag !== series.courseRootTitle ? q.conceptTag : `Point Q${q.index}`,
+      concept:
+        q.conceptTag && q.conceptTag !== series.courseRootTitle ? q.conceptTag : `Point Q${q.index}`,
       takeaway,
       sourceQuote: q.sourceAnchor?.exactQuote || undefined,
       wasMissed: Boolean(answers[q.id]?.validated && !answers[q.id]?.isCorrect),
@@ -858,12 +1010,17 @@ export function buildPartMemoPoints(series: QuizSeriesSession, maxPoints = 6): A
   return out;
 }
 
-/**
- * Remonte proprement le conteneur de défilement actif de l'application
- * (<main data-app-scroll-container="true"> dans Layout.tsx, ou window en secours).
- */
 export function scrollAppToTop(behavior: ScrollBehavior = "smooth"): void {
   if (typeof document !== "undefined") {
+    const splitPane = document.querySelector<HTMLElement>('[data-study-scroll-pane="true"]');
+    if (
+      splitPane &&
+      typeof splitPane.scrollTo === "function" &&
+      splitPane.scrollHeight > splitPane.clientHeight + 2
+    ) {
+      splitPane.scrollTo({ top: 0, behavior });
+      return;
+    }
     const scrollContainer = document.querySelector<HTMLElement>(
       '[data-app-scroll-container="true"]'
     );
@@ -876,10 +1033,6 @@ export function scrollAppToTop(behavior: ScrollBehavior = "smooth"): void {
     window.scrollTo({ top: 0, behavior });
   }
 }
-
-// ============================================================================
-// DOSSIERS DE CLASSEMENT (UE / MATIÈRES) & MÉLANGE SÛR POUR « REFAIRE À ZÉRO »
-// ============================================================================
 
 export const QCM_FOLDERS_STORAGE_KEY = "dawjang_qcm_folders_v1";
 
@@ -950,11 +1103,6 @@ export function resolveSeriesFolderName(
   return detectSpecialtyLabel(series.courseRootTitle || "", series.displayTitle || "");
 }
 
-/**
- * Mélange de manière sûre les propositions A–E lors d'un « Refaire à zéro »
- * (uniquement sur Élection / Censure / Complément multiple / Cas clinique sans barème fixe),
- * afin que l'étudiant révise réellement les notions et non la lettre retenue 2 minutes plus tôt.
- */
 export function shuffleQuestionOptionsSafely(questions: QuizQuestion[]): QuizQuestion[] {
   return questions.map((q) => {
     if (
@@ -975,7 +1123,6 @@ export function shuffleQuestionOptionsSafely(questions: QuizQuestion[]): QuizQue
       wasCorrect: oldCorrect.has(opt.letter),
     }));
 
-    // Fisher-Yates
     for (let i = tagged.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       const tmp = tagged[i];

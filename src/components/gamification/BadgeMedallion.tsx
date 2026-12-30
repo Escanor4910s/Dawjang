@@ -18,91 +18,26 @@ import {
   Swords,
   Target,
 } from "lucide-react";
-import type { BadgeRarity } from "@/hooks/useGamification";
+import { RARITY_TOKENS, type BadgeRarity, type RarityToken } from "@/gamification/tokens";
 import { cn } from "@/lib/utils";
 
 const ROMAN_TIER = ["I", "II", "III", "IV", "V", "VI"] as const;
 
-export interface MetallicRaritySpec {
-  label: string;
-  rimLight: string;
-  rimMid: string;
-  rimDark: string;
-  enamelTop: string;
-  enamelBottom: string;
-  innerRing: string;
-  glyphColor: string;
-  auraRgba: string;
-}
+export type MetallicRaritySpec = Pick<
+  RarityToken,
+  | "label"
+  | "rimLight"
+  | "rimMid"
+  | "rimDark"
+  | "enamelTop"
+  | "enamelBottom"
+  | "innerRing"
+  | "glyphColor"
+  | "auraRgba"
+>;
 
-export const BADGE_METALLIC_RARITIES: Record<BadgeRarity, MetallicRaritySpec> = {
-  bronze: {
-    label: "Bronze",
-    rimLight: "#F4CBA3",
-    rimMid: "#C37742",
-    rimDark: "#7C3F19",
-    enamelTop: "#FFF7EC",
-    enamelBottom: "#F5DFC5",
-    innerRing: "#E7B484",
-    glyphColor: "#8A4519",
-    auraRgba: "rgba(195, 119, 66, 0.34)",
-  },
-  argent: {
-    label: "Argent",
-    rimLight: "#F8FAFC",
-    rimMid: "#94A3B8",
-    rimDark: "#475569",
-    enamelTop: "#FFFFFF",
-    enamelBottom: "#E2E8F0",
-    innerRing: "#CBD5E1",
-    glyphColor: "#334155",
-    auraRgba: "rgba(148, 163, 184, 0.36)",
-  },
-  or: {
-    label: "Or",
-    rimLight: "#FFF3B0",
-    rimMid: "#E0A11B",
-    rimDark: "#8F5A05",
-    enamelTop: "#FFFBEB",
-    enamelBottom: "#FDE68A",
-    innerRing: "#F5CB5C",
-    glyphColor: "#854D0E",
-    auraRgba: "rgba(224, 161, 27, 0.42)",
-  },
-  platine: {
-    label: "Platine",
-    rimLight: "#E0FAFF",
-    rimMid: "#1496B0",
-    rimDark: "#0A4E61",
-    enamelTop: "#F0FDFF",
-    enamelBottom: "#CFFAFE",
-    innerRing: "#67E8F9",
-    glyphColor: "#0E6275",
-    auraRgba: "rgba(20, 150, 176, 0.42)",
-  },
-  obsidienne: {
-    label: "Obsidienne",
-    rimLight: "#FDBA9F",
-    rimMid: "#C95230",
-    rimDark: "#641F0D",
-    enamelTop: "#FFF1EB",
-    enamelBottom: "#FCD5C5",
-    innerRing: "#F29C7F",
-    glyphColor: "#8C2D13",
-    auraRgba: "rgba(201, 82, 48, 0.45)",
-  },
-  celeste: {
-    label: "Céleste",
-    rimLight: "#FFF5BE",
-    rimMid: "#1D7A58",
-    rimDark: "#0C3B2A",
-    enamelTop: "#F2FFF8",
-    enamelBottom: "#D1FAE5",
-    innerRing: "#E5A93B",
-    glyphColor: "#14533E",
-    auraRgba: "rgba(40, 190, 128, 0.48)",
-  },
-};
+/** Source unique dérivée de RARITY_TOKENS (zéro duplication de palettes métalliques). */
+export const BADGE_METALLIC_RARITIES: Record<BadgeRarity, MetallicRaritySpec> = RARITY_TOKENS;
 
 function renderCategoryGlyph(category: string, className: string) {
   switch (category) {

@@ -36,16 +36,7 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
   }, []);
 
   if (checking) {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-        className="min-h-screen flex items-center justify-center"
-      >
-        <div className="animate-pulse text-primary text-lg font-bold">Chargement...</div>
-      </div>
-    );
+    return <div aria-busy="true" className="min-h-screen bg-background" />;
   }
 
   if (!authenticated) {

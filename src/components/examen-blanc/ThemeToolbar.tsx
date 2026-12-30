@@ -46,7 +46,7 @@ export const ThemeToolbar: React.FC<ThemeToolbarProps> = ({
               aria-checked={active}
               onClick={() => onThemeChange(t.id)}
               title={`Thème ${t.label}`}
-              className="px-2.5 py-1 rounded-full flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
               style={
                 active
                   ? {

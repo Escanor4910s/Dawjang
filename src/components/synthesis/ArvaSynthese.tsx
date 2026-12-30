@@ -47,6 +47,9 @@ export default function ArvaSynthese({
   return (
     <div className="space-y-4 max-w-4xl mx-auto p-4">
       <input
+        id="arva-synthese-title"
+        name="arvaTitle"
+        aria-label="Titre de la synthèse ARVA"
         type="text"
         value={title}
         onChange={(e) => setTitle(e.target.value)}
@@ -54,6 +57,9 @@ export default function ArvaSynthese({
         className="w-full p-2.5 border border-border rounded-xl bg-background text-foreground text-lg font-bold"
       />
       <textarea
+        id="arva-synthese-objectives"
+        name="arvaObjectives"
+        aria-label="Objectifs du cours"
         value={objectivesText}
         onChange={(e) => setObjectivesText(e.target.value)}
         className="w-full p-3 h-36 resize-y border border-border rounded-xl bg-background text-foreground font-sans text-sm leading-relaxed"
@@ -66,7 +72,7 @@ export default function ArvaSynthese({
             key={count}
             type="button"
             onClick={() => setTargetWordCount(count)}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
               targetWordCount === count
                 ? "bg-indigo-600 text-white"
                 : "bg-muted text-muted-foreground hover:text-foreground"

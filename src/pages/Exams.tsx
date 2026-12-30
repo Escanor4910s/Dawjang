@@ -1,6 +1,6 @@
 import { untypedTable } from "@/lib/untypedDb";
 // src/pages/Exams.tsx
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -39,6 +39,13 @@ import { setExamSilentMode } from "@/lib/dragonEventBus";
 import { emitExamJuryVerdict } from "@/components/duel/DuelArenaChoreography";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { CourseViewerWorkspace } from "@/components/viewer/CourseViewerWorkspace";
+import {
+  useOptionalCourseViewer,
+  useSyncCourseSource,
+} from "@/contexts/CourseViewerContext";
+import { useHideMobileBottomNav } from "@/contexts/MobileChromeContext";
+import { MobileActionDock } from "@/components/mobile/MobileActionDock";
 
 interface ExamProposition {
   id: string;
@@ -196,6 +203,7 @@ export default function Exams() {
   );
   const [currentIdx, setCurrentIdx] = useState(0);
   const [secondsRemaining, setSecondsRemaining] = useState(20 * 60);
+  useHideMobileBottomNav(phase === "running");
   const [answersByQuestion, setAnswersByQuestion] = useState<
     Record<string, string[]>
   >({});
@@ -215,7 +223,7 @@ export default function Exams() {
           .limit(50);
 
         if (sbQuizzes && Array.isArray(sbQuizzes) && sbQuizzes.length > 0) {
-          sbQuizzes.forEach((row: any) => {
+          sbQuizzes.forEach((row: Record<string, unknown>) => {
             const parsedQ =
               typeof row.questions === "string"
                 ? JSON.parse(row.questions)
@@ -223,8 +231,8 @@ export default function Exams() {
             if (Array.isArray(parsedQ) && parsedQ.length > 0) {
               const mapped: QuizDeck = {
                 id: String(row.id),
-                title: row.title || row.name || "QCM",
-                subject: row.subject || row.category || row.title || "Médecine",
+                title: String(row.title || row.name || "QCM"),
+                subject: String(row.subject || row.category || row.title || "Médecine"),
                 createdAt: "Banque QCM",
                 questions: parsedQ,
               };
@@ -269,19 +277,28 @@ export default function Exams() {
           const sDeck = JSON.parse(rawSessionDeck);
           if (sDeck && Array.isArray(sDeck.questions) && sDeck.questions.length > 0) {
             const letters = ["A", "B", "C", "D", "E", "F"];
-            const mapped: ExamQuestionItem[] = sDeck.questions.map((q: any, idx: number) => ({
-              id: `${sDeck.id}-q-${idx}`,
-              deckTitle: sDeck.title,
-              subject: sDeck.subject || "Médecine",
-              questionPrompt: q.question,
-              propositions: (q.options || []).map((opt: any, oIdx: number) => ({
-                id: opt.label || letters[oIdx] || String(oIdx + 1),
-                label: opt.label || letters[oIdx] || String(oIdx + 1),
-                text: opt.text,
-                isCorrect: Boolean(opt.isCorrect),
-              })),
-              explanation: q.explanation || "Correction validée selon les objectifs.",
-            }));
+            const mapped: ExamQuestionItem[] = sDeck.questions.map(
+              (
+                q: {
+                  question: string;
+                  options?: Array<{ label?: string; text: string; isCorrect?: boolean }>;
+                  explanation?: string;
+                },
+                idx: number
+              ) => ({
+                id: `${sDeck.id}-q-${idx}`,
+                deckTitle: sDeck.title,
+                subject: sDeck.subject || "Médecine",
+                questionPrompt: q.question,
+                propositions: (q.options || []).map((opt, oIdx: number) => ({
+                  id: opt.label || letters[oIdx] || String(oIdx + 1),
+                  label: opt.label || letters[oIdx] || String(oIdx + 1),
+                  text: opt.text,
+                  isCorrect: Boolean(opt.isCorrect),
+                })),
+                explanation: q.explanation || "Correction validée selon les objectifs.",
+              })
+            );
 
             let dur = 20;
             let strict = false;
@@ -357,22 +374,30 @@ export default function Exams() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Chronomètre
+  // Chronomètre stable (ne recrée pas l'intervalle chaque seconde !)
   useEffect(() => {
     if (phase !== "running") return;
-    if (secondsRemaining <= 0) {
-      setPhase("report");
-      return;
-    }
-    const timer = setInterval(() => {
-      setSecondsRemaining((s) => s - 1);
+    const timer = window.setInterval(() => {
+      setSecondsRemaining((s) => {
+        if (s <= 1) {
+          setPhase("report");
+          return 0;
+        }
+        return s - 1;
+      });
     }, 1000);
-    return () => clearInterval(timer);
-  }, [phase, secondsRemaining]);
+    return () => window.clearInterval(timer);
+  }, [phase]);
 
   const activeQuestion = examQuestions[currentIdx] || examQuestions[0];
-  const selectedForActive = answersByQuestion[activeQuestion?.id] || [];
-  const eliminatedForActive = eliminatedByQuestion[activeQuestion?.id] || [];
+  const selectedForActive = useMemo(
+    () => (activeQuestion ? answersByQuestion[activeQuestion.id] || [] : []),
+    [answersByQuestion, activeQuestion]
+  );
+  const eliminatedForActive = useMemo(
+    () => (activeQuestion ? eliminatedByQuestion[activeQuestion.id] || [] : []),
+    [eliminatedByQuestion, activeQuestion]
+  );
 
   const toggleAnswer = useCallback(
     (propId: string) => {
@@ -488,17 +513,31 @@ export default function Exams() {
     (arr) => arr && arr.length > 0
   ).length;
   const verdictEmittedForReportRef = useRef(false);
+  const pdfViewer = useOptionalCourseViewer();
 
-  // Silence clinique actif UNIQUEMENT pendant la phase "running" (débloqué en setup et report)
+  // Intégrité examen : support de cours strictement fermé pendant l'épreuve chronométrée
   useEffect(() => {
     setExamSilentMode(phase === "running");
+    if (phase === "running") {
+      pdfViewer?.closeViewer();
+      pdfViewer?.syncActiveItem(null);
+    }
     if (phase !== "report") {
       verdictEmittedForReportRef.current = false;
     }
     return () => {
       setExamSilentMode(null);
     };
-  }, [phase]);
+  }, [phase, pdfViewer]);
+
+  useSyncCourseSource(
+    phase === "report" && examQuestions.length > 0
+      ? {
+          documentId: "",
+          title: examQuestions[0].deckTitle,
+        }
+      : null
+  );
 
   // Mémorise les erreurs commises lors de la remise de la copie + déclenche le Verdict solennel & l'XP
   useEffect(() => {
@@ -539,46 +578,48 @@ export default function Exams() {
         notifyMilestone: true,
         deferVerdictToPage: true,
       });
+
+      examQuestions.forEach((q) => {
+        const picked = answersByQuestion[q.id] || [];
+        let errors = 0;
+        q.propositions.forEach((p) => {
+          const isPicked = picked.includes(p.id);
+          if ((p.isCorrect && !isPicked) || (!p.isCorrect && isPicked)) errors += 1;
+        });
+        if (errors === 0) return;
+
+        const sourceDeck =
+          availableDecks.find((d) => d.title === q.deckTitle) || {
+            id: selectedDeckId || "exam",
+            title: q.deckTitle,
+            subject: q.subject,
+            createdAt: "",
+            questions: [],
+          };
+
+        recordQcmQuestionAttempt({
+          deck: sourceDeck,
+          question: {
+            id: q.id,
+            question: q.questionPrompt,
+            options: q.propositions.map((p) => ({
+              id: p.id,
+              label: p.label,
+              text: p.text,
+              isCorrect: p.isCorrect,
+            })),
+            explanation: q.explanation,
+          },
+          isCorrect: false,
+          selectedOptionIds: picked,
+        });
+      });
     }
-    examQuestions.forEach((q) => {
-      const picked = answersByQuestion[q.id] || [];
-      let errors = 0;
-      q.propositions.forEach((p) => {
-        const isPicked = picked.includes(p.id);
-        if ((p.isCorrect && !isPicked) || (!p.isCorrect && isPicked)) errors += 1;
-      });
-      if (errors === 0) return;
-
-      const sourceDeck =
-        availableDecks.find((d) => d.title === q.deckTitle) || {
-          id: selectedDeckId || "exam",
-          title: q.deckTitle,
-          subject: q.subject,
-          createdAt: "",
-          questions: [],
-        };
-
-      recordQcmQuestionAttempt({
-        deck: sourceDeck,
-        question: {
-          id: q.id,
-          question: q.questionPrompt,
-          options: q.propositions.map((p) => ({
-            id: p.id,
-            label: p.label,
-            text: p.text,
-            isCorrect: p.isCorrect,
-          })),
-          explanation: q.explanation,
-        },
-        isCorrect: false,
-        selectedOptionIds: picked,
-      });
-    });
   }, [phase, examQuestions, answersByQuestion, availableDecks, selectedDeckId]);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 pb-20">
+    <CourseViewerWorkspace>
+    <div className="max-w-5xl mx-auto space-y-8 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-20">
       {/* =====================================================================
           PHASE 1 : BRIEFING & CONFIGURATION DU MODE EXAMEN
          ===================================================================== */}
@@ -590,7 +631,7 @@ export default function Exams() {
                 <FileCheck2 className="h-4 w-4" />
                 <span>Évaluation Chronométrée • Conditions d'Examen</span>
               </div>
-              <h1 className="font-serif text-3xl sm:text-4xl text-foreground tracking-tight">
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-foreground tracking-tight">
                 Simulateur d'Examens Blancs
               </h1>
             </div>
@@ -613,21 +654,23 @@ export default function Exams() {
               <CardContent className="space-y-6">
                 {/* 1. Sujet d'examen */}
                 <div className="space-y-2">
-                  <label className="text-[13px] font-semibold text-foreground flex items-center gap-2">
+                  <label htmlFor="exams-deck-select" className="text-[13px] font-semibold text-foreground flex items-center gap-2">
                     <BookOpen className="h-4 w-4 text-primary" />
                     1. Sujet / Banque de QCM à évaluer
                   </label>
                   <select
+                    id="exams-deck-select"
+                    name="selectedDeckId"
                     value={selectedDeckId}
                     onChange={(e) => setSelectedDeckId(e.target.value)}
                     className="w-full h-11 rounded-xl border border-border bg-card px-3.5 text-[13.5px] font-semibold text-foreground focus:outline-none focus:border-primary"
                   >
                     <option value="ALL">
-                      📚 Examen Transversal — Tous mes QCM ({availableDecks.length} sujets)
+                      Examen Transversal — Tous mes QCM ({availableDecks.length} sujets)
                     </option>
                     {availableDecks.map((d) => (
                       <option key={d.id} value={d.id}>
-                        🎯 {d.title} ({d.questions.length} questions)
+                        {d.title} ({d.questions.length} questions)
                       </option>
                     ))}
                   </select>
@@ -635,7 +678,7 @@ export default function Exams() {
 
                 {/* 2. Durée avec options complètes dont 1h et 2h */}
                 <div className="space-y-2">
-                  <label className="text-[13px] font-semibold text-foreground flex items-center justify-between">
+                  <p className="text-[13px] font-semibold text-foreground flex items-center justify-between">
                     <span className="flex items-center gap-2">
                       <Clock className="h-4 w-4 text-primary" />
                       2. Durée du chronomètre
@@ -645,7 +688,7 @@ export default function Exams() {
                         ? `${Math.floor(durationMinutes / 60)}h${durationMinutes % 60 ? `${durationMinutes % 60}m` : ""}`
                         : `${durationMinutes} min`}
                     </span>
-                  </label>
+                  </p>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                     {[
                       { mins: 10, label: "10 min", sub: "Sprint" },
@@ -659,9 +702,9 @@ export default function Exams() {
                         type="button"
                         onClick={() => setDurationMinutes(opt.mins)}
                         className={cn(
-                          "rounded-xl border p-3 text-center transition-all",
+                          "rounded-xl border p-3 text-center transition-colors",
                           durationMinutes === opt.mins
-                            ? "border-primary bg-primary/10 text-primary font-bold shadow-xs scale-[1.02]"
+                            ? "border-primary bg-primary/10 text-primary font-bold shadow-sm scale-[1.02]"
                             : "border-border bg-background/60 text-muted-foreground hover:border-foreground/30 hover:text-foreground"
                         )}
                       >
@@ -678,18 +721,18 @@ export default function Exams() {
 
                 {/* 3. Mode de franchissement */}
                 <div className="space-y-2">
-                  <label className="text-[13px] font-semibold text-foreground flex items-center gap-2">
+                  <p className="text-[13px] font-semibold text-foreground flex items-center gap-2">
                     <Sliders className="h-4 w-4 text-primary" />
                     3. Mode de navigation entre les questions
-                  </label>
+                  </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
                       onClick={() => setStrictLockMode(false)}
                       className={cn(
-                        "rounded-xl border p-4 text-left transition-all",
+                        "rounded-xl border p-4 text-left transition-colors",
                         !strictLockMode
-                          ? "border-primary bg-primary/10 shadow-xs ring-1 ring-primary/40"
+                          ? "border-primary bg-primary/10 shadow-sm ring-1 ring-primary/40"
                           : "border-border bg-background/60 hover:border-foreground/30"
                       )}
                     >
@@ -705,9 +748,9 @@ export default function Exams() {
                       type="button"
                       onClick={() => setStrictLockMode(true)}
                       className={cn(
-                        "rounded-xl border p-4 text-left transition-all",
+                        "rounded-xl border p-4 text-left transition-colors",
                         strictLockMode
-                          ? "border-primary bg-primary/10 shadow-xs ring-1 ring-primary/40"
+                          ? "border-primary bg-primary/10 shadow-sm ring-1 ring-primary/40"
                           : "border-border bg-background/60 hover:border-foreground/30"
                       )}
                     >
@@ -834,11 +877,11 @@ export default function Exams() {
                     disabled={strictLockMode && idx < currentIdx}
                     onClick={() => setCurrentIdx(idx)}
                     className={cn(
-                      "relative flex h-8 min-w-[34px] px-2 shrink-0 items-center justify-center rounded-lg border font-mono text-[12px] font-bold transition-all duration-150",
+                      "relative flex h-8 min-w-[34px] px-2 shrink-0 items-center justify-center rounded-lg border font-mono text-[12px] font-bold transition-[color,background-color,border-color,transform] duration-150",
                       isCurrent
                         ? "border-foreground bg-foreground text-background shadow-sm scale-105"
                         : isAnswered
-                        ? "border-primary/45 bg-primary/12 text-primary hover:border-primary"
+                        ? "border-primary/45 bg-primary/10 text-primary hover:border-primary"
                         : "border-border/80 bg-background text-muted-foreground hover:text-foreground hover:border-foreground/30"
                     )}
                   >
@@ -874,7 +917,7 @@ export default function Exams() {
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[12px] font-medium transition-colors",
                     flaggedQuestions.includes(activeQuestion.id)
-                      ? "border-amber-500/50 bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold"
+                      ? "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold"
                       : "border-border bg-card text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -888,7 +931,7 @@ export default function Exams() {
               </div>
 
               {/* Énoncé de la question avec ampleur typographique */}
-              <h2 className="font-serif text-2xl sm:text-[27px] font-normal text-foreground leading-[1.35] tracking-normal pt-1">
+              <h2 className="font-display text-xl sm:text-2xl font-semibold text-foreground leading-[1.35] tracking-tight pt-1">
                 {activeQuestion.questionPrompt}
               </h2>
             </CardHeader>
@@ -904,11 +947,11 @@ export default function Exams() {
                     key={prop.id}
                     onClick={() => !isEliminated && toggleAnswer(prop.id)}
                     className={cn(
-                      "group relative flex items-center justify-between gap-4 rounded-xl border px-4 sm:px-5 py-3.5 sm:py-4 cursor-pointer transition-all duration-150",
+                      "group relative flex items-center justify-between gap-4 rounded-xl border px-4 sm:px-5 py-3.5 sm:py-4 cursor-pointer transition-colors duration-150",
                       isEliminated
                         ? "border-border/50 bg-secondary/20 opacity-45"
                         : isSelected
-                        ? "border-primary bg-primary/[0.07] shadow-[0_2px_10px_-3px_rgba(201,100,66,0.18)]"
+                        ? "border-primary bg-primary/[0.07] shadow-sm"
                         : "border-border/85 bg-card hover:border-foreground/35 hover:bg-secondary/35"
                     )}
                   >
@@ -924,7 +967,7 @@ export default function Exams() {
                       {/* Lettre A, B, C, D, E */}
                       <span
                         className={cn(
-                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[13px] font-bold transition-all",
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-[13px] font-bold transition-colors",
                           isSelected
                             ? "border-primary bg-primary text-primary-foreground shadow-sm"
                             : "border-border bg-background text-muted-foreground group-hover:border-foreground/40 group-hover:text-foreground"
@@ -979,7 +1022,7 @@ export default function Exams() {
               })}
 
               {/* Barre de navigation inférieure */}
-              <div className="pt-6 mt-4 border-t border-border/75 flex flex-wrap items-center justify-between gap-4">
+              <div className="hidden md:flex pt-6 mt-4 border-t border-border/75 flex-wrap items-center justify-between gap-4">
                 <Button
                   type="button"
                   variant="outline"
@@ -1019,6 +1062,42 @@ export default function Exams() {
               </div>
             </CardContent>
           </Card>
+
+          <MobileActionDock>
+            <button
+              type="button"
+              disabled={strictLockMode || currentIdx === 0}
+              onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+              aria-label="Question précédente"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground disabled:opacity-35"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <span className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-secondary px-3 font-mono text-xs font-bold tabular-nums text-foreground">
+              <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              {formatTime(secondsRemaining)}
+            </span>
+
+            {currentIdx + 1 < examQuestions.length ? (
+              <button
+                type="button"
+                onClick={() => setCurrentIdx((i) => i + 1)}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 text-xs font-semibold text-background"
+              >
+                <span>Suivante ({currentIdx + 2}/{examQuestions.length})</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPhase("report")}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground"
+              >
+                <span>Remettre la copie</span>
+              </button>
+            )}
+          </MobileActionDock>
         </div>
       )}
 
@@ -1045,7 +1124,7 @@ export default function Exams() {
                       <Badge variant="default" className="font-mono">
                         BILAN D'EXAMEN DAWJANG
                       </Badge>
-                      <h2 className="font-serif text-3xl text-foreground pt-1">
+                      <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-foreground pt-1">
                         Note Finale :{" "}
                         <span className="font-mono font-bold text-primary">
                           {gradeOutOf20} / 20
@@ -1060,6 +1139,25 @@ export default function Exams() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2.5">
+                      {pdfViewer && examQuestions.length > 0 && (
+                        <Button
+                          variant={pdfViewer.isOpen ? "default" : "outline"}
+                          aria-pressed={Boolean(pdfViewer.isOpen)}
+                          onClick={() => {
+                            if (pdfViewer.isOpen) {
+                              pdfViewer.closeViewer();
+                            } else {
+                              void pdfViewer.openCourseAt({
+                                documentId: "",
+                                title: examQuestions[0].deckTitle,
+                              });
+                            }
+                          }}
+                        >
+                          <BookOpen className="h-4 w-4" aria-hidden="true" />
+                          <span>Voir le cours</span>
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         onClick={() => navigate("/stats?view=lacunes")}
@@ -1081,22 +1179,39 @@ export default function Exams() {
                     return (
                       <Card key={question.id} className="overflow-hidden">
                         <CardHeader className="border-b border-border/70 bg-secondary/20 pb-3.5">
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-mono text-[12px] font-bold text-primary">
                               QUESTION #{idx + 1} • {question.deckTitle}
                             </span>
-                            <Badge
-                              variant={
-                                score === 1
-                                  ? "default"
-                                  : score > 0
-                                  ? "secondary"
-                                  : "destructive"
-                              }
-                              className="font-mono"
-                            >
-                              {score} / 1 pt ({errors} erreur{errors > 1 ? "s" : ""})
-                            </Badge>
+                            <div className="flex items-center gap-2">
+                              {pdfViewer && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void pdfViewer.openCourseAt({
+                                      documentId: "",
+                                      title: question.deckTitle,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground hover:border-primary/60 hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Voir le cours</span>
+                                </button>
+                              )}
+                              <Badge
+                                variant={
+                                  score === 1
+                                    ? "default"
+                                    : score > 0
+                                    ? "secondary"
+                                    : "destructive"
+                                }
+                                className="font-mono"
+                              >
+                                {score} / 1 pt ({errors} erreur{errors > 1 ? "s" : ""})
+                              </Badge>
+                            </div>
                           </div>
                           <CardTitle className="text-[16.5px] mt-1.5 leading-snug">
                             {question.questionPrompt}
@@ -1154,6 +1269,7 @@ export default function Exams() {
         </div>
       )}
     </div>
+    </CourseViewerWorkspace>
   );
 }
 export { Exams };

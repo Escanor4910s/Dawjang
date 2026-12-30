@@ -106,7 +106,7 @@ export function QcmSessionReviewModal({
               <div
                 key={q.id}
                 className={cn(
-                  "p-4 rounded-xl border transition-all",
+                  "p-4 rounded-xl border transition-colors",
                   isExact
                     ? "border-emerald-500/30 bg-emerald-50/20 dark:bg-emerald-950/10"
                     : "border-destructive/30 bg-destructive/10 dark:bg-destructive/10"

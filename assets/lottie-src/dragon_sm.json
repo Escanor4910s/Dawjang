@@ -1,0 +1,155 @@
+{
+  "initial": "idle",
+  "inputs": [
+    { "name": "moodIndex", "type": "Numeric", "value": 0 },
+    { "name": "stage", "type": "Numeric", "value": 1 },
+    { "name": "isSpeaking", "type": "Boolean", "value": false },
+    { "name": "tap", "type": "Event" }
+  ],
+  "interactions": [
+    {
+      "type": "OnComplete",
+      "stateName": "greeting",
+      "actions": [{ "type": "SetNumeric", "inputName": "moodIndex", "value": 0 }]
+    },
+    {
+      "type": "OnComplete",
+      "stateName": "celebrate",
+      "actions": [{ "type": "SetNumeric", "inputName": "moodIndex", "value": 0 }]
+    },
+    {
+      "type": "OnComplete",
+      "stateName": "wrong",
+      "actions": [{ "type": "SetNumeric", "inputName": "moodIndex", "value": 0 }]
+    },
+    {
+      "type": "OnComplete",
+      "stateName": "levelUp",
+      "actions": [{ "type": "SetNumeric", "inputName": "moodIndex", "value": 0 }]
+    }
+  ],
+  "states": [
+    {
+      "name": "globalRouter",
+      "type": "GlobalState",
+      "transitions": [
+        {
+          "type": "Transition",
+          "toState": "idle",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 0 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "greeting",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 1 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "focus",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 2 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "focus",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 3 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "celebrate",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 4 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "wrong",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 5 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "wrong",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 6 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "streak",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 7 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "celebrate",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 8 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "resting",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 9 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "levelUp",
+          "guards": [{ "type": "Numeric", "inputName": "moodIndex", "conditionType": "Equal", "compareTo": 10 }]
+        },
+        {
+          "type": "Transition",
+          "toState": "celebrate",
+          "guards": [{ "type": "Event", "inputName": "tap" }]
+        }
+      ]
+    },
+    {
+      "name": "idle",
+      "type": "PlaybackState",
+      "animation": "dragon_idle",
+      "loop": true,
+      "autoplay": true
+    },
+    {
+      "name": "greeting",
+      "type": "PlaybackState",
+      "animation": "dragon_greeting",
+      "loop": false,
+      "autoplay": true
+    },
+    {
+      "name": "focus",
+      "type": "PlaybackState",
+      "animation": "dragon_focus",
+      "loop": true,
+      "autoplay": true
+    },
+    {
+      "name": "celebrate",
+      "type": "PlaybackState",
+      "animation": "dragon_celebrate",
+      "loop": false,
+      "autoplay": true
+    },
+    {
+      "name": "wrong",
+      "type": "PlaybackState",
+      "animation": "dragon_wrong",
+      "loop": false,
+      "autoplay": true
+    },
+    {
+      "name": "streak",
+      "type": "PlaybackState",
+      "animation": "dragon_streak",
+      "loop": true,
+      "autoplay": true
+    },
+    {
+      "name": "resting",
+      "type": "PlaybackState",
+      "animation": "dragon_resting",
+      "loop": true,
+      "autoplay": true
+    },
+    {
+      "name": "levelUp",
+      "type": "PlaybackState",
+      "animation": "dragon_levelup",
+      "loop": false,
+      "autoplay": true
+    }
+  ]
+}

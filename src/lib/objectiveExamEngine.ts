@@ -9,6 +9,13 @@ import {
   getAdaptiveConfrontationRows,
   type DisciplineProfile,
 } from "@/lib/disciplineProfileEngine";
+import {
+  PROFESSOR_EDITORIAL_PROSE_DOCTRINE,
+  classifyObjectiveScope,
+  extractTargetedSlidesForObjective,
+  repairInlineAsterisksOnLine,
+  stripSlideAndPageMarkers,
+} from "@/lib/summaryScopeAndSanitizer";
 
 export interface UploadedExamInput {
   name?: string;
@@ -92,7 +99,7 @@ export function objectiveSummaryDataToMarkdown(data: ObjectiveExamSummaryData): 
       parts.push(`\n**Points clés à verrouiller :**`);
       obj.points_incontournables.forEach((pt) => parts.push(`• **Point clé :** ${pt}`));
     }
-    parts.push("\n---\n");
+    parts.push("");
   });
 
   parts.push(`=== PARTIE III — PIÈGES DES PROFESSEURS (CENSURE, GROUPAGE, JUMELAGE) & CONFRONTATION INTER-COURS ===`);
@@ -266,8 +273,10 @@ function mergeObjectiveContinuation(
 export function sanitizeArgonMarkdown(raw: string): string {
   if (!raw) return "";
 
-  // 1. Réparer d'abord les tableaux multi-lignes (cellules contenant des sauts de ligne internes) avant toute fermeture de '|'
-  const preNormalized = normalizeMarkdownTables(stripTrailingIncompleteLine(raw));
+  // 1. Supprimer d'abord les marqueurs de pages/diapositives parasites et réparer les tableaux multi-lignes
+  const preNormalized = normalizeMarkdownTables(
+    stripTrailingIncompleteLine(stripSlideAndPageMarkers(raw))
+  );
   const lines = preNormalized.split("\n");
   const cleanedLines: string[] = [];
 
@@ -336,8 +345,15 @@ export function sanitizeArgonMarkdown(raw: string): string {
     line = line.replace(/[\u{1F000}-\u{1FFFF}]/gu, "");
     line = line.replace(/[\u{FE00}-\u{FEFF}]/gu, "");
 
-    // Nettoyage des astérisques orphelins en fin de ligne (sauf gras fermé)
-    line = line.replace(/\s+\*{1,2}\s*$/g, "");
+    // Suppression des lignes de séparation horizontales parasites ("---", "***")
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,}|—{2,}|–{2,})\s*$/.test(line)) {
+      continue;
+    }
+
+    // Réparation équilibrée des astérisques sans jamais casser un gras fermant valide
+    if (!/^\s*\|\s*[:\-| ]+\|\s*$/.test(line)) {
+      line = repairInlineAsterisksOnLine(line);
+    }
 
     cleanedLines.push(line);
   }
@@ -448,7 +464,7 @@ function extractCourseSlide1Metadata(params: {
   const matiereLabel = `${levelPrefix}${profile.subjectLabel}`;
 
   const kicker =
-    "HIPPOCAMPUS 2026 • SYNTHÈSE UNIFIÉE : COURS, INCIDENCE PAR OBJECTIF & DÉMARCHE CAS CLINIQUE";
+    "DAWJANG 2026 • SYNTHÈSE UNIFIÉE : COURS, INCIDENCE PAR OBJECTIF & DÉMARCHE CAS CLINIQUE";
   const mainTitle = `${cleanCourseTitle} : Cours Complet, Audit ${yearsRange} & Stratégie d'Examen`;
   const subtitle = `${authorName} • ${matiereLabel} • ${facultyName} • Croisement intégral avec les annales`;
 
@@ -496,8 +512,8 @@ async function buildCompleteCourseSousParties(params: {
 }> {
   const { courseTitle, courseText, predefinedObjectives, profile } = params;
 
-  // 1. Découpage en diapositives/pages individuelles
-  const slideRegex = /---\s*(?:Diapositive|Page)\s*(\d+)\s*---/gi;
+  // 1. Découpage en diapositives/pages individuelles (Diapositive N ou PAGE N)
+  const slideRegex = /---\s*(?:Diapositive|Diapo|Page|Slide)s?\s*(\d+)(?:\s*(?:\/|sur|-)\s*\d+)?\s*---/gi;
   const slidesMap = new Map<number, string>();
   const matches = Array.from(courseText.matchAll(slideRegex));
 
@@ -598,9 +614,8 @@ async function buildCompleteCourseSousParties(params: {
   for (let idx = 0; idx < count; idx++) {
     const objNum = idx + 1;
     const exactObjTitle = finalObjectivesList[idx];
-    const isDef =
-      /^d[ée]finir\b/i.test(exactObjTitle) &&
-      !/d[ée]crire|expliquer|classer|traitement|physiopath/i.test(exactObjTitle);
+    const scope = classifyObjectiveScope(exactObjTitle, finalObjectivesList, idx);
+    const isDef = scope.kind === "definition";
 
     const sStart = Math.max(1, Math.floor((idx * totalSlides) / count) + 1);
     const sEnd =
@@ -608,54 +623,14 @@ async function buildCompleteCourseSousParties(params: {
         ? totalSlides
         : Math.max(sStart, Math.min(totalSlides, Math.floor(((idx + 1) * totalSlides) / count) + 2));
 
-    // Sélectionner les diapositives de la plage + toutes les diapositives ayant une forte correspondance lexicale avec l'intitulé de l'objectif
-    const objWords = (
-      exactObjTitle
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .match(/[a-z0-9]{4,}/g) || []
-    ).filter(
-      (w) =>
-        ![
-          "definir",
-          "decrire",
-          "expliquer",
-          "citer",
-          "enoncer",
-          "identifier",
-          "interpreter",
-          "signes",
-          "forme",
-          "formes",
-          "cours",
-          "objectif",
-        ].includes(w)
-    );
-
-    const selectedSlideNums = new Set<number>();
-    // Toujours inclure les diapos 1 à 4 (Titre, Objectifs, Plan, Définitions/Rappels) pour l'Objectif 1
-    if (idx === 0) {
-      for (let s = 1; s <= Math.min(totalSlides, 8); s++) selectedSlideNums.add(s);
-    }
-    for (let s = Math.max(1, sStart - 2); s <= Math.min(totalSlides, sEnd + 3); s++) {
-      selectedSlideNums.add(s);
-    }
-    for (let s = 1; s <= totalSlides; s++) {
-      const sc = (slidesMap.get(s) || "")
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "");
-      if (objWords.some((w) => sc.includes(w))) {
-        selectedSlideNums.add(s);
-        if (s + 1 <= totalSlides) selectedSlideNums.add(s + 1);
-      }
-    }
-
-    const orderedSlides = Array.from(selectedSlideNums)
-      .sort((a, b) => a - b)
-      .map((s) => `--- Diapositive ${s} ---\n${slidesMap.get(s) || ""}`)
-      .join("\n\n");
+    const targetedContent = extractTargetedSlidesForObjective({
+      courseText,
+      objectiveTitle: exactObjTitle,
+      objectiveIndex: idx,
+      totalObjectives: count,
+      allObjectives: finalObjectivesList,
+      maxChars: 1900,
+    });
 
     const label = `Objectif ${objNum} : ${exactObjTitle}`;
     parsedSousParties.push({
@@ -664,7 +639,7 @@ async function buildCompleteCourseSousParties(params: {
       shortTitle: label,
       slideStart: sStart,
       slideEnd: sEnd,
-      slidesContent: orderedSlides || courseText,
+      slidesContent: targetedContent || stripSlideAndPageMarkers(courseText).slice(0, 1900),
       isDefinitionObjective: isDef,
     });
   }
@@ -1072,63 +1047,45 @@ ${sousParties
       `Étape ${2 + oIdx}/${totalSteps} : Rédaction chirurgicale de l'${sp.label} (${oIdx + 1}/${sousParties.length})...`
     );
 
+    const objScope = classifyObjectiveScope(
+      sp.label,
+      sousParties.map((s) => s.label),
+      oIdx
+    );
+
     const calibrationInstructions = sp.isDefinitionObjective
-      ? `CALIBRAGE SPÉCIAL « OBJECTIF DE DÉFINITION » (CONCIS, OBJECTIF & PROFESSIONNEL) :
-- Cet objectif demande de **définir** une entité de **${meta.profile.subjectLabel}** (« ${sp.label} »). Ne noie surtout pas la définition dans 2 pages de texte !
-- Rédige d'abord en **1 à 2 puces principales (\`• **Définition :** ...\` / \`• **Caractères fondamentaux :** ...\`)** la définition médicale exacte, complète et chirurgicale du professeur avec tous les **mots-clés officiels en gras**.
-- Puis, regroupe les éléments de rappel utiles figurant sur les diapositives d'introduction (rappel anatomique/physiologique/biomécanique normal, intérêt clinique/pronostique, données épidémiologiques clés du polycopié) à l'intérieur d'un **encadré rose de rappel concis** sur une seule ligne suivant ce format exact :
-  \`[ RAPPEL CLINIQUE : Rappel fondamental & Épidémiologie — Résume ici de façon dense et structurée les repères utiles (valeurs normales, épidémiologie, intérêt) avec les chiffres clés en **gras** ]\``
-      : `CALIBRAGE « OBJECTIF CLINIQUE, PARACLINIQUE, PHYSIOPATHOLOGIQUE OU THÉRAPEUTIQUE (${meta.profile.subjectLabel.toUpperCase()}) » :
-- Couvre **100 % des faits, seuils chiffrés, mécanismes, signes cliniques, examens paracliniques (imagerie, biologie, scores/classifications) et notes « NB » du professeur** qui répondent à « ${sp.label} ».
-- **DENSITÉ & COHÉSION DES PUCES (ZÉRO ÉPARPILLEMENT) :** Ne fais JAMAIS des listes interminables de micro-lignes de 2 ou 3 mots. Regroupe les éléments d'une même idée dans des **puces denses, complètes et fluides**.
-- **HIÉRARCHIE STRICTE & ALINÉA DES SOUS-PUCES :**
-  • Utilise \`• **[Concept principal] :** ...\` en début de ligne (marge normale) pour les idées maîtresses.
-  • Dès que tu détailles les sous-éléments d'un concept (ex: signes cardinaux, paramètres paracliniques, stades d'une classification, complications aiguës vs tardives, modalités thérapeutiques et posologies/délais), passe à la ligne avec un **retrait (alinéa) de deux espaces suivi du cercle creux \`◦\`** :
-    \`  ◦ **[Sous-élément 1] :** [Explication précise avec seuils, délais et mots-clés en **gras**].\`
-    \`  ◦ **[Sous-élément 2] :** [Explication précise avec seuils, délais et mots-clés en **gras**].\`
-  • Une fois la sous-liste terminée, reviens à la marge normale avec \`• **[Concept principal suivant] :** ...\`.
-- **TABLEAUX MARKDOWN SUR UNE SEULE LIGNE PAR RANG :**
-  • Dès que l'objectif compare des formes cliniques, des mécanismes, des classifications pronostiques, des résultats paracliniques ou des indications thérapeutiques propres à **${meta.cleanCourseTitle}**, construis un **Tableau Markdown complet**.
-  • **RÈGLE ABSOLUE POUR LES TABLEAUX :** Chaque ligne d'un tableau Markdown doit tenir sur **UNE SEULE LIGNE** commençant par \`|\` et finissant par \`|\`. N'insère JAMAIS de saut de ligne \`\\n\` ni de liste à puces multi-lignes à l'intérieur d'une cellule de tableau (sépare les éléments d'une même cellule par \` • \` ou \`; \`). Mets les seuils et mots-clés en **gras** dans les cellules.${profileInterpHint}
-- **ENCADRÉ ROSE [ RAPPEL CLINIQUE ] OU VERT [ RÈGLE D'OR ] :**
-  • Ajoute en fin d'objectif (ou après un point critique) un encadré concis :
-    \`[ RAPPEL CLINIQUE : ... ]\` (encadré rose pour un rappel sémiologique/physiopathologique/anatomique ou une note NB du professeur)
-    ou \`[ RÈGLE D'OR : ... ]\` (encadré vert émeraude pour le réflexe diagnostique ou thérapeutique majeur à verrouiller pour l'examen).`;
+      ? `CALIBRAGE STRICT « OBJECTIF DE DÉFINITION PURE » :
+- ${objScope.scopePromptRule}
+- ${objScope.editorialStyleRule}
+- INTERDICTION ABSOLUE : n'ajoute AUCUN encadré d'épidémiologie, d'intérêt, de pronostic, de diagnostic ou de traitement dans cet objectif de définition.`
+      : `CALIBRAGE STRICT « ${meta.profile.subjectLabel.toUpperCase()} » :
+- ${objScope.scopePromptRule}
+- ${objScope.editorialStyleRule}
+- ${PROFESSOR_EDITORIAL_PROSE_DOCTRINE}
+- Tableaux Markdown sur une seule ligne par rang commençant et finissant par \`|\` dès qu'au moins 2 entités/stades sont comparés.${profileInterpHint}
+- Ajoute uniquement si pertinent dans ce périmètre un encadré concis \`[ RÈGLE D'OR : ... ]\`.`;
 
     const objSystemPrompt = `Tu es ${meta.profile.specialistPersona} (${meta.facultyName}).
-Tu rédiges l'**${sp.label}** au sein de la **PARTIE II — RÉSUMÉ EXHAUSTIF AXÉ SUR LES OBJECTIFS OFFICIELS DU COURS** pour la leçon « ${meta.cleanCourseTitle} » (Discipline : ${meta.profile.subjectLabel} • ${meta.authorName}).
-
-INTERDICTION ABSOLUE :
-- Ne commence JAMAIS par "Absolument !", "Bien sûr !", "En tant que Professeur..." ou toute phrase d'introduction.
-- N'importe JAMAIS des grilles ou notions d'une autre discipline médicale sans rapport avec « ${meta.profile.subjectLabel} ».
-- N'invente JAMAIS de titre "Sous-partie" : conserve **mot pour mot** le titre officiel de l'objectif du professeur : \`## ${sp.label}\`.
-- N'écris JAMAIS la balise \`[SUB]\` : pour les sous-puces indentées de niveau 2, écris uniquement deux espaces suivis de \`◦ \` (\`  ◦ **[Terme] :** ...\`).
+Rédige exclusivement « ${sp.label} » pour le cours « ${meta.cleanCourseTitle} » (${meta.profile.subjectLabel}).
+Zéro phrase d'introduction IA, zéro mention « Page X » ou « Diapositive X », zéro séparateur « --- », zéro mot haché à la ligne.
 
 FORMAT EXACT ATTENDU :
 ${oIdx === 0 ? "=== PARTIE II — RÉSUMÉ EXHAUSTIF AXÉ SUR LES OBJECTIFS OFFICIELS DU COURS ===\n\n" : ""}## ${sp.label}
-★ Probabilité de sortie : [ex: Critique (95 %) ou Maximale (98 %) ou Très Élevée (90 %)] • Réf. Annales : [Sessions & QCM correspondants d'après la Partie I] • Cible QCM : [ex: Cas Clinique, Censure & Groupage (1+2+3)]
+★ Probabilité de sortie : [ex: Critique (95 %) ou Très Élevée (90 %)] • Réf. Annales : Sessions ${meta.facultyName} • Cible QCM : [Cas Clinique / Censure / Groupage]
 
 ${calibrationInstructions}`;
 
-    const objUserPrompt = `COURS : ${meta.cleanCourseTitle} (${meta.authorName} • ${meta.facultyName})
-
-LISTE COMPLÈTE DES OBJECTIFS DU COURS (pour ne pas empiéter sur les autres objectifs) :
-${sousParties.map((s) => `- ${s.label}`).join("\n")}
-
-CONTEXTE D'AUDIT (PARTIE I) :
-${partie1Content.slice(0, 3500)}
-
-OBJECTIF UNIQUE À RÉDIGER MAINTENANT :
+    const objUserPrompt = `OBJECTIF UNIQUE À RÉDIGER (ne jamais déborder sur les autres objectifs) :
 ## ${sp.label}
 
-DIAPOSITIVES DU COURS CORRESPONDANT À CET OBJECTIF :
-${sp.slidesContent.slice(0, 28000)}
+EXTRAIT CIBLÉ DU COURS :
+${sp.slidesContent.slice(0, 1800)}
 
 ${
   oIdx === 0
-    ? "Commence directement par la bannière :\n=== PARTIE II — RÉSUMÉ EXHAUSTIF AXÉ SUR LES OBJECTIFS OFFICIELS DU COURS ===\npuis enchaîne immédiatement avec :\n## " +
+    ? "Commence directement par :\n=== PARTIE II — RÉSUMÉ EXHAUSTIF AXÉ SUR LES OBJECTIFS OFFICIELS DU COURS ===\npuis :\n## " +
       sp.label
-    : "Commence directement à la première ligne par :\n## " + sp.label
+    : "Commence directement par :\n## " + sp.label
 }`;
 
     let objContent = await callArgonAIModel({

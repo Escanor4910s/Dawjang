@@ -144,7 +144,7 @@ export function MesQuizzesManager({
             return (
               <Card
                 key={item.id}
-                className="group border border-border/80 hover:border-primary/50 transition-all shadow-sm hover:shadow-md flex flex-col justify-between bg-card"
+                className="group border border-border/80 hover:border-primary/50 transition-[color,background-color,border-color,box-shadow,transform,opacity] shadow-sm hover:shadow-md flex flex-col justify-between bg-card"
               >
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-2">
@@ -283,7 +283,7 @@ export function MesQuizzesManager({
                             <div
                               key={cIdx}
                               className={cn(
-                                "flex items-center justify-between text-xs p-2 rounded-lg border transition-all",
+                                "flex items-center justify-between text-xs p-2 rounded-lg border transition-colors",
                                 isCorrect
                                   ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-800 dark:text-emerald-300 font-semibold"
                                   : "bg-muted/30 border-border/60 text-muted-foreground"

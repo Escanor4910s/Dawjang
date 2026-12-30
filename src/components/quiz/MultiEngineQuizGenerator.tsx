@@ -381,7 +381,7 @@ Format JSON: [{"question": "...", "choices": ["A", "B", "C", "D", "E"], "answer"
                   type="button"
                   onClick={() => setQuestionCount(count)}
                   className={cn(
-                    "px-3 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer",
+                    "px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer",
                     questionCount === count
                       ? "bg-card text-foreground shadow-2xs font-bold"
                       : "text-muted-foreground hover:text-foreground"

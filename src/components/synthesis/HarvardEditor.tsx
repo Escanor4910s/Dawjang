@@ -1,6 +1,6 @@
 // src/components/synthesis/HarvardEditor.tsx
 import React, { useState, useEffect, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -19,56 +19,57 @@ export const HarvardRenderer: React.FC<HarvardRendererProps> = ({
   markdown,
   className = "",
 }) => {
-  const components = {
-    h2: ({ node, ...props }: any) => {
-      const text = String(props.children || "");
+  const components: Components = {
+    hr: () => null,
+    h2: ({ children, className: h2ClassName }) => {
+      const text = String(children || "");
       const lower = text.toLowerCase();
 
-      let borderClass = "border-l-4 pl-3.5 py-1 my-5 text-lg font-bold rounded-r-md transition-all ";
+      let borderClass = "px-3.5 py-2 my-5 text-lg font-display font-semibold rounded-xl border transition-colors ";
       let icon = null;
 
       if (lower.includes("idée") || lower.includes("takeaway") || lower.includes("concept")) {
-        borderClass += "border-blue-500 bg-blue-50/60 dark:bg-blue-950/20 text-blue-700 dark:text-blue-300";
+        borderClass += "border-blue-500/30 bg-blue-50/60 dark:bg-blue-950/20 text-blue-700 dark:text-blue-300";
         icon = <Lightbulb className="w-4 h-4 inline mr-2 text-blue-500" />;
       } else if (lower.includes("mécanisme") || lower.includes("physiopath") || lower.includes("mecanisme")) {
-        borderClass += "border-amber-500 bg-amber-50/60 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300";
+        borderClass += "border-amber-500/30 bg-amber-50/60 dark:bg-amber-950/20 text-amber-700 dark:text-amber-300";
         icon = <Cog className="w-4 h-4 inline mr-2 text-amber-500" />;
       } else if (lower.includes("preuve") || lower.includes("clinique") || lower.includes("biologie")) {
-        borderClass += "border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300";
+        borderClass += "border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300";
         icon = <BarChart3 className="w-4 h-4 inline mr-2 text-emerald-500" />;
       } else if (lower.includes("décision") || lower.includes("action") || lower.includes("decision") || lower.includes("red flag")) {
-        borderClass += "border-rose-500 bg-rose-50/60 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300";
+        borderClass += "border-rose-500/30 bg-rose-50/60 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300";
         icon = <AlertOctagon className="w-4 h-4 inline mr-2 text-rose-500" />;
       } else {
-        borderClass += "border-primary text-primary bg-primary/5";
+        borderClass += "border-primary/30 text-primary bg-primary/5";
       }
 
       return (
-        <h2 className={`${borderClass} ${props.className || ""}`}>
+        <h2 className={`${borderClass} ${h2ClassName || ""}`}>
           {icon}
-          {props.children}
+          {children}
         </h2>
       );
     },
-    p: (props: any) => (
-      <p className="mb-3 text-foreground/90 leading-relaxed text-sm sm:text-base text-justify" {...props} />
+    p: ({ children, ...props }) => (
+      <p className="mb-3 text-foreground/90 leading-relaxed text-sm sm:text-base" {...props}>{children}</p>
     ),
-    ul: (props: any) => (
-      <ul className="list-disc list-outside ml-5 mb-3.5 space-y-1 text-sm sm:text-base" {...props} />
+    ul: ({ children, ...props }) => (
+      <ul className="list-disc list-outside ml-5 mb-3.5 space-y-1 text-sm sm:text-base" {...props}>{children}</ul>
     ),
-    ol: (props: any) => (
-      <ol className="list-decimal list-outside ml-5 mb-3.5 space-y-1 text-sm sm:text-base" {...props} />
+    ol: ({ children, ...props }) => (
+      <ol className="list-decimal list-outside ml-5 mb-3.5 space-y-1 text-sm sm:text-base" {...props}>{children}</ol>
     ),
-    li: (props: any) => (
-      <li className="leading-snug text-foreground/90" {...props} />
+    li: ({ children, ...props }) => (
+      <li className="leading-snug text-foreground/90" {...props}>{children}</li>
     ),
-    blockquote: (props: any) => (
-      <blockquote className="border-l-4 border-primary/50 bg-muted/40 p-3 my-3 italic rounded-r text-sm text-foreground/80" {...props} />
+    blockquote: ({ children, ...props }) => (
+      <blockquote className="border border-primary/25 bg-muted/40 p-3 my-3 italic rounded-xl text-sm text-foreground/80" {...props}>{children}</blockquote>
     ),
   };
 
   return (
-    <div className={`harvard-prose ${className}`}>
+    <div className={`objectives-verbatim-prose harvard-prose ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {markdown}
       </ReactMarkdown>
@@ -177,7 +178,7 @@ ${nextDecision.trim()}
   return (
     <div className={`space-y-4 ${className}`}>
       {/* BLOC 1 : IDÉE MAÎTRESSE */}
-      <Card className="border-l-4 border-l-blue-500 bg-card border-border shadow-xs rounded-xl overflow-hidden">
+      <Card className="border border-blue-500/30 bg-card shadow-sm rounded-xl overflow-hidden">
         <CardContent className="p-4 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-blue-600 dark:text-blue-400">
@@ -189,6 +190,9 @@ ${nextDecision.trim()}
             </Badge>
           </div>
           <textarea
+            id="harvard-editor-idee"
+            name="harvardIdee"
+            aria-label="Idée maîtresse"
             placeholder="Ex: Une phrase claire et percutante qui résume l'essence du concept médical et ses seuils physiologiques..."
             value={idee}
             onChange={(e) => {
@@ -202,7 +206,7 @@ ${nextDecision.trim()}
       </Card>
 
       {/* BLOC 2 : MÉCANISME */}
-      <Card className="border-l-4 border-l-amber-500 bg-card border-border shadow-xs rounded-xl overflow-hidden">
+      <Card className="border border-amber-500/30 bg-card shadow-sm rounded-xl overflow-hidden">
         <CardContent className="p-4 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-amber-600 dark:text-amber-400">
@@ -214,6 +218,9 @@ ${nextDecision.trim()}
             </Badge>
           </div>
           <textarea
+            id="harvard-editor-mecanisme"
+            name="harvardMecanisme"
+            aria-label="Mécanisme"
             placeholder="Ex: Description précise de l'architecture mécanistique : origine cellulaire, cascade biologique et pourquoi le phénomène survient..."
             value={mecanisme}
             onChange={(e) => {
@@ -227,7 +234,7 @@ ${nextDecision.trim()}
       </Card>
 
       {/* BLOC 3 : PREUVE CLINIQUE */}
-      <Card className="border-l-4 border-l-emerald-500 bg-card border-border shadow-xs rounded-xl overflow-hidden">
+      <Card className="border border-emerald-500/30 bg-card shadow-sm rounded-xl overflow-hidden">
         <CardContent className="p-4 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-emerald-600 dark:text-emerald-400">
@@ -239,6 +246,9 @@ ${nextDecision.trim()}
             </Badge>
           </div>
           <textarea
+            id="harvard-editor-preuve"
+            name="harvardPreuve"
+            aria-label="Preuve clinique"
             placeholder="Ex: Signes discriminants, constantes biologiques clés, critères diagnostiques, sensibilité/spécificité des examens..."
             value={preuve}
             onChange={(e) => {
@@ -252,7 +262,7 @@ ${nextDecision.trim()}
       </Card>
 
       {/* BLOC 4 : DÉCISION CLINIQUE */}
-      <Card className="border-l-4 border-l-rose-500 bg-card border-border shadow-xs rounded-xl overflow-hidden">
+      <Card className="border border-rose-500/30 bg-card shadow-sm rounded-xl overflow-hidden">
         <CardContent className="p-4 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-rose-600 dark:text-rose-400">
@@ -264,6 +274,9 @@ ${nextDecision.trim()}
             </Badge>
           </div>
           <textarea
+            id="harvard-editor-decision"
+            name="harvardDecision"
+            aria-label="Décision clinique"
             placeholder="Ex: Règle de décision thérapeutique pratique, conduite à tenir graduée, posologie et piège mortel / red flag à éviter absolument..."
             value={decision}
             onChange={(e) => {

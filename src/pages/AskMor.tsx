@@ -321,7 +321,7 @@ const AskMor = ({ embedded = false, initialMessage }: AskMorProps) => {
 
         {/* INPUT AREA */}
         <div className={`p-4 sm:p-6 bg-white/60 dark:bg-black/20 border-t border-border/50 backdrop-blur-md ${embedded ? "rounded-b-2xl" : ""}`}>
-          <div className="relative group flex items-end gap-3 bg-white dark:bg-slate-950 rounded-2xl border border-border/60 p-2 shadow-sm transition-all focus-within:border-primary/50 focus-within:shadow-[0_0_20px_rgba(var(--primary),0.1)] focus-within:bg-white dark:focus-within:bg-slate-900">
+          <div className="relative group flex items-end gap-3 bg-white dark:bg-slate-950 rounded-2xl border border-border/60 p-2 shadow-sm transition-[color,background-color,border-color,box-shadow,transform,opacity] focus-within:border-primary/50 focus-within:shadow-[0_0_20px_rgba(var(--primary),0.1)] focus-within:bg-white dark:focus-within:bg-slate-900">
             <Textarea
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
@@ -335,7 +335,7 @@ const AskMor = ({ embedded = false, initialMessage }: AskMorProps) => {
               disabled={isLoading || !question.trim() || !selectedCourseId}
               size="icon"
               aria-label={isLoading ? "Réponse de MOR en cours" : "Envoyer la question à MOR"}
-              className="h-[52px] w-[52px] shrink-0 rounded-xl bg-gradient-to-br from-primary to-indigo-600 text-white hover:opacity-90 shadow-lg shadow-primary/25 transition-all mb-1 mr-1"
+              className="h-[52px] w-[52px] shrink-0 rounded-xl bg-gradient-to-br from-primary to-indigo-600 text-white hover:opacity-90 shadow-lg shadow-primary/25 transition-[color,background-color,border-color,box-shadow,transform,opacity] mb-1 mr-1"
             >
               {isLoading ? (
                 <Loader2 className="h-5 w-5 animate-spin" />

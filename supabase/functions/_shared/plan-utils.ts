@@ -1,6 +1,15 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.1";
+import { getCorsHeaders } from "./auth-guard.ts";
 
 export type UserPlan = "gratuit" | "premium" | "pro" | "admin";
+
+/**
+ * Seuls le Plan Napoléon (pro) et les administrateurs disposent de l'escalade Sonnet 4.6.
+ * Les plans Initié (gratuit) et Taoïste (premium) restent 100 % sur le moteur économique Haiku 5.5.
+ */
+export function canUseSonnetPriority(plan: UserPlan): boolean {
+  return plan === "pro" || plan === "admin";
+}
 
 function getActivePlan(plan: unknown, expiresAt: unknown): UserPlan {
   if (typeof expiresAt === "string" && new Date(expiresAt).getTime() <= Date.now()) {
@@ -42,6 +51,7 @@ export async function checkUserPlan(
   req: Request,
   requirements: PlanRequirements
 ): Promise<PlanCheckResult> {
+  const reqCorsHeaders = getCorsHeaders(req);
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
@@ -56,7 +66,7 @@ export async function checkUserPlan(
       hasAccess: false,
       errorResponse: new Response(
         JSON.stringify({ error: "Authorization header manquant" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { status: 401, headers: { ...reqCorsHeaders, "Content-Type": "application/json" } }
       ),
     };
   }
@@ -73,7 +83,7 @@ export async function checkUserPlan(
       hasAccess: false,
       errorResponse: new Response(
         JSON.stringify({ error: "Token invalide ou expiré" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { status: 401, headers: { ...reqCorsHeaders, "Content-Type": "application/json" } }
       ),
     };
   }
@@ -129,7 +139,7 @@ export async function checkUserPlan(
           currentPlan: plan,
           upgradeRequired: true,
         }),
-        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { status: 403, headers: { ...reqCorsHeaders, "Content-Type": "application/json" } }
       ),
     };
   }
@@ -220,6 +230,36 @@ function checkBurstSafetyCap(
   return true;
 }
 
+const examBlockReservations = new WeakMap<
+  object,
+  { requestId: string; units: number; chargeKey: string }
+>();
+
+/**
+ * Clôture ('committed' ou 'refunded') la réservation fair-use posée par checkExamAiActionAccess
+ * sur `generate_examen_blanc_block` (évite l'auto-remboursement silencieux après 5 min).
+ */
+export async function finalizeExamAiAction(
+  user: { userId: string; plan: UserPlan },
+  body: Record<string, unknown>,
+  status: "committed" | "refunded",
+  actualUnits?: number,
+): Promise<void> {
+  const meta = examBlockReservations.get(body);
+  if (!meta) return;
+  examBlockReservations.delete(body);
+  if (status === "refunded" && meta.chargeKey) {
+    recentChargedBlockIds.delete(meta.chargeKey);
+  }
+  await finalizeAiUnits({
+    userId: user.userId,
+    requestId: meta.requestId,
+    status,
+    actualUnits: status === "committed" ? (actualUnits ?? meta.units) : undefined,
+    plan: user.plan,
+  });
+}
+
 export async function checkExamAiActionAccess(
   user: { userId: string; plan: UserPlan },
   body: Record<string, unknown>,
@@ -293,8 +333,32 @@ export async function checkExamAiActionAccess(
     const alreadyCharged = chargeKey ? (recentChargedBlockIds.get(chargeKey) || 0) > now : false;
 
     if (!alreadyCharged) {
-      const quota = await consumeDailyQuota(user.userId, "qcm", formats.length, user.plan);
-      if (!quota.allowed) return jsonError("Limite quotidienne de QCM atteinte.", 429);
+      if (user.plan === "gratuit") {
+        const quota = await consumeDailyQuota(user.userId, "qcm", formats.length, user.plan);
+        if (!quota.allowed) return jsonError("Limite quotidienne de QCM atteinte.", 429);
+      } else if (user.plan !== "admin") {
+        const examReqId = specId
+          ? `eb:${specId.slice(0, 64)}`
+          : `eb:${crypto.randomUUID()}`;
+        const reservation = await reserveAiUnits({
+          userId: user.userId,
+          requestId: examReqId,
+          feature: user.plan === "pro" ? "qcm_expert" : "qcm_std",
+          units: formats.length,
+          plan: user.plan,
+        });
+        if (!reservation.allowed) {
+          return jsonError(
+            "Limite fair-use d'Examen Blanc atteinte pour cette période.",
+            429
+          );
+        }
+        examBlockReservations.set(body, {
+          requestId: examReqId,
+          units: formats.length,
+          chargeKey,
+        });
+      }
       if (chargeKey) {
         recentChargedBlockIds.set(chargeKey, now + 3 * 60_000);
         if (recentChargedBlockIds.size > 500) {
@@ -309,7 +373,14 @@ export async function checkExamAiActionAccess(
   return null;
 }
 
-export type AiLedgerFeature = "qcm_std" | "qcm_expert" | "ocr_pages" | "summary" | "mor_chat";
+export type AiLedgerFeature =
+  | "qcm_std"
+  | "qcm_expert"
+  | "ocr_pages"
+  | "summary"
+  | "mor_chat"
+  | "flashcards"
+  | "smart_flashcards";
 
 export interface FairUseLimit {
   daily: number;
@@ -323,20 +394,28 @@ export const FAIR_USE_LIMITS: Record<Exclude<UserPlan, "admin">, Record<AiLedger
     ocr_pages: { daily: 0, monthly: 0 },
     summary: { daily: 1, monthly: 10 },
     mor_chat: { daily: 0, monthly: 0 },
+    flashcards: { daily: 0, monthly: 0 },
+    smart_flashcards: { daily: 1, monthly: 5 },
   },
   premium: {
-    qcm_std: { daily: 120, monthly: 2500 },
-    qcm_expert: { daily: 40, monthly: 300 },
-    ocr_pages: { daily: 80, monthly: 350 },
-    summary: { daily: 20, monthly: 200 },
-    mor_chat: { daily: 60, monthly: 1000 },
+    // Plan Taoïste (3 500 FCFA) — large pour un étudiant assidu, plafonné sous ~$2 en pire cas d'abus
+    qcm_std: { daily: 60, monthly: 800 },
+    qcm_expert: { daily: 20, monthly: 150 },
+    ocr_pages: { daily: 30, monthly: 100 },
+    summary: { daily: 5, monthly: 40 },
+    mor_chat: { daily: 30, monthly: 400 },
+    flashcards: { daily: 60, monthly: 600 },
+    smart_flashcards: { daily: 8, monthly: 50 },
   },
   pro: {
-    qcm_std: { daily: 250, monthly: 5000 },
-    qcm_expert: { daily: 80, monthly: 650 },
-    ocr_pages: { daily: 200, monthly: 1000 },
-    summary: { daily: 40, monthly: 500 },
-    mor_chat: { daily: 150, monthly: 3000 },
+    // Plan Napoléon (6 000 FCFA) — intensif concours + priorité Sonnet 4.6, rentable même au plafond
+    qcm_std: { daily: 150, monthly: 2000 },
+    qcm_expert: { daily: 40, monthly: 350 },
+    ocr_pages: { daily: 80, monthly: 300 },
+    summary: { daily: 10, monthly: 100 },
+    mor_chat: { daily: 80, monthly: 1200 },
+    flashcards: { daily: 150, monthly: 1800 },
+    smart_flashcards: { daily: 16, monthly: 120 },
   },
 };
 

@@ -193,10 +193,12 @@ export default function HarvardWorkflow({
 
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-semibold text-muted-foreground block mb-1">
+              <label htmlFor="harvard-workflow-title" className="text-xs font-semibold text-muted-foreground block mb-1">
                 Titre du résumé :
               </label>
               <input
+                id="harvard-workflow-title"
+                name="harvardTitle"
                 type="text"
                 className="w-full p-3 bg-muted/30 border border-border rounded-xl text-base sm:text-lg font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                 placeholder="Ex: Pathologies de l'Hémostase Primaire"
@@ -207,10 +209,12 @@ export default function HarvardWorkflow({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-muted-foreground block mb-1">
+              <label htmlFor="harvard-workflow-objectives" className="text-xs font-semibold text-muted-foreground block mb-1">
                 Objectifs pédagogiques (1 par ligne) :
               </label>
               <textarea
+                id="harvard-workflow-objectives"
+                name="harvardObjectives"
                 className="w-full p-3.5 bg-muted/30 border border-border rounded-xl h-36 font-sans text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary resize-y leading-relaxed"
                 placeholder="Ex :&#10;1. Définir le concept...&#10;2. Décrire la physiopathologie...&#10;3. Identifier la démarche..."
                 value={objectivesText}
@@ -258,7 +262,7 @@ export default function HarvardWorkflow({
                 <button
                   type="button"
                   onClick={() => setActiveTab("preview")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                     activeTab === "preview"
                       ? "bg-card text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
@@ -269,7 +273,7 @@ export default function HarvardWorkflow({
                 <button
                   type="button"
                   onClick={() => setActiveTab("blocks")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                     activeTab === "blocks"
                       ? "bg-card text-amber-600 font-bold shadow-xs"
                       : "text-muted-foreground hover:text-foreground"

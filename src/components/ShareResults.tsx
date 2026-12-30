@@ -58,7 +58,7 @@ export function ShareResults({
   return (
     <div
       className={cn(
-        "group rounded-xl border border-border/85 bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all duration-200 hover:border-foreground/20",
+        "group rounded-xl border border-border/85 bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors duration-200 hover:border-foreground/20",
         className
       )}
     >

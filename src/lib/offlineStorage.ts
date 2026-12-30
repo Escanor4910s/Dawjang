@@ -115,7 +115,7 @@ export async function clearPrivateOfflineData(userId?: string): Promise<void> {
   Object.keys(localStorage)
     .filter((key) => /^(?:dawjang|hippocampus)[_-]/i.test(key) && !preservedKeys.has(key))
     .forEach((key) => localStorage.removeItem(key));
-  const deletions = [deleteDatabase(LEGACY_DB_NAME)];
+  const deletions = [deleteDatabase(LEGACY_DB_NAME), deleteDatabase("keyval-store")];
   if (userId) deletions.push(deleteDatabase(`hippocampus-offline-${userId}`));
   if (typeof caches !== "undefined") {
     const names = await caches.keys();

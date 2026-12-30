@@ -186,20 +186,63 @@ describe.each(["generate-quiz", "dawjang-exam-ai"])("Protection de %s", (endpoin
   });
 });
 
-describe("Quota du chemin QCM classique", () => {
-  test("ne prétraite pas le cours lorsque le quota est épuisé", async () => {
+describe("Quota du chemin QCM v2 universel", () => {
+  test("bloque avant tout appel IA lorsque le quota est épuisé et rejette le mode faculte + routes legacy", async () => {
     mocks.profile.plan = "gratuit";
-    mocks.rpc.mockResolvedValue({ data: { allowed: false, remaining: 0 }, error: null });
-    const res = await handlers["generate-quiz"](request({ courseContent: lessonContent, questionCount: 3 }));
-    expect(res.status).toBe(429);
-    expect(mocks.rpc).toHaveBeenCalledWith("consume_daily_quota", {
-      p_user_id: "test-user", p_feature: "qcm", p_amount: 3, p_limit: 5,
+    mocks.rpc.mockImplementation((fnName: string) => {
+      if (fnName === "check_ai_rate_limit") {
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({
+        data: { allowed: false, remaining_day: 0, remaining_month: 0 },
+        error: null,
+      });
     });
+
+    const res = await handlers["generate-quiz"](
+      request({
+        action: "generate_qcm_v2",
+        mode: "entrainement",
+        courseContent: lessonContent,
+        questionCount: 5,
+      })
+    );
+    expect(res.status).toBe(429);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      "reserve_ai_units",
+      expect.objectContaining({
+        p_user_id: "test-user",
+        p_feature: "qcm_std",
+        p_units: 5,
+      })
+    );
     expect(mocks.preprocess).not.toHaveBeenCalled();
+
+    // Purge stricte du mode 45/60 et de la route legacy sans action
+    const resFaculte = await handlers["generate-quiz"](
+      request({ action: "generate_qcm_v2", mode: "faculte", questionCount: 45 })
+    );
+    expect(resFaculte.status).toBe(400);
+
+    const resLegacy = await handlers["generate-quiz"](
+      request({ courseContent: lessonContent, questionCount: 3 })
+    );
+    expect(resLegacy.status).toBe(400);
   });
 
   test("refuse un nombre de questions non numérique", async () => {
-    expect((await handlers["generate-quiz"](request({ courseContent: lessonContent, questionCount: "invalid" }))).status).toBe(400);
+    expect(
+      (
+        await handlers["generate-quiz"](
+          request({
+            action: "generate_qcm_v2",
+            mode: "entrainement",
+            courseContent: lessonContent,
+            questionCount: "invalid",
+          })
+        )
+      ).status
+    ).toBe(400);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });

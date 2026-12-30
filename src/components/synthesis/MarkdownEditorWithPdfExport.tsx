@@ -90,10 +90,13 @@ export default function MarkdownEditorWithPdfExport({
         {/* En-tête : Titre & Compteur de mots */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
           <input
+            id="markdown-editor-title"
+            name="synthesisTitle"
+            aria-label="Titre de la synthèse"
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full sm:flex-1 p-2 text-xl sm:text-2xl font-extrabold text-foreground bg-transparent focus:outline-none focus:border-b-2 border-primary transition-all"
+            className="w-full sm:flex-1 p-2 text-xl sm:text-2xl font-extrabold text-foreground bg-transparent focus:outline-none focus:border-b-2 border-primary transition-colors"
             placeholder="Titre de la synthèse..."
           />
           <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
@@ -135,6 +138,9 @@ export default function MarkdownEditorWithPdfExport({
           </div>
           {selectedTab === "write" ? (
             <textarea
+              id="markdown-editor-body"
+              name="synthesisMarkdown"
+              aria-label="Contenu Markdown de la synthèse"
               value={markdown}
               onChange={(e) => setMarkdown(e.target.value)}
               rows={18}
@@ -154,7 +160,7 @@ export default function MarkdownEditorWithPdfExport({
             onClick={handleDownloadPdf}
             disabled={isLoading}
             size="lg"
-            className="w-full py-4 text-base font-bold rounded-xl gap-2 shadow-sm transition-all"
+            className="w-full py-4 text-base font-bold rounded-xl gap-2 shadow-sm transition-[color,background-color,border-color,box-shadow,transform,opacity]"
           >
             {isLoading ? (
               <>

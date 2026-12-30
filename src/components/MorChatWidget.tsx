@@ -514,10 +514,18 @@ export function MorChatWidget() {
       if ((e.metaKey || e.ctrlKey) && e.key && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setIsOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setIsOpen((prev) => (prev ? false : prev));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onOpenMor = () => setIsOpen(true);
+    window.addEventListener("dawjang-open-mor-chat", onOpenMor);
+    return () => window.removeEventListener("dawjang-open-mor-chat", onOpenMor);
   }, []);
 
   useEffect(() => {
@@ -671,13 +679,13 @@ export function MorChatWidget() {
 
   return (
     <>
-      {/* WIDGET FLOTTANT PUREMENT CIRCULAIRE — EMBLÈME NOIR UNIQUEMENT */}
+      {/* WIDGET FLOTTANT PUREMENT CIRCULAIRE — DESKTOP UNIQUEMENT (MOBILE DANS HEADER) */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
           aria-label="Ouvrir le Professeur MOR"
-          className="group fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full border border-border/90 bg-white dark:bg-[#F5F3EE] text-[#141413] shadow-[0_8px_28px_-6px_rgba(0,0,0,0.18)] hover:shadow-[0_14px_34px_-6px_rgba(0,0,0,0.28)] transition-all duration-300 ease-editorial hover:-translate-y-0.5 hover:scale-[1.05] active:scale-95 focus:outline-none"
+          className="group fixed bottom-5 right-5 z-40 hidden md:flex h-14 w-14 items-center justify-center rounded-full border border-border/90 bg-white dark:bg-[#F5F3EE] text-[#141413] shadow-[0_8px_28px_-6px_rgba(0,0,0,0.18)] hover:shadow-[0_14px_34px_-6px_rgba(0,0,0,0.28)] transition-[transform,box-shadow] duration-300 ease-editorial hover:-translate-y-0.5 hover:scale-[1.05] active:scale-95 focus:outline-none"
         >
           <MorGeometricLogo className="h-11 w-11 text-[#141413] transition-transform duration-500 ease-editorial group-hover:scale-[1.04]" />
         </button>
@@ -685,14 +693,24 @@ export function MorChatWidget() {
 
       {/* FENÊTRE OUVERTE DU PROFESSEUR MOR */}
       {isOpen && (
-        <div
-          className={cn(
-            "fixed z-50 flex flex-col rounded-2xl border border-border bg-card shadow-[0_20px_60px_-15px_rgba(0,0,0,0.24)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden transition-all duration-200 animate-in fade-in slide-in-from-bottom-3",
-            isExpanded
-              ? "bottom-4 right-4 left-4 top-12 sm:left-auto sm:w-[680px] sm:h-[85vh]"
-              : "bottom-4 right-4 left-4 sm:left-auto sm:w-[430px] h-[600px] max-h-[84vh]"
-          )}
-        >
+        <>
+          <button
+            type="button"
+            aria-label="Fermer le Professeur MOR"
+            onClick={() => setIsOpen(false)}
+            className="fixed inset-0 z-[45] bg-black/40 backdrop-blur-[2px] md:hidden"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Professeur MOR"
+            className={cn(
+              "fixed z-50 flex flex-col border border-border bg-card shadow-[0_20px_60px_-15px_rgba(0,0,0,0.24)] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] overflow-hidden transition-[width,height,border-radius,box-shadow] duration-200 animate-in fade-in slide-in-from-bottom-3",
+              isExpanded
+                ? "inset-0 md:inset-auto md:bottom-4 md:right-4 md:w-[680px] md:h-[85vh] rounded-none md:rounded-2xl"
+                : "inset-x-0 bottom-0 h-[88dvh] rounded-t-[24px] rounded-b-none md:rounded-2xl md:inset-auto md:bottom-4 md:right-4 md:w-[430px] md:h-[600px] md:max-h-[84vh] pb-[env(safe-area-inset-bottom,0px)] md:pb-0"
+            )}
+          >
           {/* En-tête : Professeur MOR + Indicateur Web & Application */}
           <div className="flex items-center justify-between border-b border-border/80 bg-secondary/35 px-4 py-3.5">
             <div className="flex items-center gap-3">
@@ -705,7 +723,7 @@ export function MorChatWidget() {
                   <span className="text-[14px] font-semibold text-foreground">
                     Professeur MOR
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-primary/12 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-primary">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
                     <Globe className="h-2.5 w-2.5" /> Web & Studio
                   </span>
                 </div>
@@ -719,6 +737,7 @@ export function MorChatWidget() {
               <button
                 type="button"
                 onClick={handleResetConversation}
+                aria-label="Nouvelle discussion"
                 title="Nouvelle discussion"
                 className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
               >
@@ -727,8 +746,9 @@ export function MorChatWidget() {
               <button
                 type="button"
                 onClick={() => setIsExpanded(!isExpanded)}
+                aria-label={isExpanded ? "Format compact" : "Agrandir la fenêtre"}
                 title={isExpanded ? "Format compact" : "Agrandir la fenêtre"}
-                className="hidden sm:flex p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                className="hidden md:flex p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
               >
                 {isExpanded ? (
                   <Minimize2 className="h-3.5 w-3.5" />
@@ -739,6 +759,7 @@ export function MorChatWidget() {
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
+                aria-label="Fermer le Professeur MOR"
                 title="Fermer (⌘J)"
                 className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
               >
@@ -850,7 +871,7 @@ export function MorChatWidget() {
                     key={q}
                     type="button"
                     onClick={() => handleSend(q)}
-                    className="group w-full text-left flex items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/45 hover:bg-secondary/60 hover:border-foreground/25 px-3 py-2 text-[12px] text-muted-foreground hover:text-foreground transition-all"
+                    className="group w-full text-left flex items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/45 hover:bg-secondary/60 hover:border-foreground/25 px-3 py-2 text-[12px] text-muted-foreground hover:text-foreground transition-colors"
                   >
                     <span className="flex items-center gap-2 truncate">
                       <CornerDownRight className="h-3 w-3 text-primary shrink-0" />
@@ -866,6 +887,9 @@ export function MorChatWidget() {
           <div className="p-3 border-t border-border/80 bg-secondary/25">
             <div className="relative rounded-xl border border-border bg-card focus-within:border-primary/60 transition-colors px-3 py-2">
               <textarea
+                id="mor-chat-input"
+                name="morChatMessage"
+                aria-label="Message à votre professeur MOR"
                 ref={inputRef}
                 rows={2}
                 value={input}
@@ -899,7 +923,7 @@ export function MorChatWidget() {
                   onClick={() => handleSend()}
                   disabled={!input.trim() || isTyping}
                   className={cn(
-                    "flex h-7 w-7 items-center justify-center rounded-lg transition-all duration-150",
+                    "flex h-7 w-7 items-center justify-center rounded-lg transition-colors duration-150",
                     input.trim() && !isTyping
                       ? "bg-foreground text-background hover:bg-primary hover:text-primary-foreground shadow-sm"
                       : "bg-secondary text-muted-foreground/40 cursor-not-allowed"
@@ -910,7 +934,8 @@ export function MorChatWidget() {
               </div>
             </div>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </>
   );

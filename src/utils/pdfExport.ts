@@ -1,5 +1,5 @@
 import { saveAs } from "file-saver";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import React from "react";
 import type { QuizData } from "./QuizPDF";
 import type { PdfFontMode, PdfThemeKey } from "./MedicalDocumentPDF";

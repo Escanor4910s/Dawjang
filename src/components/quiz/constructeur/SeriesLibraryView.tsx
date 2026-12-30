@@ -1,7 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import type { CourseChapterBlock, CourseSourceItem, QuizSeriesSession } from "@/types/quiz";
+import type { CourseTrackOverview, TraversalOrder } from "@/types/qcmTrack";
 import type { EditorSummaryItem } from "@/components/synthesis/EditorView";
+import { buildPartTrackViewModels } from "@/hooks/useQcmTrackStore";
+import { PartTrackRow } from "./PartTrackRow";
 import {
   buildPartMemoPoints,
   computeSeriesStats,
@@ -33,6 +36,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ExpandableSearch } from "@/components/ui/ExpandableSearch";
 import {
   ArrowLeft,
   ArrowRight,
@@ -54,8 +58,6 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Search,
-  Sparkles,
   Square,
   Timer,
   Trash2,
@@ -72,6 +74,8 @@ interface SeriesLibraryViewProps {
   activeSeriesId: string;
   exportingPdfId: string | null;
   isGenerating: boolean;
+  isTriggerSpinning?: (triggerKey: string) => boolean;
+  isTriggerDisabled?: (triggerKey: string, allowSecondOrb?: boolean) => boolean;
   onOpenSeries: (series: QuizSeriesSession, asExamMode: boolean) => void;
   onResetSeries: (seriesId: string) => void;
   onExportPdf: (series: QuizSeriesSession) => void;
@@ -89,6 +93,39 @@ interface SeriesLibraryViewProps {
   onOpenSummary: (summaryId: string) => void;
   onCreateSummary: (courseId?: string) => void;
   onCreateNew: (preferredFolder?: string) => void;
+  /** Props optionnels Track QCM v3 (Multi-Couvertures C1..CN + Historique coulissant) */
+  trackOverviewsByHash?: Record<string, CourseTrackOverview>;
+  onLoadCourseTrackOverview?: (courseHash: string) => void;
+  onGenerateTrackSession?: (params: {
+    course: CourseSourceItem;
+    chapterIndex: number;
+    questionCount: number;
+    traversalOrder: TraversalOrder;
+    folderName?: string;
+    injectMissedCount?: number;
+    missedOnlyMode?: boolean;
+    triggerKey?: string;
+  }) => void;
+  onStartNextCoverageCycle?: (params: {
+    course: CourseSourceItem;
+    chapterIndex: number;
+    traversalOrder: TraversalOrder;
+    questionCount: number;
+    folderName?: string;
+    triggerKey?: string;
+  }) => void;
+  onOpenTrackSession?: (params: {
+    sessionId: string;
+    course: CourseSourceItem;
+    folderName?: string;
+    replayFresh: boolean;
+  }) => void;
+  onRenameTrackSession?: (
+    sessionId: string,
+    courseHash: string,
+    nextTitle: string
+  ) => Promise<boolean>;
+  onDeleteTrackSession?: (sessionId: string, courseHash: string) => Promise<boolean>;
 }
 
 interface LessonPartSlot {
@@ -166,6 +203,8 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
   activeSeriesId,
   exportingPdfId,
   isGenerating,
+  isTriggerSpinning,
+  isTriggerDisabled,
   onOpenSeries,
   onResetSeries,
   onExportPdf,
@@ -179,11 +218,19 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
   onOpenSummary,
   onCreateSummary,
   onCreateNew,
+  trackOverviewsByHash,
+  onLoadCourseTrackOverview,
+  onGenerateTrackSession,
+  onStartNextCoverageCycle,
+  onOpenTrackSession,
+  onRenameTrackSession,
+  onDeleteTrackSession,
 }) => {
   const prefersReducedMotion = useReducedMotion();
 
   // Navigation 2 niveaux : null = vue des Dossiers UE ; string = nom du dossier ouvert
   const [openFolderKey, setOpenFolderKey] = useState<string | null>(null);
+  const [folderSearch, setFolderSearch] = useState("");
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<LibraryScope>("all");
   const [expandedLessons, setExpandedLessons] = useState<Record<string, boolean>>({});
@@ -545,6 +592,28 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
     setExpandedLessons((prev) => ({ ...prev, [key]: !currentExpanded }));
   };
 
+  const requestedTrackHashesRef = useRef<Set<string>>(new Set());
+
+  // Hydrate gratuitement (0 crédit) les Tracks v3 des leçons dépliées (dédupliqué par hash)
+  useEffect(() => {
+    if (!onLoadCourseTrackOverview) return;
+    for (const group of filteredTrainingGroups) {
+      const isExpanded = Boolean(
+        expandedLessons[group.lessonKey] ?? filteredTrainingGroups.length === 1
+      );
+      const hash = group.sourceCourse?.courseHash;
+      if (
+        isExpanded &&
+        hash &&
+        !trackOverviewsByHash?.[hash] &&
+        !requestedTrackHashesRef.current.has(hash)
+      ) {
+        requestedTrackHashesRef.current.add(hash);
+        onLoadCourseTrackOverview(hash);
+      }
+    }
+  }, [filteredTrainingGroups, expandedLessons, onLoadCourseTrackOverview, trackOverviewsByHash]);
+
   const toggleBulkIds = (ids: string[]) => {
     setSelectedBulkIds((prev) => {
       const next = new Set(prev);
@@ -676,7 +745,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground">
           <BookOpen className="h-5 w-5" aria-hidden="true" />
         </div>
-        <h2 className="font-serif text-[24px] font-semibold text-foreground">
+        <h2 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-foreground">
           Aucune série enregistrée
         </h2>
         <p className="mx-auto mt-2 max-w-[440px] text-sm leading-relaxed text-muted-foreground">
@@ -700,27 +769,42 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
           NIVEAU 1 : VUE DES DOSSIERS (UNITÉS D'ENSEIGNEMENT / MATIÈRES)
          ===================================================================== */}
       {!activeFolder ? (
+        (() => {
+          const fq = folderSearch.trim().toLowerCase();
+          const visibleFolderBuckets = fq
+            ? folderBuckets.filter(
+                (b) =>
+                  b.folderName.toLowerCase().includes(fq) ||
+                  b.seriesItems.some(
+                    (s) =>
+                      s.displayTitle.toLowerCase().includes(fq) ||
+                      s.courseRootTitle.toLowerCase().includes(fq)
+                  )
+              )
+            : folderBuckets;
+          return (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="font-serif text-[28px] font-semibold leading-tight tracking-tight text-foreground">
-                Mes séries
-              </h1>
-              <p className="text-xs text-muted-foreground tabular-nums">
-                {folderBuckets.length} dossier{folderBuckets.length > 1 ? "s" : ""} ·{" "}
-                {seriesList.length} série{seriesList.length > 1 ? "s" : ""} classée
-                {seriesList.length > 1 ? "s" : ""} par matière ou UE
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-medium text-muted-foreground tabular-nums">
+              {visibleFolderBuckets.length} dossier{visibleFolderBuckets.length > 1 ? "s" : ""} ·{" "}
+              {seriesList.length} série{seriesList.length > 1 ? "s" : ""} par matière ou UE
+            </p>
 
             <div className="flex flex-wrap items-center gap-2">
+              <ExpandableSearch
+                value={folderSearch}
+                onChange={setFolderSearch}
+                placeholder="Rechercher un dossier ou une leçon…"
+                ariaLabel="Rechercher un dossier ou une leçon"
+                align="right"
+              />
               <button
                 type="button"
                 onClick={() => {
                   setNewFolderDraft("");
                   setCreatingFolder((v) => !v);
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-secondary/50 active:scale-[0.98]"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-secondary/50 active:scale-[0.98]"
               >
                 <FolderPlus className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                 <span>Nouveau dossier</span>
@@ -729,7 +813,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => onCreateNew()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>Nouvelle série</span>
@@ -741,10 +825,12 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
           {creatingFolder && (
             <form
               onSubmit={handleConfirmCreateFolder}
-              className="flex flex-wrap items-center gap-2 rounded-2xl border border-primary/40 bg-card p-3.5 shadow-xs"
+              className="flex flex-wrap items-center gap-2 rounded-2xl border border-primary/40 bg-card p-3.5 shadow-sm"
             >
               <Folder className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
               <input
+                id="series-library-new-folder"
+                name="newFolder"
                 type="text"
                 value={newFolderDraft}
                 onChange={(e) => setNewFolderDraft(e.target.value)}
@@ -772,8 +858,22 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
           )}
 
           {/* Grille de Dossiers académiques avec rapport statistique intégré */}
+          {visibleFolderBuckets.length === 0 ? (
+            <div className="rounded-2xl border border-border bg-card px-6 py-12 text-center space-y-2.5">
+              <p className="text-sm font-medium text-foreground">
+                Aucun dossier ne correspond à « {folderSearch} ».
+              </p>
+              <button
+                type="button"
+                onClick={() => setFolderSearch("")}
+                className="text-xs font-medium text-primary underline underline-offset-4"
+              >
+                Effacer la recherche
+              </button>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {folderBuckets.map((folder, idx) => {
+            {visibleFolderBuckets.map((folder, idx) => {
               const exactPct =
                 folder.totalQuestions > 0
                   ? (folder.exactQuestions / folder.totalQuestions) * 100
@@ -800,7 +900,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                   className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border/90 bg-card transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-[2px] hover:border-foreground/25 hover:shadow-[0_14px_34px_-22px_rgba(20,24,22,0.28)]"
                 >
                   {/* Onglet supérieur discret façon chemise de faculté */}
-                  <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
+                  <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 sm:px-5 sm:pt-5">
                     <button
                       type="button"
                       onClick={() => {
@@ -812,7 +912,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                       }}
                       className="flex min-w-0 flex-1 items-start gap-3.5 text-left focus-visible:outline-none"
                     >
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/8 text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
                         <Folder className="h-5 w-5" aria-hidden="true" />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -885,7 +985,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                       setBulkMode(false);
                       setSelectedBulkIds(new Set());
                     }}
-                    className="w-full space-y-3 border-t border-border/70 bg-secondary/20 px-5 py-3.5 text-left transition-colors group-hover:bg-secondary/35 focus-visible:outline-none"
+                    className="w-full space-y-3 border-t border-border/70 bg-secondary/20 px-4 py-3 sm:px-5 sm:py-3.5 text-left transition-colors group-hover:bg-secondary/35 focus-visible:outline-none"
                   >
                     <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
                       <div className="flex items-center gap-3">
@@ -911,7 +1011,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                     >
                       {exactPct > 0 && (
                         <div
-                          className="h-full bg-[#14533E] dark:bg-emerald-500"
+                          className="h-full bg-emerald-600 dark:bg-emerald-500"
                           style={{ width: `${exactPct}%` }}
                         />
                       )}
@@ -956,7 +1056,10 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
               );
             })}
           </div>
+          )}
         </>
+          );
+        })()
       ) : (
         /* ===================================================================
            NIVEAU 2 : INTÉRIEUR DU DOSSIER OUVERT (STATS + RECHERCHE + LEÇONS)
@@ -986,7 +1089,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                     className="h-4 w-4 shrink-0 text-primary"
                     aria-hidden="true"
                   />
-                  <h1 className="truncate font-serif text-[25px] font-semibold leading-tight text-foreground">
+                  <h1 className="truncate font-display text-[22px] font-semibold leading-tight tracking-[-0.02em] text-foreground">
                     {activeFolder.folderName}
                   </h1>
                 </div>
@@ -1113,7 +1216,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
 
           {/* Barre de suppression en masse quand la sélection multiple est active */}
           {bulkMode && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/8 px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs">
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -1157,37 +1260,12 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
             </div>
           )}
 
-          {/* Barre de recherche + Onglets Tout | Entraînement | Concours (à l'intérieur du dossier) */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={`Rechercher dans ${activeFolder.folderName}…`}
-                aria-label={`Rechercher dans ${activeFolder.folderName}`}
-                className="h-10 w-full rounded-xl border border-border bg-card pl-10 pr-9 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  aria-label="Effacer la recherche"
-                  className="absolute right-2 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
+          {/* Loupe extensible + Onglets Tout | Entraînement | Concours (à l'intérieur du dossier) */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div
               role="tablist"
               aria-label="Filtrer par catégorie de séries"
-              className="inline-flex shrink-0 rounded-xl border border-border bg-secondary/45 p-0.5"
+              className="flex max-w-full overflow-x-auto no-scrollbar rounded-xl border border-border bg-secondary/45 p-0.5 sm:inline-flex"
             >
               {(
                 [
@@ -1218,6 +1296,14 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                 );
               })}
             </div>
+
+            <ExpandableSearch
+              value={search}
+              onChange={setSearch}
+              placeholder={`Rechercher dans ${activeFolder.folderName}…`}
+              ariaLabel={`Rechercher dans ${activeFolder.folderName}`}
+              align="right"
+            />
           </div>
 
           {filteredTrainingGroups.length + filteredConcours.length + filteredRevisions.length ===
@@ -1335,7 +1421,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                   >
                                     {exactShare > 0 && (
                                       <div
-                                        className="h-full bg-[#14533E] dark:bg-emerald-500"
+                                        className="h-full bg-emerald-600 dark:bg-emerald-500"
                                         style={{ width: `${exactShare * 100}%` }}
                                       />
                                     )}
@@ -1413,13 +1499,89 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                       onClick={() => onCreateSummary(group.sourceCourse?.id)}
                                       className="inline-flex shrink-0 items-center gap-1 font-medium text-primary underline-offset-4 hover:underline"
                                     >
-                                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                                      <FileText className="h-3 w-3" aria-hidden="true" />
                                       <span>Créer la fiche de cette leçon</span>
                                     </button>
                                   </>
                                 )}
                               </div>
 
+                              {/* Track v3 Multi-Couvertures (C1..CN + tiroir coulissant) si la leçon est rattachée à un support segmenté */}
+                              {group.sourceCourse &&
+                              onGenerateTrackSession &&
+                              onStartNextCoverageCycle &&
+                              onOpenTrackSession &&
+                              onRenameTrackSession &&
+                              onDeleteTrackSession ? (
+                                <div className="divide-y divide-border/80">
+                                  {buildPartTrackViewModels(
+                                    group.sourceCourse,
+                                    group.sourceCourse.courseHash
+                                      ? trackOverviewsByHash?.[group.sourceCourse.courseHash] ||
+                                          null
+                                      : null
+                                  ).map((partVm) => {
+                                    const partKey = `part:${partVm.segmentId}`;
+                                    return (
+                                    <PartTrackRow
+                                      key={`${group.lessonKey}::track_${partVm.segmentId}`}
+                                      part={partVm}
+                                      isSpinning={
+                                        isTriggerSpinning ? isTriggerSpinning(partKey) : false
+                                      }
+                                      isDisabled={
+                                        isTriggerDisabled
+                                          ? isTriggerDisabled(partKey, false)
+                                          : isGenerating
+                                      }
+                                      onGenerateSession={(req) =>
+                                        onGenerateTrackSession({
+                                          course: group.sourceCourse!,
+                                          chapterIndex: req.chapterIndex,
+                                          questionCount: req.questionCount,
+                                          traversalOrder: req.traversalOrder,
+                                          folderName: activeFolder.folderName,
+                                          injectMissedCount: req.injectMissedCount,
+                                          missedOnlyMode: req.missedOnlyMode,
+                                          triggerKey: partKey,
+                                        })
+                                      }
+                                      onStartNextCycle={(req) =>
+                                        onStartNextCoverageCycle({
+                                          course: group.sourceCourse!,
+                                          chapterIndex: req.chapterIndex,
+                                          traversalOrder: req.traversalOrder,
+                                          questionCount: req.questionCount,
+                                          folderName: activeFolder.folderName,
+                                          triggerKey: partKey,
+                                        })
+                                      }
+                                      onOpenSession={(sessionId, replayFresh) =>
+                                        onOpenTrackSession({
+                                          sessionId,
+                                          course: group.sourceCourse!,
+                                          folderName: activeFolder.folderName,
+                                          replayFresh,
+                                        })
+                                      }
+                                      onRenameSession={(sessionId, nextTitle) =>
+                                        onRenameTrackSession(
+                                          sessionId,
+                                          group.sourceCourse?.courseHash || "",
+                                          nextTitle
+                                        )
+                                      }
+                                      onDeleteSession={(sessionId) =>
+                                        onDeleteTrackSession(
+                                          sessionId,
+                                          group.sourceCourse?.courseHash || ""
+                                        )
+                                      }
+                                    />
+                                    );
+                                  })}
+                                </div>
+                              ) : (
                               <ol className="divide-y divide-border/80">
                                 {group.parts.map((part) => {
                                   const pSeries = part.series;
@@ -1476,7 +1638,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                                 {part.title}
                                               </p>
                                               {isFinished ? (
-                                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                                                   <CheckCircle2
                                                     className="h-3 w-3"
                                                     aria-hidden="true"
@@ -1498,7 +1660,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                                 >
                                                   {pStats.exact > 0 && (
                                                     <div
-                                                      className="h-full bg-[#14533E] dark:bg-emerald-500"
+                                                      className="h-full bg-emerald-600 dark:bg-emerald-500"
                                                       style={{
                                                         width: `${
                                                           (pStats.exact /
@@ -1603,7 +1765,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                               }
                                               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-3.5 text-xs font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                             >
-                                              <Sparkles
+                                              <Plus
                                                 className="h-3.5 w-3.5"
                                                 aria-hidden="true"
                                               />
@@ -1702,6 +1864,46 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                   );
                                 })}
                               </ol>
+                              )}
+
+                              {/* Séries antérieures pré-v3 éventuellement présentes (jamais orphelines) */}
+                              {group.sourceCourse &&
+                                onGenerateTrackSession &&
+                                group.parts.some(
+                                  (p) => p.series && !p.series.trackSessionId
+                                ) && (
+                                  <div className="border-t border-border/70 pt-3 space-y-1.5">
+                                    <p className="text-[11px] font-medium text-muted-foreground">
+                                      Séries précédentes
+                                    </p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {group.parts
+                                        .flatMap((p) => [p.series, ...p.extraSeries])
+                                        .filter(
+                                          (s): s is QuizSeriesSession =>
+                                            Boolean(s && !s.trackSessionId)
+                                        )
+                                        .map((legacy) => {
+                                          const lStats = computeSeriesStats(legacy);
+                                          return (
+                                            <button
+                                              key={legacy.id}
+                                              type="button"
+                                              onClick={() => onOpenSeries(legacy, false)}
+                                              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[11px] font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+                                            >
+                                              <span className="max-w-[180px] truncate">
+                                                {legacy.displayTitle}
+                                              </span>
+                                              <span className="font-mono-metric text-muted-foreground tabular-nums">
+                                                {lStats.answered}/{lStats.total}
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                    </div>
+                                  </div>
+                                )}
                             </div>
                           )}
                         </div>
@@ -1711,12 +1913,12 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                 </section>
               )}
 
-              {/* BLOC 2 — CONCOURS & ÉPREUVES */}
+              {/* BLOC 2 — NIVEAU CONCOURS */}
               {filteredConcours.length > 0 && (
                 <section aria-labelledby="series-sec-concours" className="space-y-3.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h2 id="series-sec-concours" className="text-base font-semibold text-foreground">
-                      Concours et Épreuves Faculté
+                      Niveau Concours
                     </h2>
                     <p className="text-xs text-muted-foreground">
                       Accès direct en un clic vers la passation.
@@ -1776,12 +1978,12 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                   <GraduationCap className="h-3 w-3" aria-hidden="true" />
                                   <span>
                                     {series.isFacultyExamPreset
-                                      ? "Épreuve Faculté 45/60"
+                                      ? "Concours (archive 45)"
                                       : "Niveau Concours"}
                                   </span>
                                 </span>
                                 {isFinished && (
-                                  <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                                     Terminée
                                   </span>
                                 )}
@@ -1794,7 +1996,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
                                 >
                                   {exactPct > 0 && (
                                     <div
-                                      className="h-full bg-[#14533E] dark:bg-emerald-500"
+                                      className="h-full bg-emerald-600 dark:bg-emerald-500"
                                       style={{ width: `${exactPct}%` }}
                                     />
                                   )}
@@ -1936,7 +2138,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
       >
         <DialogContent className="sm:max-w-[420px] rounded-2xl border border-border bg-card">
           <DialogHeader>
-            <DialogTitle className="font-serif text-xl font-normal">
+            <DialogTitle className="font-display text-lg font-semibold tracking-tight">
               Renommer le dossier
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
@@ -1945,6 +2147,9 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
           </DialogHeader>
           <form onSubmit={handleConfirmRenameFolder} className="space-y-4">
             <input
+              id="series-library-rename-draft"
+              name="renameDraft"
+              aria-label="Nouveau nom"
               type="text"
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
@@ -1981,7 +2186,7 @@ export const SeriesLibraryView: React.FC<SeriesLibraryViewProps> = ({
       >
         <DialogContent className="sm:max-w-[440px] rounded-2xl border border-border bg-card">
           <DialogHeader>
-            <DialogTitle className="font-serif text-xl font-normal">
+            <DialogTitle className="font-display text-lg font-semibold tracking-tight">
               Supprimer le dossier « {deletingFolder?.folderName} » ?
             </DialogTitle>
             <DialogDescription className="text-xs leading-relaxed text-muted-foreground">

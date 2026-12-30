@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   DEFAULT_STUDIO_THEME,
   getSavedStudioTheme,
@@ -75,26 +75,36 @@ export function ThemeProvider({
     }
   }, [theme]);
 
-  const value: ThemeProviderState = {
-    theme,
-    setTheme: (nextTheme: Theme) => {
+  const setTheme = useCallback(
+    (nextTheme: Theme) => {
       localStorage.setItem(storageKey, nextTheme);
       setThemeState(nextTheme);
     },
-    resolvedMode,
-    studioTheme,
-    setStudioTheme: (nextStudioTheme: StudioThemeId) => {
-      saveStudioTheme(nextStudioTheme);
-      setStudioThemeState(nextStudioTheme);
-      const root = window.document.documentElement;
-      if (root.getAttribute("data-landing") !== "true") {
-        root.setAttribute("data-studio-theme", nextStudioTheme);
-      }
-      window.dispatchEvent(
-        new CustomEvent("dawjang-studio-theme-changed", { detail: nextStudioTheme })
-      );
-    },
-  };
+    [storageKey]
+  );
+
+  const setStudioTheme = useCallback((nextStudioTheme: StudioThemeId) => {
+    saveStudioTheme(nextStudioTheme);
+    setStudioThemeState(nextStudioTheme);
+    const root = window.document.documentElement;
+    if (root.getAttribute("data-landing") !== "true") {
+      root.setAttribute("data-studio-theme", nextStudioTheme);
+    }
+    window.dispatchEvent(
+      new CustomEvent("dawjang-studio-theme-changed", { detail: nextStudioTheme })
+    );
+  }, []);
+
+  const value = useMemo<ThemeProviderState>(
+    () => ({
+      theme,
+      setTheme,
+      resolvedMode,
+      studioTheme,
+      setStudioTheme,
+    }),
+    [theme, setTheme, resolvedMode, studioTheme, setStudioTheme]
+  );
 
   return (
     <ThemeProviderContext.Provider {...props} value={value}>

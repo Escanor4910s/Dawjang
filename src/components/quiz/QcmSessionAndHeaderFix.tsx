@@ -281,7 +281,7 @@ export const LockedSingleLineHeader: React.FC<{
               type="button"
               onClick={() => onSelectTab(item.id)}
               style={{ whiteSpace: "nowrap" }}
-              className={`relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all flex items-center gap-2 ${
+              className={`relative px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-center gap-2 ${
                 active
                   ? "bg-card text-foreground shadow-sm border border-border/60"
                   : "text-muted-foreground hover:text-foreground"
@@ -445,7 +445,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
                         : `Question ${idx + 1} : Faussée (Erreur) ✗`
                       : `Question ${idx + 1} (En attente)`
                   }
-                  className={`w-9 h-9 rounded-xl text-xs transition-all flex items-center justify-center relative border ${buttonClasses}`}
+                  className={`w-9 h-9 rounded-xl text-xs transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-center justify-center relative border ${buttonClasses}`}
                 >
                   <span>{idx + 1}</span>
                   {isDone && (
@@ -503,7 +503,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
             <button
               type="button"
               onClick={() => onToggleFlag(currentQ.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                 isFlagged
                   ? "border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300"
                   : "border-border bg-card text-muted-foreground hover:text-foreground"
@@ -682,7 +682,7 @@ export const EliteQuestionSessionPlayer: React.FC<{
                     if (isValidated) return;
                     onToggleOption(currentQ.id, displayLetter, isSingleChoice);
                   }}
-                  className={`rounded-2xl border p-4 transition-all duration-150 cursor-pointer ${cardClasses}`}
+                  className={`rounded-2xl border p-4 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 cursor-pointer ${cardClasses}`}
                 >
                   <div className="flex items-start gap-4">
                     <div

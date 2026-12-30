@@ -16,16 +16,18 @@ import {
 } from "../_shared/summary-engine.ts";
 import {
   buildEliteSynthesisPrompt,
+  postProcessSynthesisOutput,
   DEFAULT_SYNTHESIS_CONFIG,
   type SynthesisConfig,
   type SynthesisDoctrine,
 } from "../_shared/synthesis-engine-v3.ts";
+import { resolveDefaultAiModel } from "../_shared/llm.ts";
 import { validateSummaryInputs } from "../_shared/medical-input-guard.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-const MODEL = Deno.env.get("SUMMARY_MODEL") || "google/gemini-3.7-flash"; // qualité max : "google/gemini-3.8-flash"
+const MODEL = Deno.env.get("SUMMARY_MODEL")?.trim() || resolveDefaultAiModel();
 const ENFORCE_PLAN = true;
 const BUCKET = "course-files";
 const DENSITY: Record<string, number> = { essential: 0.25, balanced: 0.35, detailed: 0.5 };
@@ -47,10 +49,10 @@ P4 MÉTA-DIAPOSITIVES INTERDITES — Les diapositives « Objectifs », « Plan �
 P5 UN OBJECTIF = UNE RÉPONSE PROPRE ET UNIQUE — Deux objectifs différents ne doivent JAMAIS avoir le même contenu. Si le cours aborde deux entités différentes (ex. Déficit en G6PD vs Déficit en PK), dissocie-les scrupuleusement : ne recopie jamais les caractéristiques de l'une sur l'autre.
 P6 LECTURE VISUELLE & ANTIMACRO — Lis les tableaux, algorithmes et schémas du cours (ex. arbres décisionnels, bilans en images). Remplace les symboles : ↗ = augmenté, ↘ = diminué, « ˃ » = « > », « ˂ » = « < ». Supprime sans exception les puces corrompues de polices Wingdings/Symbol (ex. « qForme latente » → « Forme latente », carrés, losanges, Ø).
 P7 NUMÉROTATION EXACTE — Respecte le nombre et l'ordre des objectifs du cours. L'énoncé (statement) est nettoyé : une seule phrase grammaticalement correcte, sans numéro de diapositive, sans résidu d'autres phrases.
-P8 LANGAGE MÉDICAL TÉLÉGRAPHIQUE — Style médical dense, précis, sans formules de politesse ni fioritures.
+P8 RÉDACTION MÉDICALE MAGISTRALE FLUIDE — Phrases complètes, claires et naturelles de niveau Professeur Titulaire (aucun mot isolé haché à la ligne, aucune mention « Page N » ou « --- »).
 
-FORME CALIBRÉE SELON LE VERBE COGNITIF DE L'OBJECTIF (Bloom Taxonomy)
-• definir — Définition nosologique et physiopathologique complète et approfondie. Développe les critères nosologiques, les mécanismes, les formes cliniques et les seuils chiffrés majeurs dans "points" sans aucune limitation arbitraire de longueur.
+FORME CALIBRÉE ET CLOISONNÉE SELON LE VERBE COGNITIF DE L'OBJECTIF (Bloom Taxonomy)
+• definir — Définition nosologique/clinique officielle STRICTE et seuils chiffrés constitutifs de cette définition uniquement, rédigée en phrases complètes. INTERDICTION FORMELLE d'y inclure l'intérêt, l'épidémiologie, la physiopathologie, les formes cliniques, le diagnostic, le pronostic ou le traitement si l'intitulé de l'objectif ne les mentionne pas.
 • citer (Citer, Énumérer, Lister) — "points" = liste STRICTE, EXHAUSTIVE et PRÉCISE des éléments demandés, une puce claire par élément. "lead" = intitulé synthétique (ex. « 3 mécanismes étiologiques majeurs »).
 • decrire (Décrire, Expliquer, Reconnaître) — "points" regroupés par rubrique ("label" : phase, système, mécanisme causal), une ligne dense par rubrique. Physiopathologie sous forme de chaîne causale fléchée explicite « Cause → Événement cellulaire → Conséquence clinique ». "lead" = 1 phrase de synthèse globale.
 • interpreter (Interpréter, Diagnostiquer, Comparer, Classer) — Structurer sous forme de tableau "table" si comparaison d'entités ; sinon points clés avec critères majeurs/mineurs et valeurs seuils précises.
@@ -103,9 +105,8 @@ const SUMMARY_SCHEMA = S({
 // ───────────── APPEL IA (repli intelligent multi-modèles et schémas) ─────────────
 const CANDIDATE_MODELS = [
   MODEL,
-  "google/gemini-3.7-flash",
-  "google/gemini-3.8-flash",
-  "google/gemini-3-flash-preview",
+  "google/gemini-2.5-flash",
+  "google/gemini-2.5-flash-lite",
   "openai/gpt-4.1-mini",
 ];
 
@@ -118,18 +119,35 @@ async function callModel(
 ): Promise<string> {
   const orKey = Deno.env.get("OPENROUTER_API_KEY");
   const lovKey = Deno.env.get("LOVABLE_API_KEY");
-  if (!orKey && !lovKey) throw Object.assign(new Error("Configuration IA manquante (OPENROUTER_API_KEY)."), { status: 500 });
+  const geminiKey = Deno.env.get("GEMINI_API_KEY");
+  if (!orKey && !lovKey && !geminiKey) {
+    throw Object.assign(new Error("Configuration IA manquante (OPENROUTER_API_KEY / GEMINI_API_KEY)."), { status: 500 });
+  }
 
-  const url = orKey ? "https://openrouter.ai/api/v1/chat/completions" : "https://ai.gateway.lovable.dev/v1/chat/completions";
-  const headers: Record<string, string> = { "Content-Type": "application/json", Authorization: `Bearer ${orKey || lovKey}` };
-  if (orKey) { headers["HTTP-Referer"] = Deno.env.get("APP_PUBLIC_URL") || "https://dawjang.app"; headers["X-Title"] = "DawJang"; }
+  const useDirectGemini = !orKey && !lovKey && !!geminiKey;
+  const url = orKey
+    ? "https://openrouter.ai/api/v1/chat/completions"
+    : lovKey
+    ? "https://ai.gateway.lovable.dev/v1/chat/completions"
+    : "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${orKey || lovKey || geminiKey}`,
+  };
+  if (orKey) {
+    headers["HTTP-Referer"] = Deno.env.get("APP_PUBLIC_URL") || "https://dawjang.app";
+    headers["X-Title"] = "DawJang";
+  }
 
   const parts: unknown[] = [{ type: "text", text: userText }];
-  const withPdf = !!(orKey && pdfDataUrl); // la passerelle Lovable n'est pas garantie pour les PDF
+  const withPdf = !!(orKey && pdfDataUrl); // lecture PDF native OpenRouter
   if (withPdf) parts.push({ type: "file", file: { filename: "cours.pdf", file_data: pdfDataUrl } });
 
   let lastErr = "Réponse IA invalide";
-  const modelsToTry = Array.from(new Set(CANDIDATE_MODELS.filter(Boolean)));
+  const rawModels = useDirectGemini
+    ? ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    : CANDIDATE_MODELS;
+  const modelsToTry = Array.from(new Set(rawModels.filter(Boolean)));
 
   for (const targetModel of modelsToTry) {
     const base: Record<string, unknown> = {
@@ -364,22 +382,44 @@ ${compiledExams}`;
         examAuditDossier = `Aucun fichier d'annale joint : analyse l'incidence et la probabilité de sortie de chaque sous-partie selon les standards docimologiques universitaires de la spécialité (${targetSubject || title || "discipline du cours"}).`;
       }
 
+      const argonObjectives: string[] =
+        Array.isArray(body.objectives) && body.objectives.length > 0
+          ? body.objectives
+          : extractObjectivesFromCourseText(text);
+
+      const argonObjectivesScopeBlock =
+        argonObjectives.length > 0
+          ? `\nLISTE OFFICIELLE DES OBJECTIFS À RESPECTER ET CLOISONNER STRICTEMENT EN PARTIE 2 :\n${argonObjectives
+              .map((obj, idx) => {
+                const cleanObj = obj.replace(/^(?:objectif\s*\d+\s*[:.\-–—]\s*|\d+\s*[.)\-–—]\s*)/i, "").trim();
+                const isPureDef =
+                  /^(?:d[ée]finir|d[ée]finition)\b/i.test(cleanObj) &&
+                  !/\b(int[ée]r[êe]t|[ée]pid[ée]miolog|physiopath|m[ée]canisme|clinique|diagnostic|[ée]tiolog|pronostic|traitement)\b/i.test(cleanObj);
+                return isPureDef
+                  ? `${idx + 1}. === OBJECTIF ${idx + 1} : ${cleanObj} === → DÉFINITION STRICTE SEULE (1 paragraphe fluide de 2 à 4 phrases complètes + seuils définitionnels). INTERDICTION FORMELLE d'y ajouter intérêt, épidémiologie, diagnostic, pronostic ou traitement !`
+                  : `${idx + 1}. === OBJECTIF ${idx + 1} : ${cleanObj} === → Répondre EXCLUSIVEMENT à cet intitulé en phrases complètes et tableaux Markdown, sans empiéter sur les autres objectifs.`;
+              })
+              .join("\n")}\n`
+          : "";
+
       const commonFormattingRules = `
-RÈGLES TYPOGRAPHIQUES STRICTES (POUR LE MOTEUR PDF SAINT GRAAL) :
-1. JAMAIS de hashtag (#) pour les titres :
+RÈGLES TYPOGRAPHIQUES ET ÉDITORIALES STRICTES (STANDARD PROFESSEUR TITULAIRE) :
+1. TITRES PROPRES SANS SÉPARATEURS PARASITES :
    - Utilise === TITRE === sur une ligne seule pour les grandes parties et les Objectifs.
    - Utilise -- Sous-titre -- sur une ligne seule pour les sous-sections.
-2. MISE EN GRAS INLINE OBLIGATOIRE :
-   - Entoure systématiquement les termes clés, seuils chiffrés, classifications, signes radiologiques ou biologiques, médicaments/gestes et conclusions par **deux astérisques**.
+   - N'écris JAMAIS « Page X », « Diapositive X », ni de ligne de tirets « --- » ou « *** ».
+2. PROSE MÉDICALE FLUIDE EN PHRASES COMPLÈTES :
+   - Rédige avec de vraies phrases complètes, fluides et grammaticalement irréprochables. Ne hache JAMAIS des mots isolés à la ligne sans verbe.
+   - Entoure proprement les termes clés, seuils chiffrés, classifications et molécules par **deux astérisques** (sans espace interne ni astérisque orphelin).
 3. TABLEAUX MARKDOWN COMPLETS :
    - Utilise la syntaxe | Colonne 1 | Colonne 2 | Colonne 3 | Colonne 4 | avec une ligne d'en-tête et la ligne de séparation | :--- | :--- | :--- | :--- |.
    - Ne laisse JAMAIS un tableau inachevé ou vide.
 4. ENCADRÉS DE HAUT RENDEMENT, RAPPELS ET AVERTISSEMENTS :
-   - Utilise [ RENDEMENT EXAMEN : ... ] ou [ RÈGLE D'OR : ... ] (s'affichera en boîte émeraude).
-   - Utilise [ RAPPEL CLINIQUE : ... ] (s'affichera en boîte rose bordeaux).
-   - Utilise [ AVERTISSEMENT / PIÈGE N°X : ... ] (s'affichera en boîte ambre/or).
-5. PUCES ET INDENTATIONS :
-   - Utilise • pour les points principaux.
+   - Utilise [ RENDEMENT EXAMEN : ... ] ou [ RÈGLE D'OR : ... ] (boîte émeraude).
+   - Utilise [ RAPPEL CLINIQUE : ... ] (boîte rose bordeaux, uniquement si pertinent dans le périmètre de l'objectif).
+   - Utilise [ AVERTISSEMENT / PIÈGE N°X : ... ] (boîte ambre/or).
+5. PUCES STRUCTURÉES :
+   - Utilise • pour les points principaux (chacun rédigé en une proposition complète).
    - Utilise - en début de ligne pour les sous-points indentés.
    - Utilise ✓ en début de ligne pour les parades et règles validées.
    - Utilise → en début de ligne pour les étapes chronologiques de la démarche clinique.`;
@@ -387,13 +427,13 @@ RÈGLES TYPOGRAPHIQUES STRICTES (POUR LE MOTEUR PDF SAINT GRAAL) :
       const blocASystemPrompt = `Tu es un Professeur Agrégé Universitaire spécialiste de la discipline réelle du cours${targetSubject ? ` (${targetSubject})` : ""}.
 Tu rédiges la première moitié (PARTIE 1 et PARTIE 2) de la SYNTHÈSE UNIFIÉE (Protocole Argon Saint Graal), 100 % adaptée à cette spécialité.
 ${commonFormattingRules}
-
+${argonObjectivesScopeBlock}
 STRUCTURE EXACTE ET OBLIGATOIRE À PRODUIRE DANS CET APPEL :
 
 === PARTIE 1 : BILAN D'INCIDENCE DANS LES ANNALES & PROBABILITÉ DE SORTIE PAR SOUS-PARTIE ===
 
 -- 1.1. Bilan transparent des apparitions dans les annales (${uploadedNamesList}) --
-• Explique avec une transparence totale combien de fois ce cours est tombé comme **Cas Clinique principal** et combien de fois il a été utilisé comme **Leurre / Distracteur différentiel** dans les QCM de cette discipline, et ce que cela implique sur le risque de sortie à la prochaine session.
+• Explique avec une transparence totale en phrases complètes combien de fois ce cours est tombé comme **Cas Clinique principal** et combien de fois il a été utilisé comme **Leurre / Distracteur différentiel** dans les QCM de cette discipline, et ce que cela implique sur le risque de sortie à la prochaine session.
 • Produis le tableau complet des apparitions réelles dans les annales :
 | Session & Référence Exacte | Rôle dans l'Épreuve (Sujet ou Leurre) | Énoncé & Données Clés de l'Examen | Pourquoi la leçon est confirmée ou éliminée |
 
@@ -401,15 +441,18 @@ STRUCTURE EXACTE ET OBLIGATOIRE À PRODUIRE DANS CET APPEL :
 • Produis un tableau analytique complet évaluant CHAQUE sous-partie / objectif du cours :
 | Sous-partie / Objectif du cours | Incidence passée dans les annales (avec réf.) | Probabilité de sortie future & Format attendu | Ce qu'il faut cibler et retenir en priorité |
 
-=== PARTIE 2 : RÉSUMÉ EXHAUSTIF DU COURS PAR OBJECTIFS (AVEC CIBLAGE DES PARTIES À HAUT RENDEMENT) ===
+=== PARTIE 2 : RÉSUMÉ EXHAUSTIF DU COURS PAR OBJECTIFS (STRICTEMENT CLOISONNÉ PAR OBJECTIF) ===
 
-Traite maintenant INTÉGRALEMENT et SANS AUCUN RACCOURCI tous les objectifs officiels du cours (de l'Objectif 1 au dernier objectif) ainsi que les compléments indispensables :
+Traite maintenant INTÉGRALEMENT et SANS AUCUN RACCOURCI tous les objectifs officiels du cours (de l'Objectif 1 au dernier objectif) en respectant scrupuleusement le périmètre exclusif de chaque objectif :
 
 Pour chaque Objectif (=== OBJECTIF 1 : ... ===, === OBJECTIF 2 : ... ===, etc.) :
-[ RENDEMENT EXAMEN : Probabilité (Critique / Très Élevée / Élevée) — Format cible (Cas clinique / Groupage / Censure / QCM) — Points chauds à maîtriser ]
--- Sous-sections détaillées du cours --
-• Développe 100% des définitions, mécanismes, seuils chiffrés en **gras**, particularités cliniques, radiologiques, morphologiques ou biologiques propres à la spécialité, classifications, notes "NB" et tableaux comparatifs Markdown (| ... |).
-[ RÈGLE D'OR : Synthèse incontournable de l'objectif ]`;
+[ RENDEMENT EXAMEN : Probabilité (Critique / Très Élevée / Élevée) — Format cible (Cas clinique / Groupage / Censure / QCM) — Points chauds de cet objectif précis ]
+• Si l'objectif est une DÉFINITION PURE (« Définir ... »), rédige uniquement un paragraphe fluide et magistral de 2 à 4 phrases complètes donnant la définition officielle du cours et ses seuils définitionnels en **gras**, sans JAMAIS y ajouter l'intérêt, l'épidémiologie, le diagnostic, le pronostic ou le traitement.
+• Pour les autres objectifs, ouvre par un court paragraphe de synthèse fluide en phrases complètes, puis développe les notions du cours relevant exclusivement de cet objectif (mécanismes, signes, examens, classifications, tableaux comparatifs Markdown | ... | ou traitements selon l'intitulé exact).`;
+
+      const cleanedCourseForArgon = text
+        .replace(/-{2,}\s*(?:page|diapositive|diapo|slide)s?\s*\d+(?:\s*(?:\/|sur|-)\s*\d+)?\s*-{2,}/gi, "\n")
+        .trim();
 
       const blocAUserPrompt = `MATIÈRE / DISCIPLINE CIBLE : ${targetSubject || "À détecter strictement depuis le cours"}
 TITRE DU COURS : ${title || "Cours médical"}
@@ -419,9 +462,9 @@ FICHIERS D'EXAMENS ANALYSÉS (${examFiles.length}) : ${uploadedNamesList}
 ${examAuditDossier}
 
 === CONTENU INTÉGRAL DU COURS ===
-${text.substring(0, 38000)}
+${cleanedCourseForArgon.substring(0, 38000)}
 
-Rédige maintenant l'intégralité de la PARTIE 1 et de la PARTIE 2 (tous les objectifs jusqu'au traitement complet) sans aucune coupure.`;
+Rédige maintenant l'intégralité de la PARTIE 1 et de la PARTIE 2 (tous les objectifs en respectant strictement leur périmètre exclusif) sans aucune coupure.`;
 
       const blocBSystemPrompt = `Tu es un Professeur Agrégé Universitaire spécialiste de la discipline réelle du cours${targetSubject ? ` (${targetSubject})` : ""}.
 Tu rédiges la seconde moitié (PARTIE 3 et PARTIE 4) de la SYNTHÈSE UNIFIÉE (Protocole Argon Saint Graal) sans aucune répétition avec le résumé du cours et en adaptant STRICTEMENT chaque axe d'analyse à la discipline réelle du support.
@@ -474,7 +517,7 @@ FICHIERS D'EXAMENS ANALYSÉS (${examFiles.length}) : ${uploadedNamesList}
 ${examAuditDossier}
 
 === CONTENU INTÉGRAL DU COURS ===
-${text.substring(0, 32000)}
+${cleanedCourseForArgon.substring(0, 32000)}
 
 Rédige maintenant l'intégralité de la PARTIE 3 et de la PARTIE 4 jusqu'au tableau final 4.3 sans aucune coupure.`;
 
@@ -485,7 +528,11 @@ Rédige maintenant l'intégralité de la PARTIE 3 et de la PARTIE 4 jusqu'au tab
 
       const rawMarkdown = cleanAndDeduplicateOutput(
         `${blocAText.trim()}\n\n${blocBText.trim()}`
-      );
+      )
+        .replace(/(?:^|\n)\s*-{2,}\s*(?:page|diapositive|diapo|slide)s?\s*\d+(?:\s*(?:\/|sur|-)\s*\d+)?\s*-{2,}\s*(?=\n|$)/gi, "\n\n")
+        .replace(/^\s*#{1,6}\s*(?:page|diapositive|diapo|slide)s?\s*\d+\s*$/gim, "")
+        .replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, "")
+        .trim();
 
       await logDiagnostic({
         function_name: "generate-summary",
@@ -537,21 +584,27 @@ Rédige maintenant l'intégralité de la PARTIE 3 et de la PARTIE 4 jusqu'au tab
     };
 
     // MOTEUR HAUTE PRÉCISION V3 ACTIF :
-    // Écrase 100% des anciennes règles pour éviter toute collision et applique la loi d'exhaustivité
+    // Écrase 100% des anciennes règles pour éviter toute collision et applique la loi d'étanchéité par objectif
     if (body.synthesisConfig || body.doctrine || (mode === "objectives" && body.useLegacyEngine !== true)) {
+      const cleanedCourseForV3 = text
+        .replace(/-{2,}\s*(?:page|diapositive|diapo|slide)s?\s*\d+(?:\s*(?:\/|sur|-)\s*\d+)?\s*-{2,}/gi, "\n")
+        .slice(0, 120_000);
+
       const v3Prompt = buildEliteSynthesisPrompt(
-        text.slice(0, 120_000),
+        cleanedCourseForV3,
         extractedObjs,
         v3Config
       );
 
-      const rawMarkdown = await callModel(
+      const rawModelText = await callModel(
         v3Prompt.systemInstruction,
         v3Prompt.userPrompt,
         pdfDataUrl,
         false, // asJson = false (génération Markdown haute fidélité)
         v3Prompt.apiGenerationConfig.temperature ?? 0.15
       );
+
+      const rawMarkdown = postProcessSynthesisOutput(rawModelText, v3Config).cleanedMarkdown;
 
       await logDiagnostic({
         function_name: "generate-summary",

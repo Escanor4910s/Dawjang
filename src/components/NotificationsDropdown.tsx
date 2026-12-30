@@ -1,5 +1,5 @@
 // src/components/NotificationsDropdown.tsx
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
@@ -67,6 +67,7 @@ export function NotificationsDropdown({
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [selectedDetailId, setSelectedDetailId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const dialogContentRef = useRef<HTMLDivElement | null>(null);
 
   const navigate = useNavigate();
   const { isAdmin } = useUserRole();
@@ -105,7 +106,21 @@ export function NotificationsDropdown({
     [notifications, selectedDetailId]
   );
 
+  useLayoutEffect(() => {
+    if (!isOpen || typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('[role="dialog"]')) {
+      active.blur();
+    }
+  }, [isOpen]);
+
   const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && typeof document !== "undefined") {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && !active.closest('[role="dialog"]')) {
+        active.blur();
+      }
+    }
     setIsOpen(nextOpen);
     if (!nextOpen) {
       setSelectedDetailId(null);
@@ -199,19 +214,21 @@ export function NotificationsDropdown({
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
       {isCollapsedRail ? (
-        <Tooltip open={isOpen ? false : undefined}>
+        <Tooltip>
           <TooltipTrigger asChild>
             <DialogPrimitive.Trigger asChild>{bellButton}</DialogPrimitive.Trigger>
           </TooltipTrigger>
-          <TooltipContent
-            side="right"
-            sideOffset={12}
-            className={SIDEBAR_TOOLTIP_CLASS}
-          >
-            {unreadCount > 0
-              ? `Notifications (${unreadCount} non lue${unreadCount > 1 ? "s" : ""})`
-              : "Notifications"}
-          </TooltipContent>
+          {!isOpen && (
+            <TooltipContent
+              side="right"
+              sideOffset={12}
+              className={SIDEBAR_TOOLTIP_CLASS}
+            >
+              {unreadCount > 0
+                ? `Notifications (${unreadCount} non lue${unreadCount > 1 ? "s" : ""})`
+                : "Notifications"}
+            </TooltipContent>
+          )}
         </Tooltip>
       ) : (
         <DialogPrimitive.Trigger asChild>{bellButton}</DialogPrimitive.Trigger>
@@ -222,7 +239,12 @@ export function NotificationsDropdown({
 
         {/* Modale centrée dans la fenêtre, bornée au viewport (jamais coupée en haut ni en bas, même avec 18+ notifications) */}
         <DialogPrimitive.Content
-          onOpenAutoFocus={(e) => e.preventDefault()}
+          ref={dialogContentRef}
+          tabIndex={-1}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            dialogContentRef.current?.focus({ preventScroll: true });
+          }}
           className="fixed left-1/2 top-1/2 z-[95] flex w-[calc(100vw-1.5rem)] max-w-[460px] max-h-[min(600px,calc(100dvh-2.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-[0_24px_64px_-16px_rgba(0,0,0,0.24),0_2px_8px_-2px_rgba(0,0,0,0.08)] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.78)] outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 duration-150"
         >
           <DialogPrimitive.Description className="sr-only">

@@ -429,8 +429,9 @@ function parseSlidesForFallback(
   allObjectives: string[] = []
 ): ParsedFallbackSlide[] {
   const cleaned = repairFallbackCourseOcr(courseText);
-  const rawChunks = /---\s*Diapositive\s*\d+\s*---/i.test(cleaned)
-    ? cleaned.split(/---\s*Diapositive\s*\d+\s*---/i)
+  const slideSplitRe = /---\s*(?:Diapositive|Diapo|Page|Slide)s?\s*\d+(?:\s*(?:\/|sur|-)\s*\d+)?\s*---/i;
+  const rawChunks = slideSplitRe.test(cleaned)
+    ? cleaned.split(/---\s*(?:Diapositive|Diapo|Page|Slide)s?\s*\d+(?:\s*(?:\/|sur|-)\s*\d+)?\s*---/gi)
     : cleaned.split(/\n(?=#{1,3}\s+)|\n{2,}/);
 
   const objectiveJoinedTokens = new Set(tokenizeNormalized(allObjectives.join(" ")));
@@ -501,33 +502,44 @@ function parseSlidesForFallback(
   return parsed;
 }
 
-function formatSlideLinesWithoutBrokenAbbr(slides: ParsedFallbackSlide[]): string[] {
+function formatSlideLinesWithoutBrokenAbbr(
+  slides: ParsedFallbackSlide[],
+  isPureDefinition = false
+): string[] {
   const abbrRe = /\b(M|Dr|Pr|Prof|St|Fig|fig|Ex|ex|Cf|cf|Env|env|Vol|vol|Art|art|[A-Z])\.(?=\s*[a-zA-ZÀ-ÿ0-9])/g;
-  const bullets: string[] = [];
+  const items: string[] = [];
   const seen = new Set<string>();
 
   for (const slide of slides) {
-    // Reconstitue d'abord les lignes brisées au milieu d'une phrase ou d'une parenthèse (ex: "(M.\nleprae)")
+    // Reconstitue les lignes brisées par l'extraction PDF/PPTX en phrases complètes (zéro hachage mot-par-ligne)
     const joinedLines: string[] = [];
     for (const rawLine of slide.lines) {
+      if (/^-{2,}\s*(?:page|diapositive|diapo|slide)/i.test(rawLine)) continue;
+      if (/^(?:page|diapositive|diapo|slide)\s*\d+(?:\s*(?:\/|sur)\s*\d+)?$/i.test(rawLine)) continue;
+
       const cleanedLine = rawLine.replace(/^[•\-*▪►●♦◦]\s+/, "").trim();
       if (!cleanedLine) continue;
+
+      // En mode définition pure, exclure toute ligne ouvrant un chapitre Intérêt / Épidémiologie / Pronostic / Traitement
+      if (
+        isPureDefinition &&
+        /^(?:[IVX0-9]+[.)-]\s*)?(?:int[ée]r[êe]t|[ée]pid[ée]miologie|historique|diagnostic\s+(?:positif|diff[ée]rentiel|[ée]tiologique)|pronostic|[ée]volution|complications?|traitement|prise\s+en\s+charge)\b/i.test(
+          cleanedLine
+        )
+      ) {
+        break;
+      }
 
       const prev = joinedLines.length > 0 ? joinedLines[joinedLines.length - 1] : null;
       const prevUnclosedParen =
         prev !== null && (prev.match(/\(/g) || []).length > (prev.match(/\)/g) || []).length;
-      const startsLowerContinuation =
-        /^[a-zàâçéèêëîïôûùüÿ,);]/.test(cleanedLine) && !/^(?:ou|et)\b/i.test(cleanedLine);
       const isListMarker = /^(?:\d+\s*[.)\-:]|[a-z]\s*[.)]|[•\-*▪►●♦◦])\s+/.test(rawLine);
+      const prevEndsSentence = prev !== null && /[.!?:;»”]$/.test(prev);
 
       if (
         prev !== null &&
         !isListMarker &&
-        (prevUnclosedParen ||
-          (startsLowerContinuation && !/[.!?:\]]$/.test(prev)) ||
-          /\b(?:de|du|des|d['’]|l['’]|la|le|les|un|une|et|ou|à|au|aux|par|pour|sur|chez|avec|sans)\s*$/i.test(
-            prev
-          ))
+        (prevUnclosedParen || !prevEndsSentence)
       ) {
         joinedLines[joinedLines.length - 1] = `${prev} ${cleanedLine}`.replace(/\s+/g, " ").trim();
       } else {
@@ -535,15 +547,22 @@ function formatSlideLinesWithoutBrokenAbbr(slides: ParsedFallbackSlide[]): strin
       }
     }
 
-    for (const line of joinedLines) {
-      if (/^---\s*Diapositive/i.test(line)) continue;
-      if (line.length <= 2) continue;
+    for (const rawJoined of joinedLines) {
+      if (/^-{2,}\s*(?:Diapositive|Page|Slide)/i.test(rawJoined)) continue;
+      const line = rawJoined.replace(/\s+/g, " ").trim();
+      if (line.length <= 4) continue;
+      // Écarter les titres secs d'un seul mot redondant ("Définition", "Généralités", "Introduction")
+      if (/^(?:[IVX0-9]+[.)-]\s*)?(?:d[ée]finitions?|g[ée]n[ée]ralit[ée]s?|introduction)\s*:?$/i.test(line)) {
+        continue;
+      }
 
-      if (line.length <= 240) {
+      const ensurePeriod = (s: string) => (/[.!?»”]$/.test(s) ? s : `${s}.`);
+
+      if (line.length <= 280) {
         const key = line.toLowerCase();
         if (!seen.has(key)) {
           seen.add(key);
-          bullets.push(`- ${line}`);
+          items.push(ensurePeriod(line));
         }
       } else {
         const protectedLine = line.replace(abbrRe, "$1__ABBR_DOT__").replace(/\bc\.-à-d\./gi, "c__CAD__");
@@ -555,14 +574,19 @@ function formatSlideLinesWithoutBrokenAbbr(slides: ParsedFallbackSlide[]): strin
           const key = p.toLowerCase();
           if (!seen.has(key)) {
             seen.add(key);
-            bullets.push(`- ${p}`);
+            items.push(ensurePeriod(p));
           }
         }
       }
     }
   }
 
-  return bullets.slice(0, 30);
+  const capped = isPureDefinition ? items.slice(0, 4) : items.slice(0, 14);
+  if (capped.length === 0) return [];
+  if (isPureDefinition || capped.length <= 2) {
+    return [capped.join(" ")];
+  }
+  return [capped[0], "", ...capped.slice(1).map((s) => `- ${s}`)];
 }
 
 export function buildDeterministicObjectiveSection(
@@ -647,11 +671,19 @@ export function buildDeterministicObjectiveSection(
 
     if (isDef) {
       if (
-        /\b(?:d[ée]finition|g[ée]n[ée]ralit[ée]s|est\s+une\s+maladie|se\s+d[ée]finit|agent\s+pathog[èe]ne|bacille|mycobacterium)\b/i.test(
+        /\b(?:d[ée]finition|se\s+d[ée]finit|est\s+une?\s+(?:maladie|affection|pathologie|syndrome|anomalie|déficit|urgence))\b/i.test(
           slide.body
         )
       ) {
-        score += 4.5;
+        score += 6.5;
+      }
+      if (
+        /^(?:[IVX0-9]+[.)-]\s*)?(?:int[ée]r[êe]t|[ée]pid[ée]miologie|historique|diagnostic|pronostic|complications?|traitement)\b/i.test(
+          slide.heading
+        ) &&
+        !/\bd[ée]finition\b/i.test(slide.heading)
+      ) {
+        score *= 0.15;
       }
       if (posIdx <= Math.max(1, Math.floor(contentSlides.length * 0.25))) {
         score += 1.5;
@@ -703,10 +735,17 @@ export function buildDeterministicObjectiveSection(
     (item) => !usedSlideIndices.has(item.slide.index) && (item.score >= 3 || item.discriminatingMatches > 0)
   );
 
+  const isPureDefinition =
+    /^\s*(?:objectif\s*\d+\s*[:.\-–—]?\s*)?(?:d[ée]finir|d[ée]finition)\b/i.test(objectiveTitle) &&
+    !/\b(int[ée]r[êe]t|[ée]pid[ée]miolog|physiopath|m[ée]canisme|clinique|diagnostic|[ée]tiolog|pronostic|traitement)\b/i.test(
+      objectiveTitle
+    );
+
+  const maxSelectedSlides = isPureDefinition ? 1 : 3;
   const topScore = unusedStrong[0]?.score ?? 0;
   let selectedItems = unusedStrong
     .filter((item, idx) => idx === 0 || (item.score >= topScore * 0.55 && item.score >= 3))
-    .slice(0, 3);
+    .slice(0, maxSelectedSlides);
 
   if (selectedItems.length === 0) {
     const unusedSlides = scored.filter((item) => !usedSlideIndices.has(item.slide.index));
@@ -725,7 +764,10 @@ export function buildDeterministicObjectiveSection(
     usedSlideIndices.add(item.slide.index);
   }
 
-  const bulletLines = formatSlideLinesWithoutBrokenAbbr(selectedItems.map((s) => s.slide));
+  const bulletLines = formatSlideLinesWithoutBrokenAbbr(
+    selectedItems.map((s) => s.slide),
+    isPureDefinition
+  );
 
   return [
     `## Objectif ${objectiveIndex} : ${objectiveTitle}`,

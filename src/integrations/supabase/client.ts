@@ -30,6 +30,10 @@ export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_
     persistSession: typeof localStorage !== "undefined",
     autoRefreshToken: typeof localStorage !== "undefined",
   },
+  realtime: {
+    reconnectAfterMs: (tries: number) =>
+      Math.min(30_000, [2000, 5000, 12_000, 25_000][tries - 1] ?? 30_000),
+  },
   ...(import.meta.env.DEV
     ? {
         global: {
@@ -39,6 +43,18 @@ export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_
       }
     : {}),
 });
+
+// En dev local, WebSocket n'est pas soumis à CORS : connexion wss:// directe vers Supabase
+// pour éviter les échecs d'upgrade HTTP/1.1 -> WS via le proxy Vite dev.
+if (import.meta.env.DEV && typeof window !== "undefined") {
+  try {
+    const directWs = new URL("/realtime/v1/websocket", SUPABASE_URL);
+    directWs.protocol = directWs.protocol.replace(/^http/, "ws");
+    supabase.realtime.endPoint = directWs.href;
+  } catch {
+    // fallback silencieux sur le proxy
+  }
+}
 
 // Sécurité et Résilience Globale des Edge Functions
 // Interception propre uniquement sur les erreurs réseau (FunctionsFetchError),

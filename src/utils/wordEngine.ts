@@ -1,6 +1,6 @@
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } from "docx";
 import { saveAs } from "file-saver";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { parseHierarchicalSummary } from "./pdfEngine";
 
 const parseFormattedText = (rawText: string): TextRun[] => {
@@ -20,6 +20,7 @@ export const exportSummaryToWord = async (title: string, rawContent: string) => 
 
   try {
     const cleanText = rawContent
+        .replace(/^@SYNTHESE_META_[^\r\n]*\r?\n?/gm, "")
         .replace(/[\u2018\u2019]/g, "'")
         .replace(/[\u201C\u201D]/g, '"')
         .replace(/[\u00A0\u200B\u202F\uFEFF]/g, " ");
@@ -104,7 +105,7 @@ export const exportSummaryToWord = async (title: string, rawContent: string) => 
 
     const blob = await Packer.toBlob(doc);
     const safeFileName = title.replace(/[^a-zA-Z0-9]/g, "_").substring(0, 30);
-    saveAs(blob, `Hippocampus_${safeFileName}.docx`);
+    saveAs(blob, `DawJang_${safeFileName}.docx`);
 
     toast.success("Document exporté avec succès.", {
       id: toastId,

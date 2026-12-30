@@ -1,9 +1,13 @@
 // src/lib/confettiGeyser.ts
-// Moteur physique Geyser de Confettis multi-salves (z-index 95, GPU canvas-confetti).
-// Jaillit en colonne verticale depuis le centre-bas de l'écran, s'ouvre en gerbe haute puis retombe en pluie.
-// Respecte strictement prefers-reduced-motion et annule proprement toute salve différée au démontage.
+// Façade rétrocompatible Geyser de Confettis multi-salves :
+// Délègue toute la physique particulaire à confettiWorker.ts (Web Worker off-main-thread, 60 FPS).
 
-import confetti, { type Options as ConfettiOptions } from "canvas-confetti";
+import type { Options as ConfettiOptions } from "canvas-confetti";
+import {
+  disposeConfettiWorker,
+  fireStudioConfetti,
+  type ScheduledConfettiBurst,
+} from "@/gamification/orchestrator/confettiWorker";
 
 export type ConfettiGeyserPreset =
   | "levelUp"
@@ -29,37 +33,19 @@ const DEFAULT_STUDIO_COLORS = ["#28BE80", "#F5BD41", "#E36B42", "#52DA9F", "#FFF
 const DUEL_ARENA_COLORS = ["#F5BD41", "#E36B42", "#28BE80", "#F97316", "#FEF08A"];
 const EXAM_HONORS_COLORS = ["#14533E", "#28BE80", "#F5BD41", "#FDE68A", "#FFFFFF"];
 
-interface ScheduledBurst {
-  delayMs: number;
-  options: ConfettiOptions;
-}
-
-const activeTimers = new Set<ReturnType<typeof setTimeout>>();
-
-function prefersReducedMotionNow(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
 function buildBurstsForPreset(
   preset: ConfettiGeyserPreset,
   customColors?: string[]
-): ScheduledBurst[] {
+): ScheduledConfettiBurst[] {
   const baseZ = 95;
-  const studioColors = customColors && customColors.length > 0 ? customColors : DEFAULT_STUDIO_COLORS;
+  const studioColors =
+    customColors && customColors.length > 0 ? customColors : DEFAULT_STUDIO_COLORS;
 
   switch (preset) {
     case "evolution":
     case "levelUp": {
       const isEvo = preset === "evolution";
       return [
-        // Salve 1 : colonne centrale verticale propulsée vers le haut
         {
           delayMs: 0,
           options: {
@@ -75,10 +61,8 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["square", "circle"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
-        // Salve 2 : éclosion large au sommet qui se disperse et retombe lentement
         {
           delayMs: 170,
           options: {
@@ -94,10 +78,8 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "circle", "square"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
-        // Salve 3 : panaches latéraux symétriques + étoiles dorées
         {
           delayMs: 360,
           options: {
@@ -111,7 +93,6 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "square"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
         {
@@ -127,7 +108,6 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "square"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
@@ -147,7 +127,6 @@ function buildBurstsForPreset(
             origin: { x: 0.5, y: 0.86 },
             colors: studioColors,
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
@@ -167,7 +146,6 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "square", "circle"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
         {
@@ -182,13 +160,13 @@ function buildBurstsForPreset(
             origin: { x: 0.5, y: 0.52 },
             colors: studioColors,
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
 
     case "duelVictory": {
-      const colors = customColors && customColors.length > 0 ? customColors : DUEL_ARENA_COLORS;
+      const colors =
+        customColors && customColors.length > 0 ? customColors : DUEL_ARENA_COLORS;
       return [
         {
           delayMs: 0,
@@ -203,7 +181,6 @@ function buildBurstsForPreset(
             colors,
             shapes: ["star", "square"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
         {
@@ -216,7 +193,6 @@ function buildBurstsForPreset(
             origin: { x: 0.28, y: 0.84 },
             colors,
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
         {
@@ -229,14 +205,14 @@ function buildBurstsForPreset(
             origin: { x: 0.72, y: 0.84 },
             colors,
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
     }
 
     case "examHonors": {
-      const colors = customColors && customColors.length > 0 ? customColors : EXAM_HONORS_COLORS;
+      const colors =
+        customColors && customColors.length > 0 ? customColors : EXAM_HONORS_COLORS;
       return [
         {
           delayMs: 0,
@@ -251,7 +227,6 @@ function buildBurstsForPreset(
             colors,
             shapes: ["star", "circle", "square"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
         {
@@ -266,14 +241,14 @@ function buildBurstsForPreset(
             origin: { x: 0.5, y: 0.46 },
             colors,
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
     }
 
     case "examAdmis": {
-      const colors = customColors && customColors.length > 0 ? customColors : EXAM_HONORS_COLORS;
+      const colors =
+        customColors && customColors.length > 0 ? customColors : EXAM_HONORS_COLORS;
       return [
         {
           delayMs: 0,
@@ -287,7 +262,6 @@ function buildBurstsForPreset(
             origin: { x: 0.5, y: 0.82 },
             colors,
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
@@ -308,7 +282,6 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "circle"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
         {
@@ -324,7 +297,6 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "square"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
@@ -345,67 +317,23 @@ function buildBurstsForPreset(
             colors: studioColors,
             shapes: ["star", "circle"],
             zIndex: baseZ,
-            disableForReducedMotion: true,
           },
         },
       ];
   }
 }
 
-/**
- * Déclenche un geyser de confettis calibré selon le jalon et retourne une fonction
- * d'annulation coupant instantanément toute salve encore planifiée.
- */
 export function fireConfettiGeyser(
   preset: ConfettiGeyserPreset,
   options?: ConfettiGeyserOptions
 ): () => void {
-  const reduced = options?.reducedMotion ?? prefersReducedMotionNow();
-  if (reduced) {
-    return () => {};
-  }
-
-  const emit: ConfettiEmitterFn =
-    options?.emitter ??
-    ((opts) => {
-      try {
-        confetti(opts);
-      } catch {
-        // Ignore en environnement headless sans canvas 2D
-      }
-    });
-
   const bursts = buildBurstsForPreset(preset, options?.colors);
-  const localTimers: Array<ReturnType<typeof setTimeout>> = [];
-  let cancelled = false;
-
-  for (const burst of bursts) {
-    if (burst.delayMs <= 0) {
-      emit(burst.options);
-    } else {
-      const id = setTimeout(() => {
-        activeTimers.delete(id);
-        if (!cancelled) {
-          emit(burst.options);
-        }
-      }, burst.delayMs);
-      localTimers.push(id);
-      activeTimers.add(id);
-    }
-  }
-
-  return () => {
-    cancelled = true;
-    for (const id of localTimers) {
-      clearTimeout(id);
-      activeTimers.delete(id);
-    }
-    localTimers.length = 0;
-  };
+  return fireStudioConfetti(bursts, {
+    reducedMotion: options?.reducedMotion,
+    emitter: options?.emitter,
+  });
 }
 
-/** Coupe toutes les salves de geyser en attente (utile au démontage global / changement de route). */
 export function cancelActiveConfettiGeysers(): void {
-  activeTimers.forEach((id) => clearTimeout(id));
-  activeTimers.clear();
+  disposeConfettiWorker();
 }

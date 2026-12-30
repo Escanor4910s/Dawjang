@@ -6,7 +6,7 @@ import {
   Search, Pencil, ShieldAlert, ArrowUpRight, Play, FileText
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
@@ -137,7 +137,7 @@ export const AdminDashboard = () => {
         setUsers([{
           id: user.id,
           name: myProfile?.first_name || myProfile?.name || "Administrateur",
-          email: user.email || "admin@hippocampus.app",
+          email: user.email || "admin@dawjang.com",
           plan: myProfile?.plan || "pro",
           status: "active",
           qcmCount: (userQcms || []).length,
@@ -271,7 +271,7 @@ export const AdminDashboard = () => {
           <Button
             onClick={handleSeedData}
             disabled={isSeeding}
-            className="rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-[12.5px] font-medium h-9 px-4 gap-2 shadow-xs transition-all"
+            className="rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-[12.5px] font-medium h-9 px-4 gap-2 shadow-xs transition-[color,background-color,border-color,box-shadow,transform,opacity]"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isSeeding && "animate-spin")} />
             <span>{isSeeding ? "Réactivation..." : "Réactiver Données Pré-enregistrées"}</span>
@@ -303,7 +303,7 @@ export const AdminDashboard = () => {
               key={tab.id}
               onClick={() => setActiveTab(tab.id as typeof activeTab)}
               className={cn(
-                "px-3.5 py-1.5 rounded-lg text-[13px] font-medium flex items-center gap-2 transition-all duration-150",
+                "px-3.5 py-1.5 rounded-lg text-[13px] font-medium flex items-center gap-2 transition-colors duration-150",
                 active
                   ? "bg-foreground text-background shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-[hsl(var(--surface-hover))]"
@@ -342,7 +342,7 @@ export const AdminDashboard = () => {
                     key={sub.id}
                     onClick={() => setContentSubTab(sub.id as typeof contentSubTab)}
                     className={cn(
-                      "px-3 py-1 rounded-md text-[12px] font-medium flex items-center gap-1.5 transition-all",
+                      "px-3 py-1 rounded-md text-[12px] font-medium flex items-center gap-1.5 transition-colors",
                       active
                         ? "bg-background text-foreground shadow-xs"
                         : "text-muted-foreground hover:text-foreground"
@@ -667,9 +667,9 @@ export const AdminDashboard = () => {
 
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">Type d'abonnement</Label>
+              <Label htmlFor="admin-edit-plan" className="text-xs">Type d'abonnement</Label>
               <Select value={editForm.plan} onValueChange={(v) => setEditForm({ ...editForm, plan: v })}>
-                <SelectTrigger className="h-9 text-xs">
+                <SelectTrigger id="admin-edit-plan" className="h-9 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -682,8 +682,10 @@ export const AdminDashboard = () => {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs">Crédits d'analyse et de génération</Label>
+              <Label htmlFor="admin-edit-credits" className="text-xs">Crédits d'analyse et de génération</Label>
               <Input
+                id="admin-edit-credits"
+                name="credits"
                 type="number"
                 value={editForm.credits}
                 onChange={(e) => setEditForm({ ...editForm, credits: parseInt(e.target.value) || 0 })}
