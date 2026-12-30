@@ -66,7 +66,7 @@ import {
 } from "../_shared/qcm-v2-core.ts";
 import { handleQcmV3Action } from "../_shared/qcm-v3-handlers.ts";
 
-const MAX_QCM_PER_AI_CALL = 8;
+const MAX_QCM_PER_AI_CALL = 4;
 
 function createUserScopedSupabase(req: Request) {
   const supabaseUrl =
@@ -1094,8 +1094,18 @@ serve(async (req) => {
               })
             : null;
 
+        const oversampleBuffer =
+          allAtoms.length >= 4
+            ? requestedCount <= 6
+              ? 1
+              : requestedCount <= 15
+              ? 2
+              : 3
+            : 0;
+        const plannedCount = Math.min(34, requestedCount + oversampleBuffer);
+
         const schedule = scheduleArchetypesV2({
-          count: requestedCount,
+          count: plannedCount,
           mode,
           selectedFormats: body.selectedFormats,
           formatWeights: professorStyle?.formatWeights || null,
@@ -1104,19 +1114,20 @@ serve(async (req) => {
 
         const plannedSlots = planRenewalBatch({
           atoms: allAtoms,
-          requestedCount,
+          requestedCount: plannedCount,
           archetypesSchedule: schedule,
           mode,
           ledger,
         });
 
-        // F. Génération par lots de 8 max + Verrou Anti-Facilité + Durcissement Chirurgical
+        // F. Micro-vagues parallèles de 4 max + Verrou Anti-Facilité + Durcissement Chirurgical
         const acceptedQuestions: NormalizedQuestionV2[] = [];
         const weakCandidatesForHardening: Array<{
           question: NormalizedQuestionV2;
           reasons: string[];
           slot: (typeof plannedSlots)[number];
         }> = [];
+        const cleanSoftPoolV2: Array<{ question: NormalizedQuestionV2; signature: string }> = [];
         const primarySegmentTitle =
           mode === "entrainement" && targetSegments.length === 1
             ? targetSegments[0].title
@@ -1128,64 +1139,89 @@ serve(async (req) => {
 
         let modelUsed = "";
 
+        const wavesV2: Array<{ offset: number; batchSlots: typeof plannedSlots }> = [];
         for (let offset = 0; offset < plannedSlots.length; offset += MAX_QCM_PER_AI_CALL) {
-          const batchSlots = plannedSlots.slice(offset, offset + MAX_QCM_PER_AI_CALL);
-          const { systemPrompt, userPrompt } = buildRigorousQcmPromptV2({
-            courseTitle,
-            mode,
-            domain,
-            segmentTitle: primarySegmentTitle,
-            slots: batchSlots,
-            distractorPoolAtoms: allAtoms,
-            excludedSignatures: knownSignatures.slice(0, 35),
-            professorStyleSummary: professorStyle?.summaryLabel,
-            fewShotExamples: professorStyle?.fewShotStructuralExamples,
-            caseIdPrefix: `case_${requestId.slice(0, 6)}_${offset}`,
+          wavesV2.push({
+            offset,
+            batchSlots: plannedSlots.slice(offset, offset + MAX_QCM_PER_AI_CALL),
           });
+        }
 
-          const aiBatch = await callStructuredJsonModel<{ questions?: Record<string, unknown>[] }>({
-            mode,
-            systemPrompt,
-            userPrompt,
-            temperature: mode === "concours" ? 0.35 : 0.32,
-            maxTokens: 8192,
-            validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
-          });
-
-          if (!aiBatch?.data?.questions) continue;
-          modelUsed = aiBatch.model;
-
-          for (let qi = 0; qi < aiBatch.data.questions.length; qi++) {
-            const rawQ = aiBatch.data.questions[qi];
-            const slot = batchSlots[qi] || batchSlots[batchSlots.length - 1];
-            const normalized = normalizeRawQuestionV2({
-              raw: rawQ,
-              mode,
-              segmentId: slot.targetAtoms[0]?.segmentId || primarySegmentId,
-              slot,
-              seed: ledger.length + offset + qi,
-              courseVocabulary: vocabTokens,
-            });
-            if (!normalized) continue;
-
-            const sig = buildQuestionSignatureV2(normalized.question);
-            const isDup =
-              seenFingerprints.has(normalized.question.fingerprint) ||
-              knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.65);
-            if (isDup) continue;
-
-            if (normalized.rigor.passed) {
-              seenFingerprints.add(normalized.question.fingerprint);
-              knownSignatures.unshift(sig);
-              acceptedQuestions.push(normalized.question);
-            } else if (weakCandidatesForHardening.length < requestedCount) {
-              weakCandidatesForHardening.push({
-                question: normalized.question,
-                reasons: normalized.rigor.blockingReasons.length > 0
-                  ? normalized.rigor.blockingReasons
-                  : normalized.rigor.warnings,
-                slot,
+        for (let wIdx = 0; wIdx < wavesV2.length; wIdx += 3) {
+          const chunkWaves = wavesV2.slice(wIdx, wIdx + 3);
+          const settled = await Promise.all(
+            chunkWaves.map(async ({ offset, batchSlots }) => {
+              const { systemPrompt, userPrompt } = buildRigorousQcmPromptV2({
+                courseTitle,
+                mode,
+                domain,
+                segmentTitle: primarySegmentTitle,
+                slots: batchSlots,
+                distractorPoolAtoms: allAtoms,
+                excludedSignatures: knownSignatures.slice(0, 35),
+                professorStyleSummary: professorStyle?.summaryLabel,
+                fewShotExamples: professorStyle?.fewShotStructuralExamples,
+                caseIdPrefix: `case_${requestId.slice(0, 6)}_${offset}`,
               });
+
+              const aiBatch = await callStructuredJsonModel<{ questions?: Record<string, unknown>[] }>({
+                mode,
+                systemPrompt,
+                userPrompt,
+                temperature: mode === "concours" ? 0.35 : 0.32,
+                maxTokens: 7168,
+                validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
+              });
+              return { offset, batchSlots, aiBatch };
+            })
+          );
+
+          for (const { offset, batchSlots, aiBatch } of settled) {
+            if (!aiBatch?.data?.questions) continue;
+            modelUsed = aiBatch.model;
+
+            for (
+              let qi = 0;
+              qi < aiBatch.data.questions.length && acceptedQuestions.length < requestedCount;
+              qi++
+            ) {
+              const rawQ = aiBatch.data.questions[qi];
+              const slot = batchSlots[qi] || batchSlots[batchSlots.length - 1];
+              const normalized = normalizeRawQuestionV2({
+                raw: rawQ,
+                mode,
+                segmentId: slot.targetAtoms[0]?.segmentId || primarySegmentId,
+                slot,
+                seed: ledger.length + offset + qi,
+                courseVocabulary: vocabTokens,
+              });
+              if (!normalized) continue;
+
+              const sig = buildQuestionSignatureV2(normalized.question);
+              const isDup =
+                seenFingerprints.has(normalized.question.fingerprint) ||
+                knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.65);
+              if (isDup) continue;
+
+              if (normalized.rigor.passed) {
+                seenFingerprints.add(normalized.question.fingerprint);
+                knownSignatures.unshift(sig);
+                acceptedQuestions.push(normalized.question);
+              } else {
+                if (normalized.rigor.blockingReasons.length === 0 && normalized.rigor.score >= 64) {
+                  cleanSoftPoolV2.push({ question: normalized.question, signature: sig });
+                }
+                if (weakCandidatesForHardening.length < requestedCount) {
+                  weakCandidatesForHardening.push({
+                    question: normalized.question,
+                    reasons:
+                      normalized.rigor.blockingReasons.length > 0
+                        ? normalized.rigor.blockingReasons
+                        : normalized.rigor.warnings,
+                    slot,
+                  });
+                }
+              }
             }
           }
         }
@@ -1245,10 +1281,10 @@ serve(async (req) => {
           }
         }
 
-        // G2. Boucle de complétion garantie (jusqu'à 2 passes ciblées si acceptedQuestions < requestedCount)
+        // G2. Boucle de complétion garantie (jusqu'à 3 passes ciblées si acceptedQuestions < requestedCount)
         const topUpStartedAt = Date.now();
-        for (let topPass = 0; topPass < 2 && acceptedQuestions.length < requestedCount; topPass++) {
-          if (Date.now() - topUpStartedAt > 45_000) break;
+        for (let topPass = 0; topPass < 3 && acceptedQuestions.length < requestedCount; topPass++) {
+          if (Date.now() - topUpStartedAt > 48_000) break;
           const missingCount = requestedCount - acceptedQuestions.length;
           const topAskCount = Math.min(MAX_QCM_PER_AI_CALL, missingCount + 1);
           const topSchedule = scheduleArchetypesV2({
@@ -1293,7 +1329,7 @@ serve(async (req) => {
             systemPrompt,
             userPrompt,
             temperature: mode === "concours" ? 0.42 : 0.4,
-            maxTokens: 8192,
+            maxTokens: 7168,
             validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
           });
           if (!topBatch?.data?.questions) break;
@@ -1313,13 +1349,29 @@ serve(async (req) => {
             const sig = buildQuestionSignatureV2(normalized.question);
             const isDup =
               seenFingerprints.has(normalized.question.fingerprint) ||
-              knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.72);
+              knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.72 + topPass * 0.02);
             if (isDup) continue;
             if (normalized.rigor.blockingReasons.length === 0) {
               seenFingerprints.add(normalized.question.fingerprint);
               knownSignatures.unshift(sig);
               acceptedQuestions.push(normalized.question);
             }
+          }
+        }
+
+        if (acceptedQuestions.length < requestedCount && cleanSoftPoolV2.length > 0) {
+          cleanSoftPoolV2.sort((a, b) => b.question.rigorScore - a.question.rigorScore);
+          for (const cand of cleanSoftPoolV2) {
+            if (acceptedQuestions.length >= requestedCount) break;
+            if (
+              seenFingerprints.has(cand.question.fingerprint) ||
+              knownSignatures.some((prev) => computeNgramCosineSimilarity(cand.signature, prev) >= 0.78)
+            ) {
+              continue;
+            }
+            seenFingerprints.add(cand.question.fingerprint);
+            knownSignatures.unshift(cand.signature);
+            acceptedQuestions.push(cand.question);
           }
         }
 
@@ -1393,6 +1445,8 @@ serve(async (req) => {
             domain,
             modelUsed: modelUsed || mode,
             avgRigorScore: avgRigor,
+            requestedCount,
+            deliveredCount: finalQuestions.length,
             questions: finalQuestions,
             remainingDay: reservation.remainingDay,
             remainingMonth: reservation.remainingMonth,

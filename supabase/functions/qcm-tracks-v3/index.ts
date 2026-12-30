@@ -175,6 +175,27 @@ const JSON_NATIVE_FALLBACK_MODELS: readonly string[] = [
   "deepseek/deepseek-v4-flash",
 ];
 
+// Cooldown court (90s) sur un modèle qui vient de renvoyer len=0 / finish_reason=length
+// afin d'éviter que les vagues suivantes, le durcissement et le refill ne reperdent 25s chacun.
+const emptyOutputModelCooldownUntil = new Map<string, number>();
+const EMPTY_OUTPUT_COOLDOWN_MS = 90_000;
+
+function isModelOnEmptyCooldown(model: string): boolean {
+  const until = emptyOutputModelCooldownUntil.get(model) || 0;
+  if (until <= Date.now()) {
+    if (until > 0) emptyOutputModelCooldownUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function prioritizeHealthyModels(candidates: readonly string[]): string[] {
+  const unique = Array.from(new Set(candidates.filter(Boolean)));
+  const healthy = unique.filter((m) => !isModelOnEmptyCooldown(m));
+  const cooling = unique.filter((m) => isModelOnEmptyCooldown(m));
+  return [...healthy, ...cooling];
+}
+
 async function callStructuredJsonModel<T>(params: {
   mode: QcmModeV2 | "utility";
   systemPrompt: string;
@@ -204,7 +225,7 @@ async function callStructuredJsonModel<T>(params: {
     modelChoice: string,
     fallbacks: readonly string[],
     budgetMs: number
-  ): Promise<{ data: T; model: string } | null> => {
+  ): Promise<{ data: T; model: string } | { failedModel: string } | null> => {
     try {
       const { response, model } = await callOpenRouterWithFallback({
         preferredModel: modelChoice,
@@ -225,36 +246,51 @@ async function callStructuredJsonModel<T>(params: {
         console.warn(
           `[qcm-tracks-v3] ${model} HTTP ${response.status} (${Date.now() - startedAt}ms): ${errText.slice(0, 180)}`
         );
-        return null;
+        return { failedModel: model };
       }
       const payload = await response.json();
+      const finishReason = String(payload?.choices?.[0]?.finish_reason || "");
       const raw = String(payload?.choices?.[0]?.message?.content || "").trim();
       const parsed = parseStructuredJsonResilient<T>(raw);
       if (parsed && (!validate || validate(parsed))) {
+        emptyOutputModelCooldownUntil.delete(model);
         return { data: parsed, model };
       }
+      if (raw.length === 0 || finishReason === "length") {
+        emptyOutputModelCooldownUntil.set(model, Date.now() + EMPTY_OUTPUT_COOLDOWN_MS);
+      }
       console.warn(
-        `[qcm-tracks-v3] ${model} JSON invalide/rejeté (${Date.now() - startedAt}ms, len=${raw.length}): ${raw.slice(0, 160)}`
+        `[qcm-tracks-v3] ${model} JSON invalide/rejeté (${Date.now() - startedAt}ms, finish=${finishReason || "unknown"}, len=${raw.length}): ${raw.slice(0, 160)}`
       );
-      return null;
+      return { failedModel: model };
     } catch (err) {
       console.warn(
         `[qcm-tracks-v3] erreur modèle (${Date.now() - startedAt}ms):`,
         err instanceof Error ? err.message : String(err)
       );
-      return null;
+      return { failedModel: modelChoice };
     }
   };
 
-  // Passe 1 : OpenRouter direct (effort minimal, zéro Lovable HTTP 400)
-  const primaryBudget = Math.min(timeoutMs, Math.max(22_000, Math.floor(timeoutMs * 0.78)));
-  const first = await tryCall(preferredModel, OPENROUTER_FALLBACK_MODELS, primaryBudget);
-  if (first) return first;
+  const orderedPrimary = prioritizeHealthyModels([preferredModel, ...OPENROUTER_FALLBACK_MODELS]);
+  const primaryBudget = Math.min(timeoutMs, Math.max(18_000, Math.floor(timeoutMs * 0.65)));
+  const first = await tryCall(orderedPrimary[0], orderedPrimary, primaryBudget);
+  if (first && "data" in first) return first;
 
-  // Passe 2 (si >= 10s restantes) : repli JSON-natif rapide (Gemini Flash Lite / DeepSeek)
-  const remaining = deadlineMs - Date.now();
-  if (remaining >= 10_000) {
-    return await tryCall(JSON_NATIVE_FALLBACK_MODELS[0], JSON_NATIVE_FALLBACK_MODELS, remaining);
+  const failedSet = new Set<string>(first && "failedModel" in first ? [first.failedModel] : []);
+
+  // Repli immédiat sur les modèles JSON-natifs rapides (Gemini Flash Lite / DeepSeek) tant qu'il reste >= 6s
+  const fallbackCandidates = prioritizeHealthyModels(JSON_NATIVE_FALLBACK_MODELS).filter(
+    (m) => !failedSet.has(m)
+  );
+  for (let i = 0; i < Math.min(2, fallbackCandidates.length); i++) {
+    const remaining = deadlineMs - Date.now();
+    if (remaining < 6_000) break;
+    const candidate = fallbackCandidates[i];
+    const nextQueue = fallbackCandidates.slice(i);
+    const attempt = await tryCall(candidate, nextQueue, remaining);
+    if (attempt && "data" in attempt) return attempt;
+    if (attempt && "failedModel" in attempt) failedSet.add(attempt.failedModel);
   }
   return null;
 }

@@ -1390,14 +1390,24 @@ export function evaluateQuestionRigor(
       }
 
       // 6. Vérification d'ancrage endogène des distracteurs dans le vocabulaire du cours
+      //    (supporte les flexions françaises & radicaux >= 5 car. pour ne pas contredire la loi Zéro Miroir Lexical)
       if (courseVocabularyTokens.size >= 30) {
+        const courseStemPrefixes = new Set<string>();
+        for (const vt of courseVocabularyTokens) {
+          if (vt.length >= 5) courseStemPrefixes.add(vt.slice(0, 5));
+        }
         let groundedDistractors = 0;
         for (const d of distractorOpts) {
           const toks = extractSignificantTokens(d.text);
-          const hits = toks.filter((t) => courseVocabularyTokens.has(t)).length;
+          const hits = toks.filter(
+            (t) =>
+              courseVocabularyTokens.has(t) ||
+              (t.length >= 5 && courseStemPrefixes.has(t.slice(0, 5)))
+          ).length;
           if (toks.length === 0 || hits >= 1) groundedDistractors++;
         }
-        if (groundedDistractors < Math.ceil(distractorOpts.length * 0.75)) {
+        const minGroundedRequired = Math.max(1, Math.ceil(distractorOpts.length * 0.6));
+        if (groundedDistractors < minGroundedRequired) {
           blockingReasons.push("Distracteurs insuffisamment ancrés dans le vocabulaire réel du cours.");
           score -= 25;
         }

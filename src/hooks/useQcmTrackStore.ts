@@ -38,6 +38,7 @@ import {
   mapServerQuestionsPreservingIds,
   mapTrackSessionToQuizSeries,
   startNextCoverageCycleV3,
+  type GenerateTrackSessionV3Result,
 } from "@/lib/qcmTrackClient";
 import { generationTracker } from "@/contexts/GenerationTrackerContext";
 import { notify } from "@/lib/notificationHub";
@@ -529,7 +530,7 @@ export function useQcmTrackStore(deps: {
                 : "Contrôle anti-facilité & non-répétition…",
             });
 
-            const res = await generateTrackSessionV3({
+            let res = await generateTrackSessionV3({
               mode: "entrainement",
               segmentId: segInfo.segmentId,
               questionCount,
@@ -546,6 +547,75 @@ export function useQcmTrackStore(deps: {
               return null;
             }
 
+            // Filet de sécurité client anti-sous-livraison : si le serveur (timeout/budget) a renvoyé
+            // moins de questions que demandé, complète automatiquement le delta exact dans la même session.
+            let currentSession = res.session;
+            let currentTrack = res.track;
+            let currentCoverage = res.coverage;
+            let badgeUnlockedNow = res.badgeUnlockedNow;
+            let pendingMissedCount = res.pendingMissedCount;
+            let currentQuestions = Array.isArray(currentSession.questions)
+              ? [...currentSession.questions]
+              : [...res.questions];
+
+            const serverReportedShortfall =
+              typeof res.deliveredCount === "number"
+                ? res.deliveredCount < questionCount
+                : typeof res.requestedCount === "number"
+                ? currentQuestions.length < res.requestedCount
+                : false;
+
+            if (!missedOnlyMode && serverReportedShortfall && currentQuestions.length < questionCount) {
+              for (
+                let topUpAttempt = 0;
+                topUpAttempt < 2 && currentQuestions.length < questionCount;
+                topUpAttempt++
+              ) {
+                const missingDelta = questionCount - currentQuestions.length;
+                generationTracker.updateJob(jobId, {
+                  pct: Math.min(92, 68 + topUpAttempt * 12),
+                  stepLabel: `Complétion (${currentQuestions.length}/${questionCount} QCM prêts)…`,
+                  readyCount: currentQuestions.length,
+                  targetCount: questionCount,
+                  etaSeconds: 6,
+                });
+
+                const topRes = await generateTrackSessionV3({
+                  mode: "entrainement",
+                  segmentId: segInfo.segmentId,
+                  questionCount: missingDelta,
+                  traversalOrder,
+                  appendToSessionId: currentSession.id,
+                  selectedFormats,
+                  professorStyle,
+                });
+                if (!topRes || topRes.questions.length === 0) break;
+
+                currentSession = topRes.session;
+                currentTrack = topRes.track;
+                currentCoverage = topRes.coverage ?? currentCoverage;
+                badgeUnlockedNow = Boolean(badgeUnlockedNow || topRes.badgeUnlockedNow);
+                pendingMissedCount = topRes.pendingMissedCount;
+                if (Array.isArray(topRes.session?.questions) && topRes.session.questions.length > currentQuestions.length) {
+                  currentQuestions = [...topRes.session.questions];
+                } else {
+                  const existingIds = new Set(currentQuestions.map((q) => q.id));
+                  const freshDelta = topRes.questions.filter((q) => !existingIds.has(q.id));
+                  if (freshDelta.length === 0) break;
+                  currentQuestions = [...currentQuestions, ...freshDelta];
+                }
+              }
+
+              if (currentQuestions.length > questionCount) {
+                currentQuestions = currentQuestions.slice(0, questionCount);
+              }
+              currentSession = {
+                ...currentSession,
+                questions: currentQuestions,
+                total_questions: currentQuestions.length,
+              };
+            }
+
             const enrichedCourse: CourseSourceItem = {
               ...course,
               courseHash: segInfo.courseHash,
@@ -553,19 +623,19 @@ export function useQcmTrackStore(deps: {
             };
 
             const series = mapTrackSessionToQuizSeries({
-              session: res.session,
+              session: currentSession,
               course: enrichedCourse,
-              track: res.track,
+              track: currentTrack,
               folderName,
               coverageBeforePct,
               coverageAfterPct:
-                res.coverage?.coveragePct ?? Number(res.track.active_coverage_pct || 0),
-              badgeUnlockedNow: res.badgeUnlockedNow,
-              pendingMissedCount: res.pendingMissedCount,
+                currentCoverage?.coveragePct ?? Number(currentTrack.active_coverage_pct || 0),
+              badgeUnlockedNow,
+              pendingMissedCount,
             });
 
             // Mise à jour optimiste IMMÉDIATE de la jauge (zéro attente, zéro remise à zéro)
-            upsertOptimisticTrackState(segInfo.courseHash, res.track, res.session);
+            upsertOptimisticTrackState(segInfo.courseHash, currentTrack, currentSession);
             depsRef.current.setSeriesList((prev) => [
               series,
               ...prev.filter((s) => s.id !== series.id),
@@ -573,22 +643,33 @@ export function useQcmTrackStore(deps: {
             depsRef.current.openSeriesInPassation(series, false);
             void refreshCourseOverview(segInfo.courseHash);
 
+            const deliveredCount = series.questions.length;
+            const isShortfall = !missedOnlyMode && deliveredCount < questionCount;
+
             generationTracker.completeJob(jobId, {
               title: series.displayTitle,
-              stepLabel: res.badgeUnlockedNow
-                ? `Couverture C${res.track.active_cycle_number} complète (100 %) !`
-                : `${series.questions.length} QCM prêts`,
-              readyCount: series.questions.length,
-              targetCount: series.questions.length,
+              stepLabel: badgeUnlockedNow
+                ? `Couverture C${currentTrack.active_cycle_number} complète (100 %) !`
+                : isShortfall
+                ? `${deliveredCount}/${questionCount} QCM prêts (crédités au réel)`
+                : `${deliveredCount} QCM prêts`,
+              readyCount: deliveredCount,
+              targetCount: deliveredCount,
               targetRoute: "/qcm",
               targetState: { openSeriesId: series.id },
             });
 
-            notify.success(
-              res.badgeUnlockedNow
-                ? `Couverture C${res.track.active_cycle_number} atteinte à 100 % !`
-                : `${series.questions.length} QCM prêts — ${series.displayTitle}`
-            );
+            if (isShortfall) {
+              notify.info(
+                `${deliveredCount}/${questionCount} QCM validés sur cette partie — seuls les QCM livrés ont été décomptés.`
+              );
+            } else {
+              notify.success(
+                badgeUnlockedNow
+                  ? `Couverture C${currentTrack.active_cycle_number} atteinte à 100 % !`
+                  : `${deliveredCount} QCM prêts — ${series.displayTitle}`
+              );
+            }
             return series;
           } catch (err) {
             const msg = err instanceof Error ? err.message : "Erreur lors de la génération.";
@@ -640,93 +721,126 @@ export function useQcmTrackStore(deps: {
         { jobId, triggerKey, scopeKey: `series:${series.id}` },
         async () => {
           try {
-            generationTracker.updateJob(jobId, {
-              pct: 36,
-              stepLabel: `Rédaction de +${count} QCM inédits…`,
-            });
+            let totalUniqueAdded = 0;
+            let latestTrack = null as GenerateTrackSessionV3Result["track"] | null;
+            let latestSession = null as GenerateTrackSessionV3Result["session"] | null;
+            let badgeUnlockedNow = false;
+            let finalDisplayTitle = series.displayTitle;
 
-            const res = await generateTrackSessionV3({
-              mode: "entrainement",
-              segmentId: series.segmentId!,
-              questionCount: count,
-              traversalOrder: series.traversalOrder || "progressive",
-              appendToSessionId: series.trackSessionId,
-              selectedFormats,
-              professorStyle,
-            });
+            for (let topUpAttempt = 0; topUpAttempt < 3 && totalUniqueAdded < count; topUpAttempt++) {
+              const neededNow = count - totalUniqueAdded;
+              generationTracker.updateJob(jobId, {
+                pct: topUpAttempt === 0 ? 36 : Math.min(90, 62 + topUpAttempt * 14),
+                stepLabel:
+                  topUpAttempt === 0
+                    ? `Rédaction de +${count} QCM inédits…`
+                    : `Complétion (+${totalUniqueAdded}/${count} QCM prêts)…`,
+                readyCount: totalUniqueAdded,
+                targetCount: count,
+              });
 
-            if (!res || res.questions.length === 0) {
-              generationTracker.failJob(jobId, "Aucun nouveau QCM validé.");
-              notify.error("Impossible d'ajouter ces QCM pour l'instant.");
-              return 0;
+              const res = await generateTrackSessionV3({
+                mode: "entrainement",
+                segmentId: series.segmentId!,
+                questionCount: neededNow,
+                traversalOrder: series.traversalOrder || "progressive",
+                appendToSessionId: series.trackSessionId,
+                selectedFormats,
+                professorStyle,
+              });
+
+              if (!res || res.questions.length === 0) {
+                if (totalUniqueAdded === 0) {
+                  generationTracker.failJob(jobId, "Aucun nouveau QCM validé.");
+                  notify.error("Impossible d'ajouter ces QCM pour l'instant.");
+                  return 0;
+                }
+                break;
+              }
+
+              latestTrack = res.track;
+              latestSession = res.session;
+              badgeUnlockedNow = Boolean(badgeUnlockedNow || res.badgeUnlockedNow);
+
+              // Fusion atomique dans setSeriesList : préserve toujours les réponses concurrentes de l'utilisateur (s.userAnswers)
+              const resolvedSourceKind =
+                res.track?.source_kind ||
+                course.chapters?.[series.trainingChapterIndex ?? 0]?.sourceRange?.kind ||
+                course.documentUnits?.[0]?.kind ||
+                "section";
+
+              let addedThisPass = 0;
+              depsRef.current.setSeriesList((prev) =>
+                prev.map((s) => {
+                  if (s.id !== series.id) return s;
+                  const mapped = mapServerQuestionsPreservingIds(
+                    res.questions,
+                    s.questions.length,
+                    course.cleanRootName || course.title,
+                    s.trainingChapterIndex,
+                    course.domainProfile?.adapterId,
+                    resolvedSourceKind
+                  );
+                  const existingIds = new Set(s.questions.map((q) => q.id));
+                  const uniqueNew = mapped.filter((q) => !existingIds.has(q.id)).slice(0, neededNow);
+                  addedThisPass = uniqueNew.length;
+                  finalDisplayTitle = s.displayTitle;
+                  if (uniqueNew.length === 0) return s;
+
+                  const mergedQuestions = [...s.questions, ...uniqueNew].map((q, idx) => ({
+                    ...q,
+                    index: idx + 1,
+                  }));
+
+                  return {
+                    ...s,
+                    questions: mergedQuestions,
+                    archetypes: Array.from(new Set(mergedQuestions.map((q) => q.archetype))),
+                    coverageAfterPct:
+                      res.coverage?.coveragePct ?? Number(res.track.active_coverage_pct || 0),
+                    badgeUnlockedNow: Boolean(s.badgeUnlockedNow || res.badgeUnlockedNow),
+                    pendingMissedCount: res.pendingMissedCount,
+                  };
+                })
+              );
+
+              if (addedThisPass === 0) break;
+              totalUniqueAdded += addedThisPass;
+              const appendServerReportedShortfall =
+                typeof res.deliveredCount === "number"
+                  ? res.deliveredCount < neededNow
+                  : typeof res.requestedCount === "number"
+                  ? res.questions.length < res.requestedCount
+                  : false;
+              if (!appendServerReportedShortfall) break;
             }
 
-            // Fusion atomique dans setSeriesList : préserve toujours les réponses concurrentes de l'utilisateur (s.userAnswers)
-            const resolvedSourceKind =
-              res.track?.source_kind ||
-              course.chapters?.[series.trainingChapterIndex ?? 0]?.sourceRange?.kind ||
-              course.documentUnits?.[0]?.kind ||
-              "section";
-
-            let uniqueAddedCount = 0;
-            let finalDisplayTitle = series.displayTitle;
-            depsRef.current.setSeriesList((prev) =>
-              prev.map((s) => {
-                if (s.id !== series.id) return s;
-                const mapped = mapServerQuestionsPreservingIds(
-                  res.questions,
-                  s.questions.length,
-                  course.cleanRootName || course.title,
-                  s.trainingChapterIndex,
-                  course.domainProfile?.adapterId,
-                  resolvedSourceKind
-                );
-                const existingIds = new Set(s.questions.map((q) => q.id));
-                const uniqueNew = mapped.filter((q) => !existingIds.has(q.id));
-                uniqueAddedCount = uniqueNew.length;
-                finalDisplayTitle = s.displayTitle;
-                if (uniqueNew.length === 0) return s;
-
-                const mergedQuestions = [...s.questions, ...uniqueNew].map((q, idx) => ({
-                  ...q,
-                  index: idx + 1,
-                }));
-
-                return {
-                  ...s,
-                  questions: mergedQuestions,
-                  archetypes: Array.from(new Set(mergedQuestions.map((q) => q.archetype))),
-                  coverageAfterPct:
-                    res.coverage?.coveragePct ?? Number(res.track.active_coverage_pct || 0),
-                  badgeUnlockedNow: Boolean(s.badgeUnlockedNow || res.badgeUnlockedNow),
-                  pendingMissedCount: res.pendingMissedCount,
-                };
-              })
-            );
-
-            if (uniqueAddedCount === 0) {
+            if (totalUniqueAdded === 0 || !latestTrack || !latestSession) {
               generationTracker.dismissJob(jobId);
               return 0;
             }
 
-            const cHash = series.courseHash || course.courseHash || res.track.course_hash;
-            upsertOptimisticTrackState(cHash, res.track, res.session);
+            const cHash = series.courseHash || course.courseHash || latestTrack.course_hash;
+            upsertOptimisticTrackState(cHash, latestTrack, latestSession);
             void refreshCourseOverview(cHash);
 
             generationTracker.completeJob(jobId, {
               title: finalDisplayTitle,
-              stepLabel: `+${uniqueAddedCount} QCM inédits ajoutés`,
-              readyCount: uniqueAddedCount,
-              targetCount: uniqueAddedCount,
+              stepLabel:
+                totalUniqueAdded < count
+                  ? `+${totalUniqueAdded}/${count} QCM ajoutés`
+                  : `+${totalUniqueAdded} QCM inédits ajoutés`,
+              readyCount: totalUniqueAdded,
+              targetCount: totalUniqueAdded,
               targetRoute: "/qcm",
               targetState: { openSeriesId: series.id },
             });
             notify.success(
-              res.badgeUnlockedNow
-                ? `+${uniqueAddedCount} QCM ajoutés — Couverture 100 % complète !`
-                : `+${uniqueAddedCount} QCM inédits ajoutés.`
+              badgeUnlockedNow
+                ? `+${totalUniqueAdded} QCM ajoutés — Couverture 100 % complète !`
+                : `+${totalUniqueAdded} QCM inédits ajoutés.`
             );
-            return uniqueAddedCount;
+            return totalUniqueAdded;
           } catch (err) {
             const msg = err instanceof Error ? err.message : "Erreur lors de l'ajout de QCM.";
             generationTracker.failJob(jobId, msg);

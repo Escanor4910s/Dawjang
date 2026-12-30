@@ -739,6 +739,11 @@ async function invokeSingleGeminiKey(params: {
           ? messages
           : plainMessages;
 
+      const effectiveMaxTokens =
+        entry.provider === "openrouter" && /claude-(?:haiku|sonnet)-5/i.test(targetModel)
+          ? Math.min(12_288, maxTokens + 3_072)
+          : maxTokens;
+
       const resp = await fetchWithTimeout(
         url,
         {
@@ -747,7 +752,7 @@ async function invokeSingleGeminiKey(params: {
           body: JSON.stringify({
             model: targetModel,
             ...(modelSupportsTemperature(targetModel) ? { temperature } : {}),
-            max_tokens: maxTokens,
+            max_tokens: effectiveMaxTokens,
             ...(reasoningCfg ? { reasoning: reasoningCfg } : {}),
             ...(entry.provider === "openrouter" && sessionId ? { user: sessionId } : {}),
             ...(expectJson && !/^anthropic\//i.test(targetModel)
@@ -767,10 +772,23 @@ async function invokeSingleGeminiKey(params: {
         }
         return null;
       }
-      markKeySuccess(entry.provider, targetModel, entry.key);
       const data = await resp.json();
+      const finishReason = String(data?.choices?.[0]?.finish_reason || "");
       const text = String(data?.choices?.[0]?.message?.content || "").trim();
-      if (text) return { text, model: targetModel };
+      if (text && !(expectJson && finishReason === "length" && !safeParseJsonObject(text))) {
+        markKeySuccess(entry.provider, targetModel, entry.key);
+        return { text, model: targetModel };
+      }
+      markKeyFailure(
+        entry.provider,
+        targetModel,
+        entry.key,
+        502,
+        `empty_or_truncated finish=${finishReason || "unknown"} len=${text.length}`
+      );
+      console.warn(
+        `[gemini-pool:${entry.provider}#slot-${entry.slotIndex}:${targetModel}] réponse vide/tronquée (finish=${finishReason || "unknown"}, len=${text.length}) — modèle suivant`
+      );
     }
     return null;
   } catch (err: any) {

@@ -184,6 +184,8 @@ export interface GenerateTrackSessionV3Result {
   badgeUnlockedNow: boolean;
   pendingMissedCount: number;
   avgRigorScore?: number;
+  requestedCount?: number;
+  deliveredCount?: number;
   questions: ServerQuestionV2[];
   remainingDay?: number;
   remainingMonth?: number;
@@ -224,6 +226,8 @@ export async function generateTrackSessionV3(
     badgeUnlockedNow: Boolean(data.badgeUnlockedNow),
     pendingMissedCount: Number(data.pendingMissedCount || 0),
     avgRigorScore: typeof data.avgRigorScore === "number" ? data.avgRigorScore : undefined,
+    requestedCount: typeof data.requestedCount === "number" ? data.requestedCount : undefined,
+    deliveredCount: typeof data.deliveredCount === "number" ? data.deliveredCount : undefined,
     questions: data.questions as ServerQuestionV2[],
     remainingDay: data.remainingDay,
     remainingMonth: data.remainingMonth,

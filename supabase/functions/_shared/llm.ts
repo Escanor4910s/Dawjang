@@ -166,7 +166,7 @@ function buildReasoningHint(targetModel: string): Record<string, unknown> | unde
   return undefined;
 }
 
-function buildSanitizedPayload(
+export function buildSanitizedPayload(
   body: Record<string, unknown>,
   targetModel: string,
   includeReasoningHint = true
@@ -183,14 +183,16 @@ function buildSanitizedPayload(
     const hint = buildReasoningHint(targetModel);
     if (hint) payload.reasoning = hint;
   }
-  // Claude 5.x utilise un thinking adaptatif minimal compté dans max_tokens : marge +1024 pour éviter finish=length/len=0
+  // Claude 5.x utilise un thinking adaptatif compté dans max_tokens :
+  // +1024 pour les petits lots (< 6000) et +3072 (plafond 12288) pour les lots denses (>= 6000),
+  // afin d'éviter finish_reason=length / len=0 sur les vagues QCM.
   if (
     /claude-(?:haiku|sonnet)-5/i.test(targetModel) &&
     typeof payload.max_tokens === "number" &&
-    payload.max_tokens > 0 &&
-    payload.max_tokens < 6_000
+    payload.max_tokens > 0
   ) {
-    payload.max_tokens = Math.min(8_192, payload.max_tokens + 1_024);
+    const thinkingMargin = payload.max_tokens >= 6_000 ? 3_072 : 1_024;
+    payload.max_tokens = Math.min(12_288, payload.max_tokens + thinkingMargin);
   }
   return payload;
 }

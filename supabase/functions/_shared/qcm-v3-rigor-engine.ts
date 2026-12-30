@@ -749,11 +749,12 @@ export function applySentenceRigorAuditV3(
 
     const corrOpts = q.options.filter((o) => o.isCorrect);
     const distOpts = q.options.filter((o) => !o.isCorrect);
-    if (corrOpts.length > 0 && distOpts.length > 0) {
+    const alreadyFlaggedAsymmetry = blockingReasons.some((r) => /asym[ée]trie/i.test(r));
+    if (!alreadyFlaggedAsymmetry && corrOpts.length > 0 && distOpts.length > 0) {
       const avgC = corrOpts.reduce((acc, o) => acc + o.text.length, 0) / corrOpts.length;
       const avgD = distOpts.reduce((acc, o) => acc + o.text.length, 0) / distOpts.length;
       const ratio = avgC / Math.max(1, avgD);
-      if (ratio >= 1.52 || ratio <= 0.55) {
+      if (ratio >= 1.65 || ratio <= 0.5) {
         blockingReasons.push(`Asymétrie de longueur trop forte (${ratio.toFixed(2)}x) entre bonne réponse et distracteurs.`);
         score -= 22;
       }

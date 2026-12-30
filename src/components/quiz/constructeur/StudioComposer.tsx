@@ -770,13 +770,15 @@ export const StudioComposer: React.FC<StudioComposerProps> = ({
                     role="radio"
                     aria-checked={isSelected}
                     onClick={() => onChapterChange(ch.index)}
-                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                      isSelected ? "bg-primary/5" : "hover:bg-secondary/35"
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                      isSelected
+                        ? "bg-primary/5 shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.25)]"
+                        : "hover:bg-secondary/35"
                     }`}
                   >
                     <div className="flex min-w-0 flex-1 items-start gap-3">
                       <span
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono-metric text-[11px] font-semibold tabular-nums ${
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono-metric text-[11px] font-semibold tabular-nums transition-colors ${
                           isSelected
                             ? "bg-primary text-primary-foreground"
                             : "bg-secondary text-muted-foreground"
@@ -784,19 +786,36 @@ export const StudioComposer: React.FC<StudioComposerProps> = ({
                       >
                         {String(ch.index + 1).padStart(2, "0")}
                       </span>
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <p className="truncate text-[13.5px] font-medium text-foreground">
                           {sanitizeChapterTitleDisplay(ch.title)}
                         </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-[11px] text-muted-foreground tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-muted-foreground tabular-nums">
                           {rangeTag && <span className="font-mono-metric">{rangeTag}</span>}
                           <span>{ch.wordCount.toLocaleString("fr-FR")} mots</span>
-                          {tr && (
-                            <span className="font-mono-metric text-foreground/80">
+                          {tr ? (
+                            <span className="font-mono-metric font-medium text-foreground/85">
                               C{cycleNum} · {covPct}%
                             </span>
+                          ) : (
+                            <span>Non entamée</span>
                           )}
                         </div>
+                        {tr && (
+                          <div
+                            aria-hidden="true"
+                            className="h-[2px] w-full max-w-[180px] overflow-hidden rounded-full bg-border/80"
+                          >
+                            <div
+                              className={`h-full w-full origin-left transition-transform duration-300 ${
+                                covPct >= 100
+                                  ? "bg-emerald-600 dark:bg-emerald-400"
+                                  : "bg-primary"
+                              }`}
+                              style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, covPct / 100))})` }}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -846,11 +865,12 @@ export const StudioComposer: React.FC<StudioComposerProps> = ({
                   key={preset}
                   type="button"
                   aria-pressed={active}
+                  aria-label={`Générer exactement ${preset} QCM`}
                   onClick={() => onQuestionCountChange(preset)}
-                  className={`min-h-[40px] sm:min-h-[34px] min-w-[40px] rounded-md px-2.5 font-mono-metric text-xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`min-h-[40px] sm:min-h-[34px] min-w-[44px] rounded-lg px-2.5 font-mono-metric text-xs font-semibold tabular-nums transition-[background-color,color,transform] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     active
-                      ? "bg-card text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
+                      ? "bg-foreground text-background shadow-sm"
+                      : "text-muted-foreground hover:bg-card/70 hover:text-foreground"
                   }`}
                 >
                   {preset}
@@ -1141,13 +1161,40 @@ export const StudioComposer: React.FC<StudioComposerProps> = ({
         </div>
       )}
 
-      <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-20 -mx-4 border-t border-border/80 bg-background/95 px-4 py-3 backdrop-blur-md sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:py-0 sm:pt-5 sm:backdrop-blur-none flex items-center justify-end">
+      <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-20 -mx-4 flex flex-col gap-3 border-t border-border/80 bg-background/95 px-4 py-3 backdrop-blur-md sm:static sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:bg-transparent sm:px-0 sm:py-0 sm:pt-5 sm:backdrop-blur-none">
+        <div className="min-w-0 text-xs text-muted-foreground">
+          {selectedCourse ? (
+            <p className="truncate tabular-nums">
+              <span className="font-medium text-foreground">
+                {mode === "concours"
+                  ? "Concours · cours complet"
+                  : activeChapter
+                  ? `Partie ${String(activeChapter.index + 1).padStart(2, "0")} · ${sanitizeChapterTitleDisplay(activeChapter.title)}`
+                  : selectedCourse.cleanRootName}
+              </span>
+              {mode === "entrainement" && (
+                <span>
+                  {" · "}
+                  {traversalOrder === "reverse"
+                    ? "Inversé"
+                    : traversalOrder === "random"
+                    ? "Aléatoire"
+                    : "Progressif"}
+                </span>
+              )}
+              {customLabel !== "Automatique" && <span> · {customLabel}</span>}
+            </p>
+          ) : (
+            <p>Sélectionnez ou importez un support pour démarrer.</p>
+          )}
+        </div>
+
         <button
           type="button"
           disabled={isGenerating}
           aria-busy={isGenerating}
           onClick={handleTriggerGenerate}
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-auto"
+          className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-[0_8px_20px_-8px_hsl(var(--primary)/0.55)] transition-[opacity,transform] duration-150 hover:opacity-95 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-auto"
         >
           {isGenerating ? (
             <>
@@ -1156,7 +1203,7 @@ export const StudioComposer: React.FC<StudioComposerProps> = ({
             </>
           ) : (
             <>
-              <span>Générer la série ({effectiveCount} QCM)</span>
+              <span className="tabular-nums">Générer la série ({effectiveCount} QCM)</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </>
           )}

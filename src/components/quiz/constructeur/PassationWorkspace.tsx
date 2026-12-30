@@ -1397,7 +1397,7 @@ export const PassationWorkspace: React.FC<PassationWorkspaceProps> = ({
                   </span>
                 </div>
                 <div className="grid grid-cols-5 gap-2">
-                  {[5, 10, 15, 20, 30].map((count) => {
+                  {[5, 7, 10, 15, 20].map((count) => {
                     const active = continueQuestionCount === count;
                     return (
                       <button
@@ -1489,7 +1489,21 @@ export const PassationWorkspace: React.FC<PassationWorkspaceProps> = ({
   const disNextPart = isTriggerDisabled ? isTriggerDisabled(nextPartKey, false) : isGenerating;
 
   const passationFooterBlock = (
-    <footer className="hidden md:flex flex-wrap items-center justify-between gap-3 border-t border-border/80 pt-5">
+    <>
+      {(spin5 || spin10) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="hidden md:flex items-center gap-2.5 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-xs text-foreground"
+        >
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+          <span className="tabular-nums">
+            Ajout de +{spin10 ? 10 : 5} QCM inédits en cours — vous pouvez continuer à répondre sans
+            interruption.
+          </span>
+        </div>
+      )}
+      <footer className="hidden md:flex flex-wrap items-center justify-between gap-3 border-t border-border/80 pt-5">
       <div className="flex flex-wrap items-center gap-2">
         {canAppendMore && (
           <div
@@ -1571,7 +1585,8 @@ export const PassationWorkspace: React.FC<PassationWorkspaceProps> = ({
           Terminer la série
         </button>
       )}
-    </footer>
+      </footer>
+    </>
   );
 
   return (

@@ -635,8 +635,20 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
       const knownSignatures = ledger.map((l) => l.signatureText);
       const vocab = new Set(extractSignificantTokens(segment.content));
 
+      // Marge qualité anti-sous-livraison (+1/+2/+3 slots tampons) sans jamais sur-facturer l'étudiant :
+      // évite de retomber à 4/5 ou 6/7 si un item est rejeté par la gate ou le contrôle de format.
+      const oversampleBuffer =
+        atoms.length >= 4
+          ? freshToGenerate <= 6
+            ? 1
+            : freshToGenerate <= 15
+            ? 2
+            : 3
+          : 0;
+      const plannedCount = Math.min(28, freshToGenerate + oversampleBuffer);
+
       const schedule = ctx.scheduleArchetypes({
-        count: freshToGenerate,
+        count: plannedCount,
         mode,
         selectedFormats: body.selectedFormats,
         formatWeights: body.professorStyle?.formatWeights || null,
@@ -646,7 +658,7 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
       const slots = planCycleBatchV3({
         allAtoms: atoms,
         activeCoveredAtomIds: track.active_covered_atom_ids || [],
-        requestedCount: freshToGenerate,
+        requestedCount: plannedCount,
         archetypesSchedule: schedule,
         mode,
         cycleNumber: Number(track.active_cycle_number || 1),
@@ -660,13 +672,32 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
         reasons: string[];
         slot: (typeof slots)[number];
       }> = [];
+      // Réserve de dernier recours strictement propre (0 motif bloquant, uniquement des warnings doux)
+      const cleanSoftPool: Array<{
+        question: NormalizedQuestionV2;
+        signature: string;
+      }> = [];
 
-      // Vagues parallèles de 5 QCM max (évite la troncature JSON et le WallClockTime 150s / HTTP 546)
-      const WAVE_SIZE = 5;
-      const waves: Array<{ off: number; batchSlots: typeof slots }> = [];
-      for (let off = 0; off < slots.length; off += WAVE_SIZE) {
-        waves.push({ off, batchSlots: slots.slice(off, off + WAVE_SIZE) });
-      }
+      // Micro-vagues parallèles de 4 QCM max (aligné sur Smart Flashcards : zéro troncature JSON, latence divisée par 2)
+      const WAVE_SIZE = 4;
+      const buildBalancedWaves = (allSlots: typeof slots): Array<{ off: number; batchSlots: typeof slots }> => {
+        if (allSlots.length <= WAVE_SIZE) {
+          return [{ off: 0, batchSlots: allSlots }];
+        }
+        const waveCount = Math.ceil(allSlots.length / WAVE_SIZE);
+        const baseLen = Math.floor(allSlots.length / waveCount);
+        const rem = allSlots.length % waveCount;
+        const out: Array<{ off: number; batchSlots: typeof slots }> = [];
+        let cursor = 0;
+        for (let i = 0; i < waveCount; i++) {
+          const len = baseLen + (i < rem ? 1 : 0);
+          out.push({ off: cursor, batchSlots: allSlots.slice(cursor, cursor + len) });
+          cursor += len;
+        }
+        return out;
+      };
+
+      const waves = buildBalancedWaves(slots);
 
       const waveResults: Array<{
         off: number;
@@ -702,7 +733,7 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
               systemPrompt,
               userPrompt,
               temperature: 0.34,
-              maxTokens: Math.min(6144, batchSlots.length * 1050 + 1024),
+              maxTokens: Math.min(7168, batchSlots.length * 1200 + 1536),
               timeoutMs: waveTimeoutMs,
               validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
             });
@@ -717,7 +748,7 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
       }
 
       for (const { off, batchSlots, rawQuestions } of waveResults) {
-        for (let qi = 0; qi < rawQuestions.length; qi++) {
+        for (let qi = 0; qi < rawQuestions.length && accepted.length < freshToGenerate; qi++) {
           const slot = batchSlots[qi] || batchSlots[batchSlots.length - 1];
           const base = normalizeRawQuestionV2({
             raw: rawQuestions[qi],
@@ -742,19 +773,29 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
             seenFingerprints.add(base.question.fingerprint);
             knownSignatures.unshift(sig);
             accepted.push(base.question);
-          } else if (weakPool.length < freshToGenerate) {
-            weakPool.push({
-              question: base.question,
-              reasons: rigorV3.blockingReasons.length > 0 ? rigorV3.blockingReasons : rigorV3.warnings,
-              slot,
-            });
+          } else {
+            if (rigorV3.blockingReasons.length === 0 && rigorV3.score >= 64) {
+              cleanSoftPool.push({ question: base.question, signature: sig });
+            }
+            if (weakPool.length < freshToGenerate) {
+              weakPool.push({
+                question: base.question,
+                reasons: rigorV3.blockingReasons.length > 0 ? rigorV3.blockingReasons : rigorV3.warnings,
+                slot,
+              });
+            }
           }
         }
       }
 
       const remainingForHardening = requestDeadlineMs - Date.now();
-      if (accepted.length < freshToGenerate && weakPool.length > 0 && remainingForHardening > 22_000) {
-        const toFix = weakPool.slice(0, Math.min(freshToGenerate - accepted.length, weakPool.length));
+      if (accepted.length < freshToGenerate && weakPool.length > 0 && remainingForHardening > 18_000) {
+        // Prioriser les items les plus proches du seuil de rigueur
+        weakPool.sort((a, b) => b.question.rigorScore - a.question.rigorScore);
+        const toFix = weakPool.slice(
+          0,
+          Math.min(Math.max(1, freshToGenerate - accepted.length + 1), weakPool.length, 6)
+        );
         const { systemPrompt, userPrompt } = buildSurgicalHardeningPromptV2({
           weakItems: toFix.map((w) => ({ question: w.question, reasons: w.reasons })),
           distractorPoolAtoms: atoms,
@@ -765,12 +806,12 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
           systemPrompt,
           userPrompt,
           temperature: 0.25,
-          maxTokens: Math.min(5120, toFix.length * 1050 + 1024),
-          timeoutMs: Math.min(24_000, remainingForHardening - 6_000),
+          maxTokens: Math.min(6144, toFix.length * 1200 + 1536),
+          timeoutMs: Math.min(24_000, remainingForHardening - 5_000),
           validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
         });
         if (hardened?.data?.questions) {
-          for (let hi = 0; hi < hardened.data.questions.length; hi++) {
+          for (let hi = 0; hi < hardened.data.questions.length && accepted.length < freshToGenerate; hi++) {
             const target = toFix[hi];
             if (!target) break;
             const rechecked = normalizeRawQuestionV2({
@@ -789,24 +830,32 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
             );
             rechecked.question.rigorScore = rigorV3.score;
             const sig = buildQuestionSignatureV2(rechecked.question);
-            if (
-              rigorV3.blockingReasons.length === 0 && rigorV3.score >= 70 &&
-              !seenFingerprints.has(rechecked.question.fingerprint) &&
-              !knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.64)
-            ) {
+            const isDup =
+              seenFingerprints.has(rechecked.question.fingerprint) ||
+              knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.66);
+            if (isDup) continue;
+
+            if (rigorV3.blockingReasons.length === 0 && rigorV3.score >= 70) {
               seenFingerprints.add(rechecked.question.fingerprint);
               knownSignatures.unshift(sig);
               accepted.push(rechecked.question);
+            } else if (rigorV3.blockingReasons.length === 0 && rigorV3.score >= 64) {
+              cleanSoftPool.push({ question: rechecked.question, signature: sig });
             }
           }
         }
       }
 
-      // Passe de complétion garantie : si des items ont été rejetés/dédoublonnés, régénère uniquement le delta manquant
-      const remainingForRefill = requestDeadlineMs - Date.now();
-      if (accepted.length < freshToGenerate && remainingForRefill > 16_000) {
+      // Boucle de complétion garantie multi-passes (jusqu'à 3 passes en micro-vagues parallèles de 4 max)
+      const MAX_REFILL_PASSES = 3;
+      const refillDedupThresholds = [0.68, 0.72, 0.76];
+      for (let refillPass = 0; refillPass < MAX_REFILL_PASSES && accepted.length < freshToGenerate; refillPass++) {
+        const remainingForRefill = requestDeadlineMs - Date.now();
+        if (remainingForRefill <= 12_000) break;
+
         const missing = freshToGenerate - accepted.length;
-        const refillCount = Math.min(8, missing + 2);
+        const refillBuffer = missing <= 3 ? 1 : 2;
+        const refillCount = Math.min(8, missing + refillBuffer);
         const refillSlots = planCycleBatchV3({
           allAtoms: atoms,
           activeCoveredAtomIds: [
@@ -819,7 +868,7 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
             mode,
             selectedFormats: body.selectedFormats,
             formatWeights: body.professorStyle?.formatWeights || null,
-            seedOffset: ledger.length + 31,
+            seedOffset: ledger.length + 31 * (refillPass + 1),
           }),
           mode,
           cycleNumber: Number(track.active_cycle_number || 1),
@@ -827,45 +876,56 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
           ledger,
         });
 
-        const { systemPrompt, userPrompt } = buildInherentRigorPromptV3({
-          courseTitle,
-          mode,
-          domain,
-          segmentTitle: segment.title,
-          cycleNumber: Number(track.active_cycle_number || 1),
-          slots: refillSlots,
-          distractorPool: atoms,
-          excludedSignatures: knownSignatures.slice(0, 45),
-          professorStyleSummary: body.professorStyle?.summaryLabel,
-          fewShotExamples: body.professorStyle?.fewShotStructuralExamples,
-          caseIdPrefix: `case_${requestId.slice(0, 6)}_refill`,
-        });
+        const refillWaves = buildBalancedWaves(refillSlots);
+        const refillWaveTimeout = Math.min(30_000, Math.max(12_000, remainingForRefill - 4_000));
+        const refillSettled = await Promise.all(
+          refillWaves.map(async ({ off, batchSlots }, wLocalIdx) => {
+            const { systemPrompt, userPrompt } = buildInherentRigorPromptV3({
+              courseTitle,
+              mode,
+              domain,
+              segmentTitle: segment.title,
+              cycleNumber: Number(track.active_cycle_number || 1),
+              slots: batchSlots,
+              distractorPool: atoms,
+              excludedSignatures: knownSignatures.slice(0, 45),
+              professorStyleSummary: body.professorStyle?.summaryLabel,
+              fewShotExamples: body.professorStyle?.fewShotStructuralExamples,
+              caseIdPrefix: `case_${requestId.slice(0, 6)}_refill${refillPass}_${wLocalIdx}`,
+            });
 
-        const refillBatch = await callStructuredJsonModel<{
-          questions?: Record<string, unknown>[];
-        }>({
-          mode,
-          systemPrompt,
-          userPrompt,
-          temperature: 0.38,
-          maxTokens: Math.min(8192, refillCount * 1050 + 1024),
-          timeoutMs: Math.min(34_000, remainingForRefill - 5_000),
-          validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
-        });
+            const refillBatch = await callStructuredJsonModel<{
+              questions?: Record<string, unknown>[];
+            }>({
+              mode,
+              systemPrompt,
+              userPrompt,
+              temperature: Math.min(0.46, 0.36 + refillPass * 0.04),
+              maxTokens: Math.min(7168, batchSlots.length * 1200 + 1536),
+              timeoutMs: refillWaveTimeout,
+              validate: (p) => Array.isArray(p?.questions) && p.questions.length > 0,
+            });
+            return {
+              off,
+              batchSlots,
+              rawQuestions: refillBatch?.data?.questions || [],
+            };
+          })
+        );
 
-        if (refillBatch?.data?.questions) {
-          for (
-            let ri = 0;
-            ri < refillBatch.data.questions.length && accepted.length < freshToGenerate;
-            ri++
-          ) {
-            const slot = refillSlots[ri] || refillSlots[refillSlots.length - 1];
+        const totalRawInPass = refillSettled.reduce((acc, r) => acc + r.rawQuestions.length, 0);
+        if (totalRawInPass === 0) break;
+
+        const dedupThreshold = refillDedupThresholds[refillPass] ?? 0.76;
+        for (const { off, batchSlots, rawQuestions } of refillSettled) {
+          for (let ri = 0; ri < rawQuestions.length && accepted.length < freshToGenerate; ri++) {
+            const slot = batchSlots[ri] || batchSlots[batchSlots.length - 1];
             const base = normalizeRawQuestionV2({
-              raw: refillBatch.data.questions[ri],
+              raw: rawQuestions[ri],
               mode,
               segmentId: segment.segmentId,
               slot: { ...slot, passLevel: Math.min(3, slot.cycleNumber) as 1 | 2 | 3 },
-              seed: ledger.length + 200 + ri,
+              seed: ledger.length + 200 + refillPass * 30 + off + ri,
               courseVocabulary: vocab,
             });
             if (!base) continue;
@@ -874,13 +934,35 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
             const sig = buildQuestionSignatureV2(base.question);
             const isDup =
               seenFingerprints.has(base.question.fingerprint) ||
-              knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= 0.68);
-            if (!isDup && rigorV3.blockingReasons.length === 0 && rigorV3.score >= 70) {
+              knownSignatures.some((prev) => computeNgramCosineSimilarity(sig, prev) >= dedupThreshold);
+            if (isDup) continue;
+
+            if (rigorV3.blockingReasons.length === 0 && rigorV3.score >= 70) {
               seenFingerprints.add(base.question.fingerprint);
               knownSignatures.unshift(sig);
               accepted.push(base.question);
+            } else if (rigorV3.blockingReasons.length === 0 && rigorV3.score >= 64) {
+              cleanSoftPool.push({ question: base.question, signature: sig });
             }
           }
+        }
+      }
+
+      // Dernier recours zéro-corruption : si malgré le durcissement et les refills il manque encore 1-2 QCM,
+      // promeut les meilleurs items structurellement irréprochables (0 motif bloquant, uniquement des warnings doux).
+      if (accepted.length < freshToGenerate && cleanSoftPool.length > 0) {
+        cleanSoftPool.sort((a, b) => b.question.rigorScore - a.question.rigorScore);
+        for (const cand of cleanSoftPool) {
+          if (accepted.length >= freshToGenerate) break;
+          if (
+            seenFingerprints.has(cand.question.fingerprint) ||
+            knownSignatures.some((prev) => computeNgramCosineSimilarity(cand.signature, prev) >= 0.78)
+          ) {
+            continue;
+          }
+          seenFingerprints.add(cand.question.fingerprint);
+          knownSignatures.unshift(cand.signature);
+          accepted.push(cand.question);
         }
       }
 
@@ -1121,6 +1203,8 @@ export async function handleQcmV3Action(ctx: V3HandlerContext): Promise<Response
           badgeUnlockedNow: justCompletedBadge,
           pendingMissedCount,
           avgRigorScore: avgRigor,
+          requestedCount,
+          deliveredCount: combinedQuestions.length,
           questions: combinedQuestions,
           remainingDay: reservation.remainingDay,
           remainingMonth: reservation.remainingMonth,

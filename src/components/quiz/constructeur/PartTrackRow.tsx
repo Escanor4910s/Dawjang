@@ -59,7 +59,7 @@ const TRAVERSAL_OPTIONS: Array<{
   { id: "random", label: "Aléatoire", hint: "Ordre libre" },
 ];
 
-const QUICK_VOLUMES = [5, 7, 10, 15] as const;
+const QUICK_VOLUMES = [5, 7, 10, 15, 20] as const;
 
 function formatUnitRange(
   kind: "slide" | "page" | "section",
@@ -356,6 +356,7 @@ export const PartTrackRow: React.FC<PartTrackRowProps> = ({
                   type="button"
                   disabled={isDisabled}
                   aria-busy={isSpinning}
+                  aria-label={`Générer des quiz (${chosenCount} QCM)`}
                   onClick={() =>
                     onGenerateSession({
                       chapterIndex: part.segmentIndex,
@@ -363,14 +364,14 @@ export const PartTrackRow: React.FC<PartTrackRowProps> = ({
                       traversalOrder: chosenOrder,
                     })
                   }
-                  className="inline-flex h-8 items-center gap-1.5 px-3 text-xs font-semibold text-foreground transition-colors hover:bg-secondary/60 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-8 items-center gap-1.5 px-3 text-xs font-semibold tabular-nums text-foreground transition-[background-color,transform] duration-150 hover:bg-secondary/60 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {isSpinning ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
                   ) : (
                     <Plus className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   )}
-                  <span>Générer des quiz</span>
+                  <span>Générer · {chosenCount} QCM</span>
                 </button>
                 <div className="h-4 w-px bg-border" aria-hidden="true" />
                 <button
