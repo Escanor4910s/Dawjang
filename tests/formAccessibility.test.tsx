@@ -179,4 +179,40 @@ describe("DevTools Form Field Accessibility (id/name + associated labels)", () =
     );
     expect(sandboxSrc).toMatch(/id="studio-mac"[\s\S]{0,160}\brelative\b/);
   });
+
+  it("expose des icônes PWA PNG authentiques, un apple-touch-icon et un manifeste DawJang synchronisé", () => {
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (const rel of [
+      "public/pwa-192x192.png",
+      "public/pwa-512x512.png",
+      "public/pwa-maskable-192x192.png",
+      "public/pwa-maskable-512x512.png",
+      "public/apple-touch-icon.png",
+      "public/favicon.png",
+      "public/og-image.png",
+    ]) {
+      const buf = fs.readFileSync(path.join(ROOT, rel));
+      expect(buf.subarray(0, 8).equals(pngSignature), `${rel} doit être un vrai PNG`).toBe(true);
+    }
+
+    const icoBuf = fs.readFileSync(path.join(ROOT, "public/favicon.ico"));
+    expect(icoBuf.readUInt16LE(2)).toBe(1);
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(ROOT, "public/manifest.webmanifest"), "utf8")
+    );
+    expect(manifest.short_name).toBe("DawJang");
+    expect(manifest.start_url).toBe("/dashboard");
+    expect(manifest.icons.map((i: { src: string }) => i.src)).toEqual([
+      "/pwa-192x192.png",
+      "/pwa-512x512.png",
+      "/pwa-maskable-192x192.png",
+      "/pwa-maskable-512x512.png",
+    ]);
+
+    const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+    expect(html).toContain('href="/apple-touch-icon.png"');
+    expect(html).toContain('href="/favicon.svg"');
+    expect(html).toContain('content="/og-image.png"');
+  });
 });

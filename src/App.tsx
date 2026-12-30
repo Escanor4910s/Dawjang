@@ -26,9 +26,26 @@ import { clearSmartOfflineCache } from "@/lib/smart-flashcards/smartStorage";
 
 // Register PWA only in production; in dev, unregister any stale Service Worker so localhost never serves cached JS
 if (import.meta.env.PROD) {
-  registerSW({
+  const updateSW = registerSW({
+    immediate: true,
+    onRegistered(registration) {
+      if (!registration) return;
+      // Vérifie les mises à jour au retour au premier plan et toutes les 30 min (mobile & PWA installée)
+      const checkForUpdate = () => {
+        if (navigator.onLine) {
+          void registration.update().catch(() => {});
+        }
+      };
+      window.setInterval(checkForUpdate, 30 * 60 * 1000);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") checkForUpdate();
+      });
+    },
+    onNeedRefresh() {
+      void updateSW(true);
+    },
     onOfflineReady() {
-      toast.info("DawJang est prêt pour une utilisation hors-ligne !", {
+      toast.info("DawJang est prêt pour une utilisation hors-ligne.", {
         description: "Vous pouvez continuer à réviser même sans connexion internet.",
         duration: 5000,
       });

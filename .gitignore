@@ -40,6 +40,9 @@ eslint-report.json
 test_key.js
 audit_supabase.cjs
 fix-lint.cjs
+
+# Local full-code markdown exports (generated on request for external chat review)
+CODE_COMPLET_*.md
 CODE_COMPLET_*.md
 
 
