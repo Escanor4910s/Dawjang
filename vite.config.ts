@@ -2,7 +2,6 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import https from "node:https";
-import { componentTagger } from "lovable-tagger";
 import { VitePWA } from "vite-plugin-pwa";
 
 // Désactive keepAlive sur le proxy dev vers Supabase/Cloudflare pour éviter
@@ -15,8 +14,21 @@ const supabaseProxyAgent = new https.Agent({
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   server: {
-    host: "::",
-    port: 8080,
+    host: "0.0.0.0",
+    port: 3000,
+    hmr: process.env.DISABLE_HMR !== "true",
+    watch: {
+      ignored: [
+        "**/exports_md/**",
+        "**/docs/**",
+        "**/gotenberg-service/**",
+        "**/promptfoo/**",
+        "**/assets/**",
+        "**/tests/**",
+        "**/.lovable/**",
+        "**/supabase/**",
+      ],
+    },
     proxy: {
       "/supabase-proxy": {
         target: "https://vhzdbhdyytvaipkbcsvs.supabase.co",
@@ -53,8 +65,8 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
-    mode === 'development' && componentTagger(),
     VitePWA({
+      disable: mode === "development",
       registerType: 'autoUpdate',
       includeAssets: [
         'favicon.ico',
@@ -227,26 +239,13 @@ export default defineConfig(({ mode }) => ({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-  // Pré-optimise les dépendances importées dans les routes React.lazy afin d'éviter
-  // les invalidations de cache à chaud (504 Outdated Optimize Dep) en dev.
   optimizeDeps: {
+    holdUntilCrawlEnd: false,
+    entries: ["index.html"],
     include: [
       "react",
       "react-dom",
       "react-router-dom",
-      "@tanstack/react-query",
-      "framer-motion",
-      "lucide-react",
-      "react-resizable-panels",
-      "vaul",
-      "recharts",
-      "date-fns",
-      "react-markdown",
-      "remark-gfm",
-      "canvas-confetti",
-      "docx-preview",
-      "pptx-preview",
-      "jszip",
     ],
   },
   build: {

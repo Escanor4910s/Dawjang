@@ -1,49 +1,46 @@
-// src/pages/Auth.tsx
-import React, { useState, useEffect, useMemo, useRef } from "react";
-import { getErrorMessage } from "@/lib/errorUtils";
-import { useNavigate, Link, useSearchParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Mail,
-  Lock,
-  User,
-  Phone,
-  GraduationCap,
-  Building2,
-  ArrowRight,
+  AlertCircle,
   ArrowLeft,
+  ArrowRight,
+  Camera,
+  Check,
+  CheckCircle2,
   Eye,
   EyeOff,
-  Sparkles,
-  ShieldCheck,
   KeyRound,
-  Wand2,
-  Camera,
-  AlertCircle,
   Loader2,
-  CheckCircle2,
+  Mail,
+  Sparkles,
+  Wand2,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import "@/styles/landing.css";
+import { supabase } from "@/integrations/supabase/client";
+import { getErrorMessage } from "@/lib/errorUtils";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { useTheme } from "@/components/ThemeProvider";
 import {
   DawJangDragonIcon,
   DawJangWordmark,
 } from "@/components/landing/HippocampusLogo";
+import { DesktopCursorReticle } from "@/components/landing/LandingMotionPrimitives";
+import { AuthGatewayCanvas } from "@/components/auth/AuthGatewayCanvas";
 import {
   SENEGAL_STUDY_LEVELS,
   SENEGAL_UNIVERSITIES,
-  saveStudentProfile,
   getSavedStudentProfile,
+  saveStudentProfile,
 } from "@/lib/studentProfile";
+import { formatXof, getCatalogOfferBySku } from "@/config/pricingCatalog";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
 
 type AuthMode = "signin" | "signup" | "magic" | "reset";
 
-/**
- * Logo vectoriel officiel de Google
- */
+const NEO_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function GoogleOfficialIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -67,182 +64,84 @@ function GoogleOfficialIcon({ className }: { className?: string }) {
   );
 }
 
-/**
- * Illustration vectorielle du Coureur hachuré (sans filigrane)
- */
-function KineticHatchedRunnerArtwork({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 600 1080"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={cn("select-none", className)}
-      preserveAspectRatio="xMidYMin slice"
-      aria-hidden="true"
-    >
-      <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-        {/* 1. Tête & Visage hachuré */}
-        <path
-          d="M385 38 L405 15 M398 36 L422 12 M412 36 L438 14 M425 38 L452 18 M438 42 L465 25 M450 47 L476 34 M462 54 L485 45 M372 45 L388 24 M364 56 L376 38"
-          strokeWidth="6.5"
-        />
-        <path
-          d="M362 66 C350 66, 348 92, 358 98 M478 82 C490 82, 488 108, 474 114"
-          strokeWidth="4.5"
-        />
-        <path
-          d="M372 52 L435 28 M366 66 L458 34 M364 80 L472 42 M364 94 L478 54 M365 108 L478 68 M368 122 L476 82 M372 135 L472 98 M378 148 L465 114 M388 158 L456 132 M402 165 L445 148"
-          strokeWidth="7.5"
-        />
+const KineticArrow: React.FC = () => (
+  <span
+    aria-hidden="true"
+    className="relative inline-flex h-4 w-4 shrink-0 overflow-hidden"
+  >
+    <ArrowRight className="h-4 w-4 transition-transform duration-300 ease-out group-hover/cta:translate-x-5" />
+    <ArrowRight className="absolute inset-0 h-4 w-4 -translate-x-5 transition-transform duration-300 ease-out group-hover/cta:translate-x-0" />
+  </span>
+);
 
-        {/* 2. Cou & Trapèzes */}
-        <path
-          d="M270 135 Q315 118, 352 122 M468 145 Q498 162, 522 182"
-          strokeWidth="4"
-        />
-        <path
-          d="M332 124 L368 195 M340 122 L376 205 M348 125 L384 212 M356 135 L392 218 M365 152 L400 222 M326 135 L358 198"
-          strokeWidth="6.5"
-        />
-        <path
-          d="M402 178 L466 142 M400 190 L474 152 M396 202 L478 164 M392 214 L476 178 M390 225 L472 192 M392 236 L465 208 M398 245 L455 224 M408 250 L444 238"
-          strokeWidth="7"
-        />
-
-        {/* 3. Épaule & Bras droit replié au premier plan */}
-        <path
-          d="M262 140 C195 148, 155 188, 152 232 C120 250, 96 286, 82 335 C74 358, 86 382, 118 380 L282 325"
-          strokeWidth="4"
-        />
-        <path
-          d="M205 152 L258 140 M182 168 L268 148 M168 184 L274 158 M160 200 L276 170 M156 215 L276 182 M158 228 L274 195 M172 238 L268 210 M195 245 L258 226"
-          strokeWidth="7.5"
-        />
-        <path
-          d="M124 248 L205 242 M112 262 L212 254 M102 276 L215 268 M96 290 L198 282 M90 304 L175 298 M86 318 L158 315"
-          strokeWidth="7"
-        />
-        <path
-          d="M82 332 L145 375 M92 324 L165 374 M106 318 L185 370 M122 312 L205 364 M140 305 L222 358 M158 298 L238 352 M176 290 L254 345 M194 282 L268 338 M212 274 L280 330 M228 266 L292 320"
-          strokeWidth="7.5"
-        />
-        <path
-          d="M248 258 L302 312 M260 252 L314 306 M274 250 L325 300 M288 254 L336 298 M305 246 L345 286 M318 238 L354 274 M330 228 L360 258"
-          strokeWidth="9"
-        />
-
-        {/* 4. Bras gauche tendu à droite */}
-        <path
-          d="M526 188 L492 275 M540 192 L502 292 M554 198 L510 308 M566 208 L518 322 M576 222 L526 334 M584 240 L535 344 M588 262 L545 352"
-          strokeWidth="7.5"
-        />
-        <path
-          d="M512 318 L575 285 M505 335 L572 302 M498 352 L568 318 M492 368 L562 335 M485 385 L556 352 M480 402 L550 368 M475 418 L544 385 M470 434 L538 402 M466 450 L534 418 M462 466 L528 435 M458 482 L522 452 M455 498 L515 468 M452 514 L508 485 M450 530 L502 502"
-          strokeWidth="7"
-        />
-        <path
-          d="M448 542 L496 518 M446 555 L495 532 M448 568 L498 545 M452 582 L502 558 M456 595 L505 572 M460 608 L485 595"
-          strokeWidth="6.5"
-        />
-
-        {/* 5. Ceinture abdominale & Bassin */}
-        <path
-          d="M250 355 L312 338 M218 372 L302 352 M195 388 L292 368 M176 404 L288 384 M155 420 L385 375 M138 434 L398 386 M126 446 L405 398 M118 458 L402 412 M115 470 L398 426 M115 482 L394 440 M116 494 L390 454 M268 480 L388 468 M272 492 L386 482 M270 504 L382 495 M266 516 L378 508"
-          strokeWidth="7"
-        />
-
-        {/* 6. Cuisses & Foulée */}
-        <path
-          d="M116 505 L82 625 M128 504 L98 648 M140 502 L114 668 M152 500 L130 685 M164 498 L146 700 M176 496 L162 712 M188 495 L178 720 M200 496 L192 695 M212 498 L206 665 M225 500 L220 635 M238 502 L235 605 M250 504 L250 575 M68 585 L52 675 M55 612 L42 695 M42 638 L32 712 M28 665 L22 725"
-          strokeWidth="7.5"
-        />
-        <path
-          d="M262 508 L188 615 M282 508 L195 632 M302 510 L202 648 M322 515 L210 662 M342 522 L218 675 M362 530 L226 688 M375 542 L236 700 M382 558 L248 710 M382 578 L262 718 M376 602 L278 724 M365 630 L295 728"
-          strokeWidth="7.5"
-        />
-        <path
-          d="M18 738 L128 732 M14 750 L125 745 M12 762 L122 758 M12 774 L118 770 M14 786 L115 782 M16 798 L112 794 M20 810 L108 806 M25 822 L102 818 M32 834 L95 830 M42 846 L88 842"
-          strokeWidth="6.5"
-        />
-        <path
-          d="M185 725 L268 708 M178 738 L272 720 M172 750 L268 732 M168 762 L262 745 M168 774 L256 758 M172 786 L250 772 M155 798 L248 785 M144 810 L262 796 M135 822 L270 808 M128 834 L272 820 M122 846 L268 832 M116 858 L262 844 M112 870 L256 856 M108 882 L250 868 M104 894 L244 880 M100 906 L236 892 M96 918 L228 904 M92 930 L218 916 M88 942 L208 928 M85 954 L198 940 M82 966 L188 952"
-          strokeWidth="7.5"
-        />
-      </g>
-    </svg>
-  );
-}
-
-interface LiveStudyShowcaseItem {
-  category: string;
-  status: string;
-  title: string;
-  filledSegments: number;
-  totalSegments: number;
-  caption: string;
-}
-
-const SHOWCASE_PROGRESS_ITEMS: LiveStudyShowcaseItem[] = [
-  {
-    category: "Maîtrise du cours",
-    status: "En cours",
-    title: "Généralités — Infections & Transmission",
-    filledSegments: 11,
-    totalSegments: 16,
-    caption: "11 objectifs validés sur 16 • Ancrage FSRS actif",
-  },
-  {
-    category: "Simulateur d'Examen",
-    status: "Chronométré",
-    title: "Douleur thoracique aiguë & SCA",
-    filledSegments: 14,
-    totalSegments: 16,
-    caption: "14 QCM réussis sur 16 • Précision 87%",
-  },
-  {
-    category: "Arène & Flashcards",
-    status: "Calibré",
-    title: "Insuffisance Respiratoire Chronique",
-    filledSegments: 12,
-    totalSegments: 16,
-    caption: "12 nœuds mémorisés sur 16 • Palier LV. 7",
-  },
-];
+const ValidCheckStamp: React.FC<{ visible: boolean }> = ({ visible }) => (
+  <AnimatePresence>
+    {visible && (
+      <motion.span
+        initial={{ scale: 0.4, opacity: 0, rotate: -18 }}
+        animate={{ scale: 1, opacity: 1, rotate: 0 }}
+        exit={{ scale: 0.4, opacity: 0 }}
+        transition={{ type: "spring", stiffness: 520, damping: 24 }}
+        aria-hidden="true"
+        className="pointer-events-none absolute right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-[6px] border-[1.5px] border-[#1B1429] bg-[#D9FB52] text-[#17131F]"
+      >
+        <Check className="h-3.5 w-3.5 stroke-[3]" />
+      </motion.span>
+    )}
+  </AnimatePresence>
+);
 
 export default function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
+  const { resolvedMode } = useTheme();
+  const isDark = resolvedMode === "dark";
 
-  // Destination sécurisée post-authentification (ex: /auth?next=/tarifs&sku=taoiste_semester)
+  const pendingSku = searchParams.get("sku")?.trim() || "";
+  const pendingOffer = useMemo(
+    () => (pendingSku ? getCatalogOfferBySku(pendingSku) : null),
+    [pendingSku]
+  );
+
+  // Safe internal post-authentication redirect
   const postAuthTarget = useMemo(() => {
     const rawNext = searchParams.get("next")?.trim() || "";
-    const sku = searchParams.get("sku")?.trim() || "";
     const isSafeInternal =
       rawNext.startsWith("/") &&
       !rawNext.startsWith("//") &&
       !rawNext.includes("\\") &&
       !rawNext.startsWith("/auth");
     const base = isSafeInternal ? rawNext : "/dashboard";
-    if (!sku) return base;
+    if (!pendingSku) return base;
     if (base.includes("sku=")) return base;
     const sep = base.includes("?") ? "&" : "?";
-    return `${base}${sep}sku=${encodeURIComponent(sku)}`;
-  }, [searchParams]);
+    return `${base}${sep}sku=${encodeURIComponent(pendingSku)}`;
+  }, [searchParams, pendingSku]);
 
-  // Modes de la colonne gauche (Avant-dernière version conservée à 100%)
-  const [mode, setMode] = useState<AuthMode>("signin");
+  const [mode, setMode] = useState<AuthMode>(() => {
+    const queryMode = searchParams.get("mode")?.trim().toLowerCase();
+    if (queryMode === "signup" || window.location.pathname === "/register") {
+      return "signup";
+    }
+    if (queryMode === "magic") return "magic";
+    if (queryMode === "reset") return "reset";
+    return "signin";
+  });
 
-  // Champs Connexion & Inscription complète
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("+221 77 ");
   const [studyLevel, setStudyLevel] = useState("Licence 3");
   const [university, setUniversity] = useState(SENEGAL_UNIVERSITIES[0]);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(
-    localStorage.getItem("hippocampus_user_avatar_url")
-  );
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem("hippocampus_user_avatar_url");
+    } catch {
+      return null;
+    }
+  });
 
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockActive, setCapsLockActive] = useState(false);
@@ -251,10 +150,9 @@ export default function Auth() {
   const [magicLinkSent, setMagicLinkSent] = useState(false);
   const [resetEmailSent, setResetEmailSent] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [signupStep, setSignupStep] = useState<1 | 2>(1);
+  const [signupDirection, setSignupDirection] = useState<1 | -1>(1);
 
-  // États d'animation et de lumière pour le panneau droit
-  const [lightPos, setLightPos] = useState({ x: 52, y: 34 });
-  const [activeCardIdx, setActiveCardIdx] = useState(0);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -275,13 +173,75 @@ export default function Auth() {
     return () => subscription.unsubscribe();
   }, [navigate, postAuthTarget]);
 
-  // Rotation douce de la carte de progression en bas à droite toutes les 5.5s
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setActiveCardIdx((prev) => (prev + 1) % SHOWCASE_PROGRESS_ITEMS.length);
-    }, 5500);
-    return () => clearInterval(interval);
-  }, []);
+  const emailValid = useMemo(() => EMAIL_REGEX.test(email.trim()), [email]);
+  const nameValid = useMemo(() => fullName.trim().length >= 3, [fullName]);
+  const phoneValid = useMemo(() => phone.trim().length >= 10, [phone]);
+
+  // Drives both the animated 3D Neo aperture rings and the subtle modal progress rail
+  const gatewayProgress = useMemo(() => {
+    if (mode === "magic" || mode === "reset") {
+      if (magicLinkSent || resetEmailSent) return 1;
+      return emailValid ? 0.85 : email.trim().length > 2 ? 0.35 : 0.12;
+    }
+    if (mode === "signin") {
+      let p = 0.12;
+      if (emailValid) p += 0.44;
+      else if (email.trim().length > 2) p += 0.18;
+      if (password.length >= 6) p += 0.44;
+      else if (password.length > 0) p += 0.18;
+      return Math.min(1, p);
+    }
+    let p = 0.12;
+    if (emailValid) p += 0.24;
+    if (password.length >= 6) p += 0.24;
+    if (signupStep === 2) {
+      p += 0.12;
+      if (nameValid) p += 0.14;
+      if (phoneValid) p += 0.14;
+    }
+    return Math.min(1, p);
+  }, [
+    email,
+    emailValid,
+    magicLinkSent,
+    mode,
+    nameValid,
+    password.length,
+    phoneValid,
+    resetEmailSent,
+    signupStep,
+  ]);
+
+  const passwordStrength = useMemo(() => {
+    if (!password) return { score: 0, label: "", barBg: "bg-[var(--nb-surface-alt)]" };
+    let score = 0;
+    if (password.length >= 6) score += 1;
+    if (password.length >= 10) score += 1;
+    if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
+    if (/\d/.test(password) || /[^A-Za-z0-9]/.test(password)) score += 1;
+
+    const map: Record<number, { label: string; barBg: string }> = {
+      1: { label: "Faible", barBg: "bg-[#F2644E]" },
+      2: { label: "Moyen", barBg: "bg-[#FDE957]" },
+      3: { label: "Robuste", barBg: "bg-[#6D4AFF]" },
+      4: { label: "Excellent", barBg: "bg-[#D9FB52]" },
+    };
+    return {
+      score,
+      ...(map[score] || { label: "Court", barBg: "bg-[#F2644E]" }),
+    };
+  }, [password]);
+
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setErrorMessage(null);
+    setMagicLinkSent(false);
+    setResetEmailSent(false);
+    if (nextMode === "signup") {
+      setSignupStep(1);
+      setSignupDirection(1);
+    }
+  };
 
   const handleKeyEvent = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.getModifierState) {
@@ -297,28 +257,31 @@ export default function Auth() {
       const dataUrl = ev.target?.result as string;
       if (dataUrl) {
         setAvatarPreview(dataUrl);
-        localStorage.setItem("hippocampus_user_avatar_url", dataUrl);
+        try {
+          localStorage.setItem("hippocampus_user_avatar_url", dataUrl);
+        } catch {
+          // Storage quota exceeded
+        }
       }
     };
     reader.readAsDataURL(file);
   };
 
-  const passwordStrength = useMemo(() => {
-    if (!password) return { score: 0, label: "", color: "bg-border" };
-    let score = 0;
-    if (password.length >= 6) score += 1;
-    if (password.length >= 10) score += 1;
-    if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
-    if (/\d/.test(password) || /[^A-Za-z0-9]/.test(password)) score += 1;
-
-    const map: Record<number, { label: string; color: string }> = {
-      1: { label: "Faible", color: "bg-destructive" },
-      2: { label: "Moyen", color: "bg-amber-500" },
-      3: { label: "Robuste", color: "bg-primary" },
-      4: { label: "Excellent", color: "bg-emerald-600" },
-    };
-    return { score, ...(map[score] || { label: "Court", color: "bg-border" }) };
-  }, [password]);
+  const handleAdvanceSignupStep = () => {
+    setErrorMessage(null);
+    if (!emailValid) {
+      setErrorMessage("Veuillez saisir une adresse e-mail valide.");
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMessage(
+        "Votre mot de passe doit contenir au moins 6 caractères."
+      );
+      return;
+    }
+    setSignupDirection(1);
+    setSignupStep(2);
+  };
 
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
@@ -334,7 +297,8 @@ export default function Auth() {
     } catch (err: unknown) {
       setIsGoogleLoading(false);
       setErrorMessage(
-        getErrorMessage(err, "") || "La connexion Google n'a pas pu être initialisée."
+        getErrorMessage(err, "") ||
+          "La connexion Google n'a pas pu être initialisée."
       );
     }
   };
@@ -371,7 +335,14 @@ export default function Auth() {
           university: meta.university || currentLocal.university,
         });
         if (meta.avatar_url) {
-          localStorage.setItem("hippocampus_user_avatar_url", meta.avatar_url);
+          try {
+            localStorage.setItem(
+              "hippocampus_user_avatar_url",
+              meta.avatar_url
+            );
+          } catch {
+            // ignore
+          }
         }
       }
 
@@ -399,7 +370,7 @@ export default function Auth() {
       setErrorMessage("Veuillez renseigner votre nom complet.");
       return;
     }
-    if (!email.trim() || !email.includes("@")) {
+    if (!emailValid) {
       setErrorMessage("Veuillez saisir une adresse e-mail valide.");
       return;
     }
@@ -408,7 +379,9 @@ export default function Auth() {
       return;
     }
     if (password.length < 6) {
-      setErrorMessage("Votre mot de passe doit contenir au moins 6 caractères.");
+      setErrorMessage(
+        "Votre mot de passe doit contenir au moins 6 caractères."
+      );
       return;
     }
 
@@ -435,7 +408,9 @@ export default function Auth() {
             study_level: studyLevel,
             university,
             avatar_url:
-              avatarPreview && /^https?:\/\//i.test(avatarPreview) && avatarPreview.length < 200
+              avatarPreview &&
+              /^https?:\/\//i.test(avatarPreview) &&
+              avatarPreview.length < 200
                 ? avatarPreview
                 : undefined,
           },
@@ -455,11 +430,12 @@ export default function Auth() {
           title: "Vérifiez votre boîte e-mail",
           description: `Un lien d'activation a été envoyé à ${email.trim()}.`,
         });
-        setMode("signin");
+        switchMode("signin");
       }
     } catch (err: unknown) {
       setErrorMessage(
-        getErrorMessage(err, "") || "Une erreur est survenue lors de l'inscription."
+        getErrorMessage(err, "") ||
+          "Une erreur est survenue lors de l'inscription."
       );
     } finally {
       setIsLoading(false);
@@ -469,8 +445,8 @@ export default function Auth() {
   const handleSendMagicLink = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    if (!email.trim()) {
-      setErrorMessage("Saisissez votre adresse e-mail.");
+    if (!emailValid) {
+      setErrorMessage("Saisissez une adresse e-mail valide.");
       return;
     }
 
@@ -489,7 +465,9 @@ export default function Auth() {
         description: `Consultez votre boîte mail (${email.trim()}).`,
       });
     } catch (err: unknown) {
-      setErrorMessage(getErrorMessage(err, "") || "Impossible d'envoyer le lien magique.");
+      setErrorMessage(
+        getErrorMessage(err, "") || "Impossible d'envoyer le lien magique."
+      );
     } finally {
       setIsLoading(false);
     }
@@ -498,8 +476,8 @@ export default function Auth() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    if (!email.trim()) {
-      setErrorMessage("Veuillez saisir votre adresse e-mail.");
+    if (!emailValid) {
+      setErrorMessage("Veuillez saisir une adresse e-mail valide.");
       return;
     }
 
@@ -515,7 +493,8 @@ export default function Auth() {
       setResetEmailSent(true);
       toast({
         title: "E-mail envoyé",
-        description: "Suivez le lien reçu pour réinitialiser votre mot de passe.",
+        description:
+          "Suivez le lien reçu pour réinitialiser votre mot de passe.",
       });
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, "") || "Erreur lors de l'envoi.");
@@ -524,735 +503,854 @@ export default function Auth() {
     }
   };
 
-  const handleShowcaseMouseMove = (e: React.MouseEvent<HTMLElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * 100);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * 100);
-    setLightPos({ x, y });
-  };
+  // Mode-reactive Neo palette
+  const modeTheme = useMemo(() => {
+    if (mode === "signup") {
+      return {
+        bandLabel:
+          signupStep === 1
+            ? "CRÉATION DE COMPTE · ÉTAPE 1/2"
+            : "PROFIL ÉTUDIANT · ÉTAPE 2/2",
+        bandBg: "bg-[#D9FB52] text-[#17131F]",
+        shadowColor: "#D9FB52",
+        title:
+          signupStep === 1
+            ? "Créez votre accès studio."
+            : "Calibrez votre profil.",
+        subtitle:
+          signupStep === 1
+            ? "Renseignez vos identifiants — votre faculté suit juste après."
+            : "Ces informations adaptent directement vos séries et votre espace.",
+      };
+    }
+    if (mode === "magic") {
+      return {
+        bandLabel: "ACCÈS ÉCLAIR · SANS MOT DE PASSE",
+        bandBg: "bg-[#FDE957] text-[#17131F]",
+        shadowColor: "#FDE957",
+        title: "Connexion par lien magique.",
+        subtitle:
+          "Recevez un lien sécurisé à usage unique directement dans votre boîte mail.",
+      };
+    }
+    if (mode === "reset") {
+      return {
+        bandLabel: "RÉCUPÉRATION DE COMPTE",
+        bandBg: "bg-[#F2644E] text-[#17131F]",
+        shadowColor: "#F2644E",
+        title: "Réinitialiser votre accès.",
+        subtitle:
+          "Saisissez l'adresse de votre compte pour recevoir le lien de réinitialisation.",
+      };
+    }
+    return {
+      bandLabel: "ACCÈS STUDIO DAWJANG",
+      bandBg: "bg-[#6D4AFF] text-white",
+      shadowColor: "#6D4AFF",
+      title: "Bon retour dans votre studio.",
+      subtitle:
+        "Retrouvez vos cours importés, vos séries QCM et vos révisions FSRS.",
+    };
+  }, [mode, signupStep]);
 
-  const currentShowcase = SHOWCASE_PROGRESS_ITEMS[activeCardIdx];
+  const inputClass =
+    "w-full min-h-[48px] rounded-[11px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-canvas)] px-4 text-[16px] sm:text-[15px] font-semibold text-[var(--nb-ink)] placeholder:text-[var(--nb-ink-muted)]/65 transition-[transform,box-shadow,border-color,background-color] duration-200 focus:-translate-y-[1px] focus:bg-[var(--nb-surface)] focus:border-[var(--nb-violet)] dark:focus:border-[#D9FB52] focus:shadow-[3px_3px_0px_var(--nb-violet)] dark:focus:shadow-[3px_3px_0px_#D9FB52] focus:outline-none";
 
   return (
-    <div className="min-h-screen w-full bg-background text-foreground flex flex-col lg:flex-row selection:bg-primary/15 selection:text-primary overflow-x-hidden">
-      {/* Chorégraphies d'ouverture, d'éclairage et de balayage des 16 segments */}
-      <style>{`
-        @keyframes dawjangArtCurtain {
-          from {
-            clip-path: inset(0 0 100% 0);
-            transform: scale(1.06);
-          }
-          to {
-            clip-path: inset(0 0 0% 0);
-            transform: scale(1);
-          }
-        }
-        @keyframes dawjangRunnerFloat {
-          0%, 100% {
-            transform: translateY(0px) scale(1);
-          }
-          50% {
-            transform: translateY(-8px) scale(1.015);
-          }
-        }
-        @keyframes dawjangBlurredHalo {
-          0%, 100% {
-            transform: translate3d(24px, -10px, 0) scale(1.38) rotate(2deg);
-            opacity: 0.14;
-          }
-          50% {
-            transform: translate3d(40px, 8px, 0) scale(1.48) rotate(-1deg);
-            opacity: 0.22;
-          }
-        }
-        @keyframes dawjangSegmentsWipe {
-          from {
-            clip-path: inset(0 100% 0 0);
-          }
-          to {
-            clip-path: inset(0 0 0 0);
-          }
-        }
-        .dawjang-art-mask {
-          -webkit-mask-image: linear-gradient(to bottom, #000 36%, rgba(0,0,0,0.65) 62%, transparent 88%);
-          mask-image: linear-gradient(to bottom, #000 36%, rgba(0,0,0,0.65) 62%, transparent 88%);
-          animation: dawjangArtCurtain 2.2s cubic-bezier(0.22, 1, 0.36, 1) both;
-        }
-        .dawjang-runner-float {
-          animation: dawjangRunnerFloat 5s ease-in-out infinite;
-        }
-        .dawjang-runner-echo {
-          animation: dawjangBlurredHalo 7.5s ease-in-out infinite;
-        }
-        .dawjang-segments-wipe {
-          animation: dawjangSegmentsWipe 1.05s cubic-bezier(0.4, 0, 0.2, 1) both;
-        }
-      `}</style>
+    <div className="dj-landing relative flex min-h-screen flex-col selection:bg-[#D9FB52] selection:text-[#17131F]">
+      <DesktopCursorReticle />
 
-      {/* =====================================================================
-          BANNIÈRE MOBILE SUPÉRIEURE (Adaptation mobile inspirée du modèle)
-          S'affiche uniquement sur mobile/tablette (< 1024px)
-         ===================================================================== */}
-      <div className="lg:hidden relative h-[188px] w-full bg-[#151413] text-[#FAF8F5] overflow-hidden flex flex-col justify-between p-5 select-none">
-        {/* Halos lumineux mobiles */}
-        <div className="pointer-events-none absolute -top-20 right-0 h-56 w-56 rounded-full bg-primary/35 blur-3xl" />
-        <div className="pointer-events-none absolute bottom-0 left-10 h-40 w-40 rounded-full bg-amber-500/15 blur-2xl" />
-
-        {/* Le coureur hachuré en filigrane supérieur mobile */}
-        <div className="pointer-events-none absolute inset-x-0 -top-6 h-[240px] flex justify-center opacity-35">
-          <KineticHatchedRunnerArtwork className="h-full w-auto text-white" />
-        </div>
-
-        {/* En-tête mobile : Logo DawJang blanc + Thème */}
-        <div className="relative z-10 flex items-center justify-between">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2.5 focus:outline-none"
-          >
-            <DawJangDragonIcon className="h-8 w-8 text-white" />
-            <div className="flex flex-col items-center">
-              <DawJangWordmark
-                size="sm"
-                className="[&_span]:!text-white"
-              />
-              <span className="text-[9.5px] font-sans font-medium text-white/70 leading-none mt-0.5">
-                Studio Académique
-              </span>
-            </div>
-          </Link>
-
-          <div className="rounded-xl bg-white/10 backdrop-blur-md p-0.5">
-            <ThemeToggle />
-          </div>
-        </div>
-
-        {/* Slogan mobile court avant le chevauchement de la carte */}
-        <div className="relative z-10 pb-6">
-          <p className="font-serif text-xl text-white leading-tight">
-            Chaque réussite commence par un{" "}
-            <em className="font-daw-scribble text-primary not-italic">
-              objectif
-            </em>
-            .
-          </p>
-        </div>
+      {/* Full-Viewport Animated Neo 3D Background exclusive to /auth */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
+        <AuthGatewayCanvas
+          isDark={isDark}
+          mode={mode}
+          progress={gatewayProgress}
+          submitting={isLoading || isGoogleLoading}
+        />
+        {/* Soft edge veil keeping the central Neo modal razor-crisp */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: isDark
+              ? "radial-gradient(ellipse at 50% 50%, rgba(18,14,27,0.1) 0%, rgba(18,14,27,0.62) 100%)"
+              : "radial-gradient(ellipse at 50% 50%, rgba(250,246,236,0.06) 0%, rgba(250,246,236,0.58) 100%)",
+          }}
+        />
       </div>
 
-      {/* =====================================================================
-          PARTIE GAUCHE : CONSOLE D'AUTHENTIFICATION (100% AVANT-DERNIÈRE VERSION)
-          Sur mobile, remonte par-dessus la bannière avec coins arrondis (-mt-7)
-         ===================================================================== */}
-      <section className="relative z-20 flex-1 flex flex-col justify-between -mt-7 lg:mt-0 rounded-t-[28px] lg:rounded-none px-6 py-7 sm:px-12 lg:px-14 xl:px-20 lg:max-w-[560px] xl:max-w-[620px] bg-card lg:bg-card/85 backdrop-blur-md shadow-[0_-10px_30px_rgba(0,0,0,0.08)] lg:shadow-none">
-        {/* En-tête Desktop : Logo Dragon "D" + DawJang + Thème (masqué sur mobile car déjà dans la bannière) */}
-        <div className="hidden lg:flex items-center justify-between">
-          <Link
-            to="/"
-            className="group/brand inline-flex items-center gap-2.5 focus:outline-none"
-          >
-            <DawJangDragonIcon className="h-9 w-9 text-foreground transition-transform duration-300 group-hover/brand:scale-105" />
-            <div className="flex flex-col items-center">
-              <DawJangWordmark size="md" />
-              <span className="text-[10px] font-sans font-medium text-muted-foreground leading-none mt-0.5">
-                Studio Académique
-              </span>
-            </div>
-          </Link>
+      {/* Minimal Floating Neo Header */}
+      <header className="relative z-20 mx-auto flex h-[68px] w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        <Link
+          to="/"
+          className="flex items-center gap-2.5 rounded-lg"
+          aria-label="DawJang — Retour à l'accueil"
+        >
+          <DawJangDragonIcon className="h-8 w-8" />
+          <DawJangWordmark className="text-[19px]" />
+        </Link>
 
+        <div className="flex items-center gap-2.5">
+          <Link to="/tarifs" className="nb-btn-secondary nb-btn-sm">
+            Tarifs
+          </Link>
           <ThemeToggle />
         </div>
+      </header>
 
-        {/* Formulaire Central (Strictement identique à l'avant-dernière version) */}
-        <div className="w-full max-w-[430px] mx-auto my-4 lg:my-8 space-y-5">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.09em] text-primary font-semibold">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>
-                {mode === "signin"
-                  ? "Portail d'accès sécurisé"
-                  : mode === "signup"
-                  ? "Création de profil étudiant complet"
-                  : mode === "magic"
-                  ? "Accès rapide sans mot de passe"
-                  : "Récupération d'accès"}
+      {/* Single Centered Neo Portal Modal */}
+      <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
+        <motion.section
+          initial={{ opacity: 0, y: 20, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.48, ease: NEO_EASE }}
+          style={{
+            boxShadow: `8px 8px 0px ${modeTheme.shadowColor}`,
+          }}
+          className="w-full max-w-[504px] overflow-hidden rounded-[20px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-surface)] transition-[box-shadow] duration-300"
+        >
+          {/* Integrated Neo Mode Header Band + Live Progress Hairline */}
+          <div className={`relative border-b-[1.5px] border-[var(--nb-border)] px-6 py-3 ${modeTheme.bandBg}`}>
+            <div className="flex items-center justify-between gap-3">
+              <span className="nb-mono text-[11px] font-extrabold uppercase tracking-[0.15em]">
+                {modeTheme.bandLabel}
+              </span>
+              <span className="nb-mono text-[11px] font-bold opacity-80">
+                {Math.round(gatewayProgress * 100)} %
               </span>
             </div>
-
-            <h1 className="font-serif text-3xl sm:text-[34px] font-normal text-foreground tracking-tight leading-[1.12]">
-              {mode === "signin"
-                ? "Bon retour dans votre studio."
-                : mode === "signup"
-                ? "Rejoignez l'élite DawJang."
-                : mode === "magic"
-                ? "Connexion par Lien Magique."
-                : "Réinitialiser votre accès."}
-            </h1>
-
-            <p className="text-[13px] text-muted-foreground leading-relaxed">
-              {mode === "signin"
-                ? "Accédez à votre bibliothèque de cours, vos QCM, vos flashcards calibrées et l'arène des duels."
-                : mode === "signup"
-                ? "Renseignez votre profil complet (photo, téléphone, année d'études et faculté) pour calibrer votre studio."
-                : mode === "magic"
-                ? "Recevez un lien unique par e-mail pour ouvrir votre session en un clic."
-                : "Indiquez votre adresse e-mail pour définir un nouveau mot de passe."}
-            </p>
+            {/* Live progress bar along the band bottom seam */}
+            <motion.div
+              aria-hidden="true"
+              initial={false}
+              animate={{ scaleX: gatewayProgress }}
+              transition={{ duration: 0.36, ease: NEO_EASE }}
+              style={{ transformOrigin: "left" }}
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-[#1B1429]/40"
+            />
           </div>
 
-          {/* Sélecteur d'onglets (Connexion | Inscription | Lien Magique) */}
-          {mode !== "reset" && (
-            <div className="grid grid-cols-3 rounded-xl border border-border bg-secondary/75 p-1">
-              {[
-                { id: "signin" as const, label: "Connexion" },
-                { id: "signup" as const, label: "Inscription" },
-                { id: "magic" as const, label: "Lien Magique" },
-              ].map((tab) => {
-                const active = mode === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setMode(tab.id);
-                      setErrorMessage(null);
-                      setMagicLinkSent(false);
-                    }}
-                    className={cn(
-                      "rounded-lg py-2 text-[12.5px] font-medium transition-colors duration-200",
-                      active
-                        ? "bg-card text-foreground font-semibold shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <div className="p-6 sm:p-8">
+            {/* Contextual Checkout Handoff Banner from /tarifs */}
+            {pendingOffer && (
+              <div className="mb-6 flex items-start gap-3 rounded-[12px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-lavender)] px-4 py-3 text-[13px]">
+                <Sparkles
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--nb-violet)] dark:text-[#D9FB52]"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="font-extrabold text-[var(--nb-ink)]">
+                    {pendingOffer.name} · {formatXof(pendingOffer.amountXof)}
+                  </div>
+                  <p className="mt-0.5 text-[12px] font-medium text-[var(--nb-ink-muted)]">
+                    Identifiez-vous pour ouvrir automatiquement votre paiement Chariow.
+                  </p>
+                </div>
+              </div>
+            )}
 
-          {/* Alerte d'erreur */}
-          {errorMessage && (
-            <div className="rounded-xl border border-destructive/40 bg-destructive/[0.08] p-3 flex items-start gap-2.5 text-[12.5px] text-destructive animate-in fade-in duration-150">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {/* Bouton Google OAuth */}
-          {(mode === "signin" || mode === "signup") && (
-            <div className="space-y-3.5">
+            {/* Tactile Neo Mode Switcher (Hidden in Reset flow) */}
+            {mode !== "reset" ? (
+              <div
+                role="tablist"
+                aria-label="Méthode d'authentification"
+                className="grid grid-cols-3 gap-1 rounded-[12px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-surface-alt)] p-1"
+              >
+                {(
+                  [
+                    { id: "signin", label: "Connexion" },
+                    { id: "signup", label: "Inscription" },
+                    { id: "magic", label: "Lien magique" },
+                  ] as const
+                ).map((tab) => {
+                  const active = mode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => switchMode(tab.id)}
+                      className={`relative z-10 rounded-[8px] py-2 text-[13px] font-extrabold transition-colors duration-200 cursor-pointer ${
+                        active
+                          ? "text-[#17131F]"
+                          : "text-[var(--nb-ink-muted)] hover:text-[var(--nb-ink)]"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="auth-neo-tab"
+                          transition={{
+                            type: "spring",
+                            stiffness: 440,
+                            damping: 32,
+                          }}
+                          className="absolute inset-0 -z-10 rounded-[8px] border-[1.5px] border-[#1B1429] bg-[#D9FB52]"
+                        />
+                      )}
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={handleGoogleSignIn}
-                disabled={isGoogleLoading || isLoading}
-                className="w-full flex items-center justify-center gap-3 rounded-xl border border-border bg-background hover:bg-secondary/60 hover:border-foreground/30 h-10 px-4 text-[13px] font-semibold text-foreground transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                onClick={() => switchMode("signin")}
+                className="inline-flex items-center gap-1.5 text-[13px] font-extrabold text-[var(--nb-ink-muted)] transition-colors hover:text-[var(--nb-ink)] cursor-pointer"
               >
-                {isGoogleLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                ) : (
-                  <GoogleOfficialIcon className="h-4 w-4" />
-                )}
-                <span>Continuer avec Google</span>
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Retour à la connexion
               </button>
+            )}
 
-              <div className="relative flex items-center justify-center">
-                <div className="border-t border-border/80 w-full" />
-                <span className="bg-card px-3 font-mono text-[10px] uppercase tracking-wider text-muted-foreground shrink-0">
-                  ou par e-mail
-                </span>
-                <div className="border-t border-border/80 w-full" />
-              </div>
-            </div>
-          )}
-
-          {/* ONGLET 1 : CONNEXION */}
-          {mode === "signin" && (
-            <form
-              onSubmit={handleSignIn}
-              className="space-y-4 animate-in fade-in duration-150"
-            >
-              <div className="space-y-1.5">
-                <label htmlFor="auth-signin-email" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
-                  <Mail className="h-3.5 w-3.5 text-primary" />
-                  Adresse e-mail
-                </label>
-                <Input
-                  id="auth-signin-email"
-                  name="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="prenom.nom@ucad.edu.sn"
-                  autoComplete="email"
-                  className="h-10 text-[13.5px]"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="auth-signin-password" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
-                    <Lock className="h-3.5 w-3.5 text-primary" />
-                    Mot de passe
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode("reset");
-                      setErrorMessage(null);
-                      setResetEmailSent(false);
-                    }}
-                    className="text-[11.5px] font-medium text-primary hover:underline"
-                  >
-                    Mot de passe oublié ?
-                  </button>
-                </div>
-
-                <div className="relative">
-                  <Input
-                    id="auth-signin-password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    onKeyUp={handleKeyEvent}
-                    placeholder="••••••••••••"
-                    autoComplete="current-password"
-                    className="h-10 pr-10 text-[13.5px]"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                    tabIndex={-1}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
-                </div>
-
-                {capsLockActive && (
-                  <p className="text-[11px] font-mono text-amber-600 dark:text-amber-400">
-                    ⚠ Touche Verr. Maj activée
-                  </p>
-                )}
-              </div>
-
-              <Button
-                type="submit"
-                disabled={isLoading}
-                className="w-full h-11 rounded-xl text-[13.5px] font-semibold shadow-sm mt-1"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Connexion en cours…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Accéder à mon espace DawJang</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </Button>
-            </form>
-          )}
-
-          {/* ONGLET 2 : INSCRIPTION COMPLÈTE */}
-          {mode === "signup" && (
-            <form
-              onSubmit={handleCompleteSignUp}
-              className="space-y-3.5 animate-in fade-in duration-150"
-            >
-              <div className="flex items-center gap-3.5 rounded-xl border border-border/80 bg-background/50 p-2.5">
-                <div
-                  onClick={() => avatarInputRef.current?.click()}
-                  className="group relative h-12 w-12 shrink-0 cursor-pointer rounded-xl border border-dashed border-primary/50 bg-secondary/70 hover:border-primary flex items-center justify-center overflow-hidden transition-colors"
-                  title="Ajouter une photo de profil"
+            {/* Dynamic Editorial Title */}
+            <div className="mt-6">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`${mode}-${signupStep}`}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22, ease: NEO_EASE }}
                 >
-                  {avatarPreview ? (
-                    <img
-                      src={avatarPreview}
-                      alt="Aperçu profil"
-                      className="h-full w-full object-cover"
+                  <h1 className="nb-display text-[26px] text-[var(--nb-ink)] sm:text-[30px]">
+                    {modeTheme.title}
+                  </h1>
+                  <p className="mt-1.5 text-[14px] font-medium leading-relaxed text-[var(--nb-ink-muted)]">
+                    {modeTheme.subtitle}
+                  </p>
+                </motion.div>
+              </AnimatePresence>
+            </div>
+
+            {/* Error Alert */}
+            <AnimatePresence>
+              {errorMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  role="alert"
+                  className="mt-5 flex items-start gap-2.5 rounded-[11px] border-[1.5px] border-[#F2644E] bg-[var(--nb-danger-bg)] px-3.5 py-3 text-[13.5px] font-bold text-[var(--nb-danger-ink)]"
+                >
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{errorMessage}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Official Google OAuth on Sign-In & Signup Step 1 */}
+            {(mode === "signin" || (mode === "signup" && signupStep === 1)) && (
+              <div className="mt-6">
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={isGoogleLoading || isLoading}
+                  className="flex min-h-[48px] w-full items-center justify-center gap-3 rounded-[11px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-canvas)] px-4 text-[14.5px] font-extrabold text-[var(--nb-ink)] shadow-[3px_3px_0px_var(--nb-border)] transition-[transform,box-shadow,background-color] duration-200 hover:-translate-x-[2px] hover:-translate-y-[2px] hover:bg-[var(--nb-surface)] hover:shadow-[5px_5px_0px_var(--nb-border)] active:translate-x-[1px] active:translate-y-[1px] active:shadow-[1px_1px_0px_var(--nb-border)] disabled:opacity-60 cursor-pointer"
+                >
+                  {isGoogleLoading ? (
+                    <Loader2
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
                     />
                   ) : (
-                    <Camera className="h-4 w-4 text-primary group-hover:scale-110 transition-transform" />
+                    <GoogleOfficialIcon className="h-4 w-4" />
                   )}
-                  <input
-                    id="auth-signup-avatar"
-                    name="avatar"
-                    ref={avatarInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleAvatarUpload}
-                    className="hidden"
-                  />
+                  <span>Continuer avec Google</span>
+                </button>
+
+                <div className="my-5 flex items-center gap-3">
+                  <div className="h-[1.5px] flex-1 bg-[var(--nb-border-soft)]" />
+                  <span className="nb-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--nb-ink-muted)]">
+                    ou par e-mail
+                  </span>
+                  <div className="h-[1.5px] flex-1 bg-[var(--nb-border-soft)]" />
+                </div>
+              </div>
+            )}
+
+            {/* MODE: SIGN IN */}
+            {mode === "signin" && (
+              <form onSubmit={handleSignIn} className="space-y-4" noValidate>
+                <div>
+                  <label
+                    htmlFor="auth-signin-email"
+                    className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                  >
+                    Adresse e-mail
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="auth-signin-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="prenom.nom@etudiant.sn"
+                      className={`${inputClass} pr-11`}
+                    />
+                    <ValidCheckStamp visible={emailValid} />
+                  </div>
                 </div>
 
-                <div className="flex-1 space-y-1">
-                  <div className="text-[11.5px] font-medium text-foreground flex items-center justify-between">
-                    <label htmlFor="auth-signup-fullname" className="flex items-center gap-1">
-                      <User className="h-3 w-3 text-primary" /> Nom complet
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label
+                      htmlFor="auth-signin-password"
+                      className="text-[13px] font-extrabold text-[var(--nb-ink)]"
+                    >
+                      Mot de passe
                     </label>
                     <button
                       type="button"
-                      onClick={() => avatarInputRef.current?.click()}
-                      className="text-[10.5px] text-primary hover:underline font-mono"
+                      onClick={() => switchMode("reset")}
+                      className="text-[12.5px] font-bold text-[var(--nb-violet)] underline-offset-2 hover:underline cursor-pointer dark:text-[#D9FB52]"
                     >
-                      {avatarPreview ? "Changer photo" : "+ Photo de profil"}
+                      Mot de passe oublié ?
                     </button>
                   </div>
-                  <Input
-                    id="auth-signup-fullname"
-                    name="fullName"
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ex: Talla Thiam"
-                    autoComplete="name"
-                    className="h-9 text-[13px]"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="auth-signup-email" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
-                    <Mail className="h-3 w-3 text-primary" />
-                    Adresse e-mail
-                  </label>
-                  <Input
-                    id="auth-signup-email"
-                    name="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="etudiant@ucad.edu.sn"
-                    autoComplete="email"
-                    className="h-9 text-[13px]"
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="auth-signup-phone" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
-                    <Phone className="h-3 w-3 text-primary" />
-                    Numéro de téléphone
-                  </label>
-                  <Input
-                    id="auth-signup-phone"
-                    name="phone"
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+221 77 123 45 67"
-                    autoComplete="tel"
-                    className="h-9 text-[13px]"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="auth-signup-study-level" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
-                    <GraduationCap className="h-3.5 w-3.5 text-primary" />
-                    Niveau / Année d'études
-                  </label>
-                  <select
-                    id="auth-signup-study-level"
-                    name="studyLevel"
-                    value={studyLevel}
-                    onChange={(e) => setStudyLevel(e.target.value)}
-                    className="w-full h-9 rounded-xl border border-border bg-card px-2.5 text-[12.5px] font-semibold text-foreground focus:outline-none focus:border-primary"
-                  >
-                    {SENEGAL_STUDY_LEVELS.map((lvl) => (
-                      <option key={lvl} value={lvl}>
-                        {lvl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="auth-signup-university" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
-                    <Building2 className="h-3 w-3 text-primary" />
-                    Université / Faculté
-                  </label>
-                  <select
-                    id="auth-signup-university"
-                    name="university"
-                    value={university}
-                    onChange={(e) => setUniversity(e.target.value)}
-                    className="w-full h-9 rounded-xl border border-border bg-card px-2.5 text-[12px] text-foreground focus:outline-none focus:border-primary"
-                  >
-                    {SENEGAL_UNIVERSITIES.map((uni) => (
-                      <option key={uni} value={uni}>
-                        {uni.split("—")[0].trim()}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="auth-signup-password" className="text-[11.5px] font-medium text-foreground flex items-center gap-1.5">
-                  <Lock className="h-3 w-3 text-primary" />
-                  Mot de passe
-                </label>
-                <div className="relative">
-                  <Input
-                    id="auth-signup-password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimum 6 caractères…"
-                    autoComplete="new-password"
-                    className="h-9 pr-10 text-[13px]"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    tabIndex={-1}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-
-                {password.length > 0 && (
-                  <div className="pt-1 space-y-1">
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[1, 2, 3, 4].map((bar) => (
-                        <div
-                          key={bar}
-                          className={cn(
-                            "h-1 rounded-full transition-colors duration-200",
-                            passwordStrength.score >= bar
-                              ? passwordStrength.color
-                              : "bg-secondary"
-                          )}
-                        />
-                      ))}
-                    </div>
-                    <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
-                      <span>Robustesse</span>
-                      <span className="font-semibold text-foreground">
-                        {passwordStrength.label}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <Button
-                type="submit"
-                disabled={isLoading}
-                className="w-full h-10 rounded-xl text-[13.5px] font-semibold shadow-sm mt-1"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Création du profil…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Créer mon compte DawJang</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
-              </Button>
-            </form>
-          )}
-
-          {/* ONGLET 3 : LIEN MAGIQUE */}
-          {mode === "magic" && (
-            <div className="animate-in fade-in duration-150">
-              {magicLinkSent ? (
-                <div className="rounded-2xl border border-primary/40 bg-primary/[0.06] p-5 text-center space-y-3">
-                  <CheckCircle2 className="h-7 w-7 text-primary mx-auto" />
-                  <h3 className="text-[15.5px] font-semibold text-foreground">
-                    Lien magique envoyé !
-                  </h3>
-                  <p className="text-[12.5px] text-muted-foreground leading-relaxed">
-                    Cliquez sur le lien reçu dans{" "}
-                    <strong className="text-foreground">{email}</strong> pour ouvrir directement votre studio.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setMagicLinkSent(false)}
-                  >
-                    Utiliser une autre adresse
-                  </Button>
-                </div>
-              ) : (
-                <form onSubmit={handleSendMagicLink} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="auth-magic-email" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
-                      <Wand2 className="h-3.5 w-3.5 text-primary" />
-                      Votre adresse e-mail
-                    </label>
-                    <Input
-                      id="auth-magic-email"
-                      name="email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="prenom.nom@ucad.edu.sn"
-                      autoComplete="email"
-                      className="h-10 text-[13.5px]"
+                  <div className="relative">
+                    <input
+                      id="auth-signin-password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
                       required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onKeyUp={handleKeyEvent}
+                      onKeyDown={handleKeyEvent}
+                      placeholder="••••••••"
+                      className={`${inputClass} pr-12`}
                     />
-                  </div>
-
-                  <Button
-                    type="submit"
-                    disabled={isLoading}
-                    className="w-full h-11 rounded-xl text-[13.5px] font-semibold"
-                  >
-                    {isLoading ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <>
-                        <Wand2 className="h-4 w-4" />
-                        <span>Recevoir mon lien de connexion</span>
-                      </>
-                    )}
-                  </Button>
-                </form>
-              )}
-            </div>
-          )}
-
-          {/* ONGLET 4 : RÉINITIALISATION DU MOT DE PASSE */}
-          {mode === "reset" && (
-            <div className="space-y-4 animate-in fade-in duration-150">
-              {resetEmailSent ? (
-                <div className="rounded-2xl border border-primary/40 bg-primary/[0.06] p-5 text-center space-y-3">
-                  <CheckCircle2 className="h-7 w-7 text-primary mx-auto" />
-                  <h3 className="text-[15px] font-semibold text-foreground">
-                    Lien de récupération envoyé
-                  </h3>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setMode("signin")}
-                  >
-                    Retour à la connexion
-                  </Button>
-                </div>
-              ) : (
-                <form onSubmit={handleResetPassword} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="auth-reset-email" className="text-[12px] font-medium text-foreground flex items-center gap-1.5">
-                      <KeyRound className="h-3.5 w-3.5 text-primary" />
-                      Adresse e-mail du compte
-                    </label>
-                    <Input
-                      id="auth-reset-email"
-                      name="email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="prenom.nom@ucad.edu.sn"
-                      autoComplete="email"
-                      className="h-10 text-[13.5px]"
-                      required
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Button
+                    <button
                       type="button"
-                      variant="ghost"
-                      onClick={() => setMode("signin")}
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={
+                        showPassword
+                          ? "Masquer le mot de passe"
+                          : "Afficher le mot de passe"
+                      }
+                      className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[8px] text-[var(--nb-ink-muted)] transition-colors hover:bg-[var(--nb-surface-alt)] hover:text-[var(--nb-ink)] cursor-pointer"
                     >
-                      <ArrowLeft className="h-4 w-4" />
-                      <span>Retour</span>
-                    </Button>
-                    <Button
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  {capsLockActive && (
+                    <p className="nb-mono mt-1.5 text-[11.5px] font-bold text-[#F2644E]">
+                      Verr. Maj activé sur votre clavier.
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading || isGoogleLoading}
+                  className="group/cta nb-btn-primary mt-2 w-full justify-between"
+                >
+                  <span>
+                    {isLoading
+                      ? "Ouverture du studio…"
+                      : "Accéder à mon studio"}
+                  </span>
+                  {isLoading ? (
+                    <Loader2
+                      className="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <KineticArrow />
+                  )}
+                </button>
+              </form>
+            )}
+
+            {/* MODE: SIGN UP (2-Step Mobile-Optimized Neo Flow) */}
+            {mode === "signup" && (
+              <div>
+                <div className="mb-5 grid grid-cols-2 gap-2">
+                  <div className="flex items-center gap-2 rounded-[9px] border-[1.5px] border-[var(--nb-border)] bg-[#D9FB52] px-3 py-1.5 text-[11.5px] font-extrabold text-[#17131F]">
+                    <span className="nb-mono">01</span>
+                    <span>Identifiants</span>
+                  </div>
+                  <div
+                    className={`flex items-center gap-2 rounded-[9px] border-[1.5px] px-3 py-1.5 text-[11.5px] font-extrabold transition-colors duration-200 ${
+                      signupStep === 2
+                        ? "border-[var(--nb-border)] bg-[#D9FB52] text-[#17131F]"
+                        : "border-[var(--nb-border-soft)] bg-[var(--nb-surface-alt)] text-[var(--nb-ink-muted)]"
+                    }`}
+                  >
+                    <span className="nb-mono">02</span>
+                    <span>Profil faculté</span>
+                  </div>
+                </div>
+
+                <AnimatePresence mode="wait" initial={false}>
+                  {signupStep === 1 ? (
+                    <motion.div
+                      key="signup-step-1"
+                      initial={{ opacity: 0, x: signupDirection * 18 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -signupDirection * 18 }}
+                      transition={{ duration: 0.24, ease: NEO_EASE }}
+                      className="space-y-4"
+                    >
+                      <div>
+                        <label
+                          htmlFor="auth-signup-email"
+                          className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                        >
+                          Adresse e-mail
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="auth-signup-email"
+                            name="signupEmail"
+                            type="email"
+                            autoComplete="email"
+                            required
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            placeholder="prenom.nom@etudiant.sn"
+                            className={`${inputClass} pr-11`}
+                          />
+                          <ValidCheckStamp visible={emailValid} />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="auth-signup-password"
+                          className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                        >
+                          Choisissez un mot de passe
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="auth-signup-password"
+                            name="signupPassword"
+                            type={showPassword ? "text" : "password"}
+                            autoComplete="new-password"
+                            required
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            onKeyUp={handleKeyEvent}
+                            onKeyDown={handleKeyEvent}
+                            placeholder="Minimum 6 caractères"
+                            className={`${inputClass} pr-12`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={
+                              showPassword
+                                ? "Masquer le mot de passe"
+                                : "Afficher le mot de passe"
+                            }
+                            className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[8px] text-[var(--nb-ink-muted)] transition-colors hover:bg-[var(--nb-surface-alt)] hover:text-[var(--nb-ink)] cursor-pointer"
+                          >
+                            {showPassword ? (
+                              <EyeOff className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <Eye className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+
+                        {password.length > 0 && (
+                          <div className="mt-2.5">
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {[1, 2, 3, 4].map((level) => (
+                                <div
+                                  key={level}
+                                  className={`h-1.5 rounded-full border border-[var(--nb-border)]/35 transition-colors duration-200 ${
+                                    level <= passwordStrength.score
+                                      ? passwordStrength.barBg
+                                      : "bg-[var(--nb-surface-alt)]"
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <div className="nb-mono mt-1.5 flex items-center justify-between text-[11px] font-bold text-[var(--nb-ink-muted)]">
+                              <span>Sécurité : {passwordStrength.label}</span>
+                              {capsLockActive && (
+                                <span className="text-[#F2644E]">
+                                  Verr. Maj actif
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleAdvanceSignupStep}
+                        className="group/cta nb-btn-lime mt-2 w-full justify-between"
+                      >
+                        <span>Continuer vers mon profil</span>
+                        <KineticArrow />
+                      </button>
+                    </motion.div>
+                  ) : (
+                    <motion.form
+                      key="signup-step-2"
+                      onSubmit={handleCompleteSignUp}
+                      initial={{ opacity: 0, x: signupDirection * 18 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -signupDirection * 18 }}
+                      transition={{ duration: 0.24, ease: NEO_EASE }}
+                      className="space-y-4"
+                      noValidate
+                    >
+                      {/* Compact Avatar Upload Row */}
+                      <div className="flex items-center gap-3.5 rounded-[12px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-surface-alt)] p-3">
+                        <button
+                          type="button"
+                          onClick={() => avatarInputRef.current?.click()}
+                          aria-label="Ajouter une photo de profil"
+                          className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-surface)] text-[var(--nb-ink)] transition-transform hover:scale-105 cursor-pointer"
+                        >
+                          {avatarPreview ? (
+                            <img
+                              src={avatarPreview}
+                              alt="Avatar sélectionné"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <Camera className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-extrabold text-[var(--nb-ink)]">
+                            Photo de profil (optionnel)
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => avatarInputRef.current?.click()}
+                            className="text-[12px] font-bold text-[var(--nb-violet)] underline-offset-2 hover:underline cursor-pointer dark:text-[#D9FB52]"
+                          >
+                            {avatarPreview
+                              ? "Changer l'image"
+                              : "Importer depuis votre appareil"}
+                          </button>
+                        </div>
+                        <input
+                          ref={avatarInputRef}
+                          id="auth-signup-avatar"
+                          name="avatar"
+                          type="file"
+                          accept="image/*"
+                          onChange={handleAvatarUpload}
+                          className="sr-only"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="auth-signup-fullname"
+                          className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                        >
+                          Nom complet
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="auth-signup-fullname"
+                            name="fullName"
+                            type="text"
+                            autoComplete="name"
+                            required
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                            placeholder="Ex. Aminata Diallo"
+                            className={`${inputClass} pr-11`}
+                          />
+                          <ValidCheckStamp visible={nameValid} />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="auth-signup-phone"
+                          className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                        >
+                          Numéro de téléphone
+                        </label>
+                        <div className="relative">
+                          <input
+                            id="auth-signup-phone"
+                            name="phone"
+                            type="tel"
+                            autoComplete="tel"
+                            required
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            placeholder="+221 77 000 00 00"
+                            className={`${inputClass} pr-11`}
+                          />
+                          <ValidCheckStamp visible={phoneValid} />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="auth-signup-level"
+                            className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                          >
+                            Niveau d'études
+                          </label>
+                          <select
+                            id="auth-signup-level"
+                            name="studyLevel"
+                            value={studyLevel}
+                            onChange={(e) => setStudyLevel(e.target.value)}
+                            className={`${inputClass} cursor-pointer`}
+                          >
+                            {SENEGAL_STUDY_LEVELS.map((lvl) => (
+                              <option key={lvl} value={lvl}>
+                                {lvl}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="auth-signup-university"
+                            className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                          >
+                            Université
+                          </label>
+                          <select
+                            id="auth-signup-university"
+                            name="university"
+                            value={university}
+                            onChange={(e) => setUniversity(e.target.value)}
+                            className={`${inputClass} cursor-pointer`}
+                          >
+                            {SENEGAL_UNIVERSITIES.map((univ) => (
+                              <option key={univ} value={univ}>
+                                {univ}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSignupDirection(-1);
+                            setSignupStep(1);
+                            setErrorMessage(null);
+                          }}
+                          aria-label="Revenir à l'étape précédente"
+                          className="nb-btn-secondary !min-w-[50px] !px-3.5"
+                        >
+                          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isLoading}
+                          className="group/cta nb-btn-lime flex-1 justify-between"
+                        >
+                          <span>
+                            {isLoading
+                              ? "Création en cours…"
+                              : "Créer mon accès studio"}
+                          </span>
+                          {isLoading ? (
+                            <Loader2
+                              className="h-4 w-4 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <KineticArrow />
+                          )}
+                        </button>
+                      </div>
+                    </motion.form>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
+            {/* MODE: MAGIC LINK */}
+            {mode === "magic" && (
+              <div className="mt-6">
+                {magicLinkSent ? (
+                  <div className="rounded-[14px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-lavender)] p-5 text-center">
+                    <CheckCircle2
+                      className="mx-auto h-9 w-9 text-[var(--nb-violet)] dark:text-[#D9FB52]"
+                      aria-hidden="true"
+                    />
+                    <h2 className="nb-heading mt-3 text-[17px] text-[var(--nb-ink)]">
+                      Lien envoyé dans votre boîte mail
+                    </h2>
+                    <p className="mt-1.5 text-[13.5px] font-medium leading-relaxed text-[var(--nb-ink-muted)]">
+                      Cliquez sur le lien reçu à{" "}
+                      <strong className="font-extrabold text-[var(--nb-ink)]">
+                        {email.trim()}
+                      </strong>{" "}
+                      pour entrer instantanément dans DawJang.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setMagicLinkSent(false)}
+                      className="mt-4 text-[13px] font-extrabold text-[var(--nb-violet)] underline-offset-2 hover:underline cursor-pointer dark:text-[#D9FB52]"
+                    >
+                      Utiliser une autre adresse
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSendMagicLink}
+                    className="space-y-4"
+                    noValidate
+                  >
+                    <div>
+                      <label
+                        htmlFor="auth-magic-email"
+                        className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                      >
+                        Adresse e-mail
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="auth-magic-email"
+                          name="magicEmail"
+                          type="email"
+                          autoComplete="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="prenom.nom@etudiant.sn"
+                          className={`${inputClass} pr-11`}
+                        />
+                        <ValidCheckStamp visible={emailValid} />
+                      </div>
+                    </div>
+
+                    <button
                       type="submit"
                       disabled={isLoading}
-                      className="flex-1 h-10 rounded-xl font-semibold"
+                      className="group/cta nb-btn-lime w-full justify-between"
                     >
-                      Envoyer le lien
-                    </Button>
-                  </div>
-                </form>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Pied de colonne gauche */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground border-t border-border/60 pt-4">
-          <span className="flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            Chiffrement de bout en bout • Sauvegarde Cloud & Locale
-          </span>
-          <span className="font-mono text-[11px]">DawJang © 2026</span>
-        </div>
-      </section>
-
-      {/* =====================================================================
-          PARTIE DROITE : MONOLITHE ARTISTIQUE DAWJANG
-          (Disposition inspirée de la maquette : Coureur masqué en fondu +
-           Écho flouté lumineux + Section messages & Carte à 16 segments animés)
-         ===================================================================== */}
-      <aside
-        onMouseMove={handleShowcaseMouseMove}
-        className="hidden lg:flex relative flex-[1.15_1_0%] min-w-0 flex-col justify-end gap-4 m-3.5 ml-0 p-10 xl:p-14 overflow-hidden rounded-[28px] bg-[#141312] text-[#FAF8F5] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] select-none"
-      >
-        {/* 1. Faisceau lumineux interactif suivant le curseur + Halos de profondeur */}
-        <div
-          className="pointer-events-none absolute inset-0 transition-opacity duration-300"
-          style={{
-            background: `radial-gradient(620px circle at ${lightPos.x}% ${lightPos.y}%, rgba(201, 100, 66, 0.24), transparent 68%)`, }} /> <div className="pointer-events-none absolute -top-28 -right-20 h-[480px] w-[480px] rounded-full bg-primary/25 blur-[110px]" /> <div className="pointer-events-none absolute top-1/4 -left-24 h-[380px] w-[380px] rounded-full bg-amber-500/10 blur-[95px]" /> {/* 2. AGRANDISSEMENT FLOUTÉ LATÉRAL (Jeu d'optique et de lumière en arrière-plan) */} <div className="pointer-events-none absolute -right-24 -top-12 h-[92%] w-[540px] filter blur-[6px] dawjang-runner-echo"> <KineticHatchedRunnerArtwork className="w-full h-full text-primary" /> </div> {/* 3. LE COUREUR HACHURÉ PRINCIPAL EN FONDU VERTICAL (.dawjang-art-mask) */} <div className="pointer-events-none absolute inset-0 flex justify-center items-start pt-4 dawjang-art-mask"> <div className="dawjang-runner-float h-[88%] flex justify-center"> <KineticHatchedRunnerArtwork className="h-full w-auto text-[#FAF8F5] opacity-[0.42] drop-shadow-[0_18px_40px_rgba(201,100,66,0.28)]" /> </div> </div> {/* Badge supérieur discret en haut du monolithe */} <div className="relative z-10 mb-auto flex items-center justify-between"> <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] backdrop-blur-md px-3.5 py-1.5 font-mono text-[11px] font-medium text-white/85"> <span className="h-2 w-2 rounded-full bg-primary animate-pulse" /> Studio DawJang • L1 à Doctorat </span> {/* Sélecteur discret pour tester les 3 cartes de progression */} <div className="flex items-center gap-1.5"> {SHOWCASE_PROGRESS_ITEMS.map((_, idx) => ( <button key={idx} type="button" onClick={() => setActiveCardIdx(idx)} aria-label={`Aperçu ${idx + 1}`} className={cn( "h-1.5 rounded-full transition-[width,background-color] duration-300", activeCardIdx === idx ? "w-6 bg-primary" : "w-1.5 bg-white/25 hover:bg-white/50" )} /> ))} </div> </div> {/* 4. SECTION DES MESSAGES ÉDITORIAUX (Inspirée de la disposition de référence) */} <div className="relative z-10 space-y-3 max-w-[560px]"> <h2 className="font-serif text-[38px] xl:text-[50px] font-normal leading-[1.06] tracking-[-0.01em] text-white"> Chaque réussite commence par un{" "} <em className="font-daw-scribble text-primary not-italic"> objectif </em> . </h2> <p className="text-[15.5px] text-white/80 max-w-[450px] leading-relaxed"> Du premier cours importé jusqu'au jour de l'examen, objectif par objectif, sans jamais perdre le fil. </p> </div> {/* 5. CARTE BLANCHE DE PROGRESSION À 16 SEGMENTS ANIMÉS */} <div key={currentShowcase.title} onClick={() => setActiveCardIdx( (prev) => (prev + 1) % SHOWCASE_PROGRESS_ITEMS.length ) } title="Cliquez pour faire défiler vos modules" className="relative z-10 max-w-[430px] mt-2 rounded-[18px] bg-background text-[#141413] p-[18px_20px] shadow-[0_20px_48px_-12px_rgba(0,0,0,0.45)] border border-white/20 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5" > {/* En-tête de la carte : Catégorie + Pastille de statut */} <div className="flex items-center justify-between text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5E5D59]"> <span>{currentShowcase.category}</span> <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F6E7C8] px-2.5 py-0.5 text-[11.5px] font-semibold normal-case tracking-normal text-[#8A5A00]"> <span className="h-1.5 w-1.5 rounded-full bg-[#8A5A00]" /> {currentShowcase.status} </span> </div> {/* Titre du cours/module en Serif */} <strong className="block font-serif text-[22px] font-normal leading-[1.2] text-[#141413] my-2"> {currentShowcase.title} </strong> {/* Jauge de 16 bâtonnets groupés en 4 paliers (espacements aux 5e, 10e et 14e bâtonnets) */} <div className="relative flex gap-[2.5px] mt-3"> {Array.from({ length: 16 }).map((_, i) => ( <i key={`bg-${i}`}
-                className={cn(
-                  "flex-1 h-[18px] rounded-[3px] bg-secondary",
-                  (i === 4 || i === 9 || i === 13) && "ml-1.5"
+                      <span className="inline-flex items-center gap-2">
+                        <Wand2 className="h-4 w-4" aria-hidden="true" />
+                        <span>Envoyer mon lien magique</span>
+                      </span>
+                      {isLoading ? (
+                        <Loader2
+                          className="h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <KineticArrow />
+                      )}
+                    </button>
+                  </form>
                 )}
-              />
-            ))}
+              </div>
+            )}
 
-            {/* Couche de remplissage animée par balayage (dawjang-segments-wipe) */}
-            <div className="dawjang-segments-wipe absolute inset-0 flex gap-[2.5px]">
-              {Array.from({ length: 16 }).map((_, i) => (
-                <i
-                  key={`fill-${i}`}
-                  className={cn(
-                    "flex-1 h-[18px] rounded-[3px] transition-colors",
-                    (i === 4 || i === 9 || i === 13) && "ml-1.5",
-                    i < currentShowcase.filledSegments
-                      ? "bg-primary"
-                      : "bg-transparent"
-                  )}
-                />
-              ))}
+            {/* MODE: RESET PASSWORD */}
+            {mode === "reset" && (
+              <div className="mt-6">
+                {resetEmailSent ? (
+                  <div className="rounded-[14px] border-[1.5px] border-[var(--nb-border)] bg-[var(--nb-lavender)] p-5 text-center">
+                    <Mail
+                      className="mx-auto h-9 w-9 text-[var(--nb-coral)]"
+                      aria-hidden="true"
+                    />
+                    <h2 className="nb-heading mt-3 text-[17px] text-[var(--nb-ink)]">
+                      Instructions de récupération envoyées
+                    </h2>
+                    <p className="mt-1.5 text-[13.5px] font-medium leading-relaxed text-[var(--nb-ink-muted)]">
+                      Vérifiez{" "}
+                      <strong className="font-extrabold text-[var(--nb-ink)]">
+                        {email.trim()}
+                      </strong>{" "}
+                      pour définir un nouveau mot de passe.
+                    </p>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleResetPassword}
+                    className="space-y-4"
+                    noValidate
+                  >
+                    <div>
+                      <label
+                        htmlFor="auth-reset-email"
+                        className="mb-1.5 block text-[13px] font-extrabold text-[var(--nb-ink)]"
+                      >
+                        Adresse e-mail du compte
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="auth-reset-email"
+                          name="resetEmail"
+                          type="email"
+                          autoComplete="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="prenom.nom@etudiant.sn"
+                          className={`${inputClass} pr-11`}
+                        />
+                        <ValidCheckStamp visible={emailValid} />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="group/cta nb-btn-plum w-full justify-between"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <KeyRound className="h-4 w-4" aria-hidden="true" />
+                        <span>Envoyer le lien de récupération</span>
+                      </span>
+                      {isLoading ? (
+                        <Loader2
+                          className="h-4 w-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <KineticArrow />
+                      )}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Quiet Support Link */}
+            <div className="mt-6 border-t-[1.5px] border-[var(--nb-border-soft)] pt-4 text-center text-[12.5px] font-semibold text-[var(--nb-ink-muted)]">
+              Besoin d'aide ?{" "}
+              <a
+                href="mailto:dawjang608@gmail.com"
+                className="font-extrabold text-[var(--nb-ink)] underline-offset-2 hover:underline"
+              >
+                dawjang608@gmail.com
+              </a>
             </div>
           </div>
-
-          {/* Légende inférieure */}
-          <small className="block mt-2.5 text-[12.5px] font-medium text-[#5E5D59]">
-            {currentShowcase.caption}
-          </small>
-        </div>
-      </aside>
+        </motion.section>
+      </main>
     </div>
   );
 }
