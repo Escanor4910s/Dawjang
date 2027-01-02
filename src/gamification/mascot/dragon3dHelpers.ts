@@ -1,7 +1,13 @@
 // src/gamification/mascot/dragon3dHelpers.ts
 // Constantes et résolution pure des clips squelettiques 3D (zéro dépendance WebGL pour tests Node rapides).
 
-export type Dragon3DAction = "idle" | "celebrate" | "roar" | "focus" | "sleep";
+export type Dragon3DAction =
+  | "idle"
+  | "celebrate"
+  | "wrong"
+  | "roar"
+  | "focus"
+  | "sleep";
 
 /** Chemin auto-hébergé du décodeur Draco (100 % compatible CSP strict et PWA hors-ligne). */
 export const DRAGON_DRACO_DECODER_PATH = "/draco/";

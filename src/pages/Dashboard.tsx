@@ -402,6 +402,7 @@ export const Dashboard: React.FC = () => {
   const reduced = Boolean(useReducedMotion());
   const {
     level,
+    totalXp,
     rankTitle,
     xpInCurrentLevel,
     xpRequiredForNextLevel,
@@ -954,6 +955,7 @@ export const Dashboard: React.FC = () => {
               dueReviewCount={dueReviewCount}
               streakDays={streakDays}
               level={level}
+              totalXp={totalXp}
               rankTitle={rankTitle}
               xpInCurrentLevel={xpInCurrentLevel}
               xpRequiredForNextLevel={xpRequiredForNextLevel}

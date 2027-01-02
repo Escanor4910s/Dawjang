@@ -14,7 +14,7 @@ import { Download, Infinity as InfinityIcon, Loader2 } from "lucide-react";
 import { DawJangDragonIcon } from "@/components/landing/HippocampusLogo";
 import { getDragonStageForLevel } from "@/components/mascot/DawJangDragonMascot";
 import { PlanTierIconBadge } from "@/components/UserAvatar";
-import { DragonDotLottie } from "@/gamification/mascot/DragonDotLottie";
+import { DragonVectorMascot } from "@/gamification/mascot/DragonVectorMascot";
 import {
   resolveDragonAscension,
   resolveDragonStage,
@@ -259,11 +259,11 @@ export const SovereignMemberCard: React.FC<SovereignMemberCardProps> = ({
 
             <div className="flex shrink-0 items-center gap-3 self-start rounded-2xl border border-white/15 bg-black/25 px-3 py-2 backdrop-blur-sm sm:self-center">
               <div className="h-12 w-12 shrink-0">
-                <DragonDotLottie
+                <DragonVectorMascot
                   stage={stageNum}
                   ascension={ascension}
                   mood={streakDays >= 3 ? "streak" : "idle"}
-                  interactive
+                  detail="badge"
                 />
               </div>
               <div className="text-left leading-tight">

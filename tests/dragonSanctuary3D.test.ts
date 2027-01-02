@@ -6,8 +6,10 @@ import {
   DRAGON_EQUIPMENT_SLOTS,
   DRAGON_STAGE_MANIFEST,
   computeEvolutionTimelineFill,
+  formatCompactXpThreshold,
   getEquippedSlotsForLevel,
   getStageManifest,
+  resolveDragonStageEvolutionProgress,
 } from "../src/gamification/mascot/dragonStageManifest";
 import {
   DRAGON_DRACO_DECODER_PATH,
@@ -213,5 +215,162 @@ describe("Sanctuaire du Dragon 3D — Manifeste Unique, Draco Local, Atelier & S
     expect(vpSrc).toContain("glbAvailabilityCache");
     expect(vpSrc).toContain("webglContextLost");
     expect(vpSrc).toContain("onModeChangeRef");
+  });
+
+  it("distingue visuellement et mathématiquement les 5 stades selon le niveau ET l'XP cumulée", () => {
+    expect(DRAGON_STAGE_MANIFEST.map((s) => s.romanNumeral)).toEqual([
+      "I",
+      "II",
+      "III",
+      "IV",
+      "V",
+    ]);
+    expect(DRAGON_STAGE_MANIFEST.map((s) => s.minXp)).toEqual([
+      0, 800, 5800, 24200, 80000,
+    ]);
+    expect(
+      new Set(DRAGON_STAGE_MANIFEST.map((s) => s.ambientGlowHex)).size
+    ).toBe(5);
+    expect(
+      DRAGON_STAGE_MANIFEST.map((s) => s.signatureSlots.length)
+    ).toEqual([0, 1, 2, 3, 4]);
+
+    expect(formatCompactXpThreshold(0)).toBe("0 XP");
+    expect(formatCompactXpThreshold(800)).toBe("800 XP");
+    expect(formatCompactXpThreshold(5800)).toBe("5,8k XP");
+    expect(formatCompactXpThreshold(24200)).toBe("24k XP");
+    expect(formatCompactXpThreshold(80000)).toBe("80k XP");
+
+    // Stade I : 0 XP -> 400 XP (50%) -> 680 XP (85%, imminent)
+    const s1Mid = resolveDragonStageEvolutionProgress(1, 400);
+    expect(s1Mid.stage).toBe(1);
+    expect(s1Mid.stageProgressRatio).toBeCloseTo(0.5, 4);
+    expect(s1Mid.xpRemainingToNextStage).toBe(400);
+    expect(s1Mid.isEvolutionImminent).toBe(false);
+
+    const s1Imminent = resolveDragonStageEvolutionProgress(2, 680);
+    expect(s1Imminent.stage).toBe(1);
+    expect(s1Imminent.isEvolutionImminent).toBe(true);
+    expect(s1Imminent.xpRemainingToNextStage).toBe(120);
+
+    // Stade II -> V aux seuils exacts d'XP
+    expect(resolveDragonStageEvolutionProgress(3, 800).stage).toBe(2);
+    expect(resolveDragonStageEvolutionProgress(7, 5800).stage).toBe(3);
+    expect(resolveDragonStageEvolutionProgress(12, 24200).stage).toBe(4);
+    const s5 = resolveDragonStageEvolutionProgress(18, 80000);
+    expect(s5.stage).toBe(5);
+    expect(s5.stageProgressRatio).toBe(1);
+    expect(s5.nextManifest).toBeNull();
+    expect(s5.isEvolutionImminent).toBe(false);
+
+    // Repli sans totalXp (via niveau + pourcentage de niveau)
+    const fallback = resolveDragonStageEvolutionProgress(2, undefined, 50);
+    expect(fallback.stage).toBe(1);
+    expect(fallback.stageProgressRatio).toBeCloseTo(0.75, 4);
+
+    // Vérifie que le rig 3D sculpté possède 5 palettes distinctes + l'anneau XP 3D
+    const rigSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "mascot", "DragonSculpt3DRig.ts"),
+      "utf8"
+    );
+    const scaleHexMatches = [...rigSrc.matchAll(/scaleHex:\s*"(#[0-9A-Fa-f]{6})"/g)].map(
+      (m) => m[1]
+    );
+    expect(scaleHexMatches).toHaveLength(5);
+    expect(new Set(scaleHexMatches).size).toBe(5);
+    expect(rigSrc).toContain("applyXpProgress");
+    expect(rigSrc).toContain("xpRingSegments");
+  });
+
+  it("intègre le moteur de textures PBR normales procédurales, la sculpture organique et une UI Sanctuaire anti-AI-slop", () => {
+    const materialsSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "mascot", "dragonSculptMaterials.ts"),
+      "utf8"
+    );
+    expect(materialsSrc).toContain("createSculptedScaleTextureSet");
+    expect(materialsSrc).toContain("createExpressiveEyeballTexture");
+    expect(materialsSrc).toContain("createEggshellCanvasTexture");
+    expect(materialsSrc).toContain("applySculptRimSheen");
+
+    const rigSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "mascot", "DragonSculpt3DRig.ts"),
+      "utf8"
+    );
+    expect(rigSrc).toContain("buildTaperedTubeGeometry");
+    expect(rigSrc).toContain("buildCrackedEggshellGeometry");
+    expect(rigSrc).toContain("hasCelestialAstrolabe");
+
+    const atelierSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "ui", "pantheon", "DragonSanctuaryAtelier.tsx"),
+      "utf8"
+    );
+    expect(atelierSrc).not.toContain("blur-[110px]");
+    expect(atelierSrc).toContain("DragonVectorMascot");
+    expect(atelierSrc).not.toContain("st.portraitUrl");
+
+    const stage2DSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "mascot", "Dragon2DPortraitStage.tsx"),
+      "utf8"
+    );
+    expect(stage2DSrc).toContain("DragonVectorMascot");
+    expect(stage2DSrc).not.toContain("<img");
+    expect(stage2DSrc).toContain('data-dragon-viewport="2d"');
+
+    const vectorSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "mascot", "DragonVectorMascot.tsx"),
+      "utf8"
+    );
+    expect(vectorSrc).toContain("requestAnimationFrame");
+    expect(vectorSrc).toContain("leftWingRef");
+    expect(vectorSrc).toContain("tailRef");
+    expect(vectorSrc).toContain("leftPupilRef");
+    expect(vectorSrc).toContain("leftLidRef");
+
+    const mascotSrc = fs.readFileSync(
+      path.join(ROOT, "src", "components", "mascot", "DawJangDragonMascot.tsx"),
+      "utf8"
+    );
+    expect(mascotSrc).toContain("Dragon2DPortraitStage");
+    expect(mascotSrc).toContain("DragonVectorMascot");
+    expect(mascotSrc).not.toContain("DragonSculpt3DCanvas");
+    expect(mascotSrc).not.toContain("stageInfo.imageSrc");
+
+    const viewportSrc = fs.readFileSync(
+      path.join(ROOT, "src", "gamification", "mascot", "Dragon3DViewport.tsx"),
+      "utf8"
+    );
+    expect(viewportSrc).toContain("Dragon2DPortraitStage");
+    expect(viewportSrc).not.toContain("DragonSculpt3DCanvas");
+    expect(viewportSrc).toContain('case "wrong"');
+    expect(viewportSrc).toContain('"wrongWince"');
+
+    // Vérifie les états émotionnels dynamiques (Concentration, Succès, Échec) + micro-animations articulées
+    expect(vectorSrc).toContain("resolveDragonEmotionalState");
+    expect(vectorSrc).toContain("leftBrowRef");
+    expect(vectorSrc).toContain("rightBrowRef");
+    expect(vectorSrc).toContain("leftLowerLidRef");
+    expect(vectorSrc).toContain("rightLowerLidRef");
+    expect(vectorSrc).toContain("focusReticleRef");
+    expect(vectorSrc).toContain("successRaysRef");
+    expect(vectorSrc).toContain("failureAccentRef");
+    expect(vectorSrc).toContain("failureHeadShakeDeg");
+    expect(vectorSrc).toContain("data-dragon-emotion={emotion}");
+
+    // Vérifie les micro-interactions Duolingo (rebond ressort, clignements/clin d'œil, lueurs de validation)
+    expect(vectorSrc).toContain("springAccel");
+    expect(vectorSrc).toContain("validationRingRef");
+    expect(vectorSrc).toContain("bodyValidationSheenRef");
+    expect(vectorSrc).toContain("headValidationSheenRef");
+    expect(vectorSrc).toContain("crestFlareRef");
+    expect(vectorSrc).toContain("leftLidCreaseRef");
+    expect(vectorSrc).toContain('activeBlinkKind === "wink"');
+
+    expect(stage2DSrc).toContain("hovered={isHovered}");
+    expect(stage2DSrc).toContain("pressed={isPressed}");
+    expect(stage2DSrc).toContain("validationNonce={validationNonce}");
+
+    expect(atelierSrc).toContain('{ id: "focus", label: "Focus" }');
+    expect(atelierSrc).toContain('{ id: "celebrate", label: "Succès" }');
+    expect(atelierSrc).toContain('{ id: "wrong", label: "Échec" }');
   });
 });

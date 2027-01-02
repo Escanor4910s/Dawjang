@@ -18,6 +18,7 @@ import {
   resolveDragonAscension,
   type DragonStageNumber,
 } from "@/gamification/tokens";
+import { useDragonCustomization } from "@/gamification/mascot/dragonCustomizationStore";
 import { cn } from "@/lib/utils";
 
 interface NestStageProps {
@@ -228,6 +229,7 @@ const SLOTS = [
 export const EvolutionPath: React.FC<EvolutionPathProps> = ({ level, selectedStage, onSelectStage }) => {
   const current = getDragonStageForLevel(level);
   const ascension = resolveDragonAscension(level);
+  const { activeEquippedSlots, toggleSlot } = useDragonCustomization(level);
   const nodes = DRAGON_EVOLUTION_STAGES.length + 1; // + nœud Ascension
   // progression du fil entre nœuds : stades franchis + fraction vers le suivant
   const nextLevel = current.nextLevel;
@@ -310,35 +312,44 @@ export const EvolutionPath: React.FC<EvolutionPathProps> = ({ level, selectedSta
       </div>
 
       <div className="space-y-2.5 border-t border-border/70 pt-4">
-        <h4 className="text-[13px] font-semibold text-foreground">Équipement</h4>
+        <h4 className="text-[13px] font-semibold text-foreground">Équipement 3D</h4>
         <div className="grid grid-cols-2 gap-2">
           {SLOTS.map(({ id, label, minLevel, Icon }) => {
-            const on = level >= minLevel;
+            const unlocked = level >= minLevel;
+            const equipped = unlocked && activeEquippedSlots.includes(id);
             return (
-              <div
+              <button
                 key={id}
+                type="button"
+                disabled={!unlocked}
+                onClick={() => unlocked && toggleSlot(id)}
+                aria-pressed={equipped}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-xl border px-2.5 py-2",
-                  on ? "border-amber-400/50 bg-amber-400/[0.07]" : "border-dashed border-border bg-secondary/30"
+                  "flex items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  equipped
+                    ? "border-amber-400/60 bg-amber-400/[0.08]"
+                    : unlocked
+                    ? "border-border bg-card hover:bg-secondary/50"
+                    : "cursor-not-allowed border-dashed border-border bg-secondary/30"
                 )}
               >
                 <span
                   className={cn(
                     "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-                    on ? "bg-amber-400 text-amber-950" : "bg-secondary text-muted-foreground"
+                    equipped ? "bg-amber-400 text-amber-950" : "bg-secondary text-muted-foreground"
                   )}
                 >
-                  {on ? <Icon className="h-[18px] w-[18px]" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
+                  {unlocked ? <Icon className="h-[18px] w-[18px]" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
                 </span>
                 <span className="min-w-0">
-                  <span className={cn("block truncate text-[12px] font-semibold", on ? "text-foreground" : "text-muted-foreground")}>
+                  <span className={cn("block truncate text-[12px] font-semibold", unlocked ? "text-foreground" : "text-muted-foreground")}>
                     {label}
                   </span>
                   <span className="block font-mono text-[10px] tabular-nums text-muted-foreground">
-                    {on ? "Équipé" : `Niveau ${minLevel}`}
+                    {unlocked ? (equipped ? "Porté · Retirer" : "Retiré · Équiper") : `Niveau ${minLevel}`}
                   </span>
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>

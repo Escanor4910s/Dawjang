@@ -755,26 +755,41 @@ function DesktopAppSidebar() {
                   setBadgeVaultSection("dragon");
                   setIsBadgeVaultOpen(true);
                 }}
-                className="group flex w-full items-center gap-2 rounded-xl border border-border/80 bg-card/90 px-2 py-1.5 text-left transition-colors hover:border-foreground/25 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                style={{ borderColor: `${dragonStage.accentHex}45` }}
+                className="group flex w-full items-center gap-2 rounded-xl border bg-card/90 px-2 py-1.5 text-left transition-colors hover:border-foreground/25 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <DawJangDragonMascot
                   level={level}
-                  mood={streakDays >= 3 ? "streak" : "idle"}
+                  mood={
+                    /^\/(quiz|flashcards|examen-blanc|examens-blancs|exams|cas-clinique|daily-case|duel|infini)/i.test(
+                      location.pathname
+                    )
+                      ? "focus"
+                      : streakDays >= 3
+                      ? "streak"
+                      : "idle"
+                  }
+                  listenToLiveEvents
                   size="xs"
+                  showStageCrest
                 />
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center justify-between gap-1.5 text-[11px]">
                     <span className="font-semibold text-foreground truncate">
                       {dragonStage.shortName}
                     </span>
-                    <span className="font-mono text-[10px] font-semibold text-primary tabular-nums shrink-0">
+                    <span
+                      style={{ color: dragonStage.badgeTextHex }}
+                      className="font-mono text-[10px] font-semibold tabular-nums shrink-0"
+                    >
                       LV.{level}
                     </span>
                   </div>
                   <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
                     <div
-                      className="h-full w-full origin-left rounded-full bg-primary transition-transform duration-300"
+                      className="h-full w-full origin-left rounded-full transition-transform duration-300"
                       style={{
+                        backgroundColor: dragonStage.accentHex,
                         transform: `scaleX(${Math.max(0.06, levelProgressPercent / 100)})`,
                       }}
                     />

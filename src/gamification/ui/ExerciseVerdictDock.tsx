@@ -1,11 +1,11 @@
 // src/gamification/ui/ExerciseVerdictDock.tsx
 // Barre de verdict ancrée en bas d'écran façon Duolingo (pour écrans QCM & Flashcards).
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import NumberFlow from "@number-flow/react";
 import { ArrowRight, CheckCircle2, Flame, ShieldAlert } from "lucide-react";
-import { DragonDotLottie } from "@/gamification/mascot/DragonDotLottie";
+import { DragonVectorMascot } from "@/gamification/mascot/DragonVectorMascot";
 import { MOTION_SPRINGS } from "@/gamification/tokens";
 import type { ExerciseVerdictState } from "@/gamification/orchestrator/feedbackOrchestrator";
 import { cn } from "@/lib/utils";
@@ -26,6 +26,9 @@ export const ExerciseVerdictDock: React.FC<ExerciseVerdictDockProps> = ({
   const reduced = Boolean(useReducedMotion());
   const nonceRef = useRef(0);
   const lastVerdictIdRef = useRef<string | null>(null);
+  const [tapNonce, setTapNonce] = useState(0);
+  const [dragonHovered, setDragonHovered] = useState(false);
+  const [dragonPressed, setDragonPressed] = useState(false);
   if (verdict && verdict.id !== lastVerdictIdRef.current) {
     lastVerdictIdRef.current = verdict.id;
     nonceRef.current += 1;
@@ -52,13 +55,30 @@ export const ExerciseVerdictDock: React.FC<ExerciseVerdictDockProps> = ({
         >
           <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3.5">
-              <div className="h-16 w-16 shrink-0">
-                <DragonDotLottie
+              <button
+                type="button"
+                onClick={() => setTapNonce((n) => n + 1)}
+                onPointerEnter={() => setDragonHovered(true)}
+                onPointerLeave={() => {
+                  setDragonHovered(false);
+                  setDragonPressed(false);
+                }}
+                onPointerDown={() => setDragonPressed(true)}
+                onPointerUp={() => setDragonPressed(false)}
+                onPointerCancel={() => setDragonPressed(false)}
+                aria-label="Animer le dragon"
+                className="h-16 w-16 shrink-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <DragonVectorMascot
                   stage={verdict.stage}
-                  mood={verdict.correct ? "celebrate" : "wrong"}
-                  burstNonce={nonceRef.current}
+                  mood={verdict.correct ? "celebrate" : "wrongWince"}
+                  hovered={dragonHovered}
+                  pressed={dragonPressed}
+                  burstNonce={nonceRef.current + tapNonce}
+                  validationNonce={verdict.correct ? nonceRef.current + tapNonce : 0}
+                  detail="full"
                 />
-              </div>
+              </button>
 
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">

@@ -24,7 +24,8 @@ import {
 import { MOTION_SPRINGS, type DragonStageNumber } from "@/gamification/tokens";
 import { cn } from "@/lib/utils";
 
-export const DRAGON_WASM_URL = "/lottie/dotlottie-player.wasm";
+export const DRAGON_WASM_PATH = "/lottie/dotlottie-player.wasm";
+export const DRAGON_WASM_URL = `${DRAGON_WASM_PATH}?v=0.86.0`;
 
 // Configure le WASM auto-hébergé une seule fois (zéro appel CDN jsdelivr/unpkg bloqué par la CSP)
 let wasmConfigured = false;
@@ -272,7 +273,11 @@ export const DragonDotLottie: React.FC<DragonDotLottieProps> = ({
       void bounceControls.start({
         scale: [1, 0.9, 1.1, 1],
         rotate: [0, -3, 2, 0],
-        transition: MOTION_SPRINGS.bouncy,
+        transition: {
+          duration: 0.42,
+          times: [0, 0.25, 0.65, 1],
+          ease: [0.22, 1, 0.36, 1],
+        },
       });
       if (hasStateMachineRef.current && dotLottie) {
         try {

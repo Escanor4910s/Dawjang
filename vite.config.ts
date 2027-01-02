@@ -11,11 +11,21 @@ const supabaseProxyAgent = new https.Agent({
   maxSockets: 32,
 });
 
+// Résout l'URL cible Supabase depuis les variables d'environnement (en ignorant les placeholders)
+const RAW_ENV_SUPABASE_URL = (process.env.VITE_SUPABASE_URL || "").trim();
+const SUPABASE_PROXY_TARGET =
+  RAW_ENV_SUPABASE_URL &&
+  /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(RAW_ENV_SUPABASE_URL) &&
+  !RAW_ENV_SUPABASE_URL.includes("your-project")
+    ? RAW_ENV_SUPABASE_URL
+    : "https://vhzdbhdyytvaipkbcsvs.supabase.co";
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   server: {
     host: "0.0.0.0",
     port: 3000,
+    allowedHosts: true,
     hmr: process.env.DISABLE_HMR !== "true",
     watch: {
       ignored: [
@@ -27,11 +37,14 @@ export default defineConfig(({ mode }) => ({
         "**/tests/**",
         "**/.lovable/**",
         "**/supabase/**",
+        "**/dist/**",
+        "**/scripts/**",
+        "**/rive/**",
       ],
     },
     proxy: {
       "/supabase-proxy": {
-        target: "https://vhzdbhdyytvaipkbcsvs.supabase.co",
+        target: SUPABASE_PROXY_TARGET,
         changeOrigin: true,
         secure: true,
         ws: true,
@@ -62,6 +75,11 @@ export default defineConfig(({ mode }) => ({
         },
       },
     },
+  },
+  preview: {
+    host: "0.0.0.0",
+    port: 3000,
+    allowedHosts: true,
   },
   plugins: [
     react(),
@@ -246,6 +264,13 @@ export default defineConfig(({ mode }) => ({
       "react",
       "react-dom",
       "react-router-dom",
+      "react-resizable-panels",
+      "vaul",
+    ],
+    exclude: [
+      "three",
+      "@react-three/fiber",
+      "@react-three/drei",
     ],
   },
   build: {

@@ -8,6 +8,9 @@ import {
 } from "@/components/mascot/DawJangDragonMascot";
 import { useGenerationTracker } from "@/contexts/GenerationTrackerContext";
 import { XP_ORB_LANDED_EVENT } from "@/components/mascot/XpOrbFlightLayer";
+import { buildContextualEncouragement } from "@/gamification/mascot/dragonMicroEncouragements";
+import { resolveDragonStageEvolutionProgress } from "@/gamification/mascot/dragonStageManifest";
+import { isExamSilentRoute, subscribeDragonEvents } from "@/lib/dragonEventBus";
 import { cn } from "@/lib/utils";
 
 export interface ActivityCell {
@@ -25,6 +28,7 @@ export interface MomentumCompanionCardProps {
   dueReviewCount: number;
   streakDays: number;
   level: number;
+  totalXp?: number;
   rankTitle: string;
   xpInCurrentLevel: number;
   xpRequiredForNextLevel: number;
@@ -41,6 +45,7 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
   dueReviewCount,
   streakDays,
   level,
+  totalXp,
   rankTitle,
   xpInCurrentLevel,
   xpRequiredForNextLevel,
@@ -57,6 +62,7 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
   const [focusedIsoDate, setFocusedIsoDate] = useState<string | null>(null);
   const [absorbPulse, setAbsorbPulse] = useState(false);
   const [liveQuip, setLiveQuip] = useState<string | null>(null);
+  const [encouragementCursor, setEncouragementCursor] = useState(0);
   const quipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -72,6 +78,16 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
       window.removeEventListener(XP_ORB_LANDED_EVENT, onOrbLanded);
       if (timer) clearTimeout(timer);
     };
+  }, []);
+
+  useEffect(() => {
+    return subscribeDragonEvents((evt) => {
+      if (!evt.bypassExamSilence && isExamSilentRoute()) return;
+      if (!evt.quip) return;
+      setLiveQuip(evt.quip);
+      if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
+      quipTimerRef.current = setTimeout(() => setLiveQuip(null), 3800);
+    });
   }, []);
 
   useEffect(() => {
@@ -100,6 +116,11 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
   );
 
   const dragonStage = getDragonStageForLevel(level);
+  const evolution = useMemo(
+    () =>
+      resolveDragonStageEvolutionProgress(level, totalXp, levelProgressPercent),
+    [level, totalXp, levelProgressPercent]
+  );
   const hour = new Date().getHours();
   const dragonMood: MascotMood = hasActiveGeneration
     ? "forging"
@@ -112,6 +133,32 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
     : "idle";
 
   const xpRatio = Math.max(0.04, Math.min(1, levelProgressPercent / 100));
+
+  const contextualEncouragement = useMemo(
+    () =>
+      buildContextualEncouragement(
+        {
+          level,
+          levelProgressPercent,
+          streakDays,
+          dueReviewCount,
+          hasActiveGeneration,
+          mood: dragonMood,
+          hour,
+        },
+        encouragementCursor
+      ),
+    [
+      level,
+      levelProgressPercent,
+      streakDays,
+      dueReviewCount,
+      hasActiveGeneration,
+      dragonMood,
+      hour,
+      encouragementCursor,
+    ]
+  );
 
   const chart7d = (
     <div className="grid h-full w-full grid-cols-7 gap-2 items-end">
@@ -329,22 +376,26 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
         </div>
       </div>
 
-      {/* Pied intégré : Compagnon Dragon compact (zéro grand cadre vide) */}
-      <div className="border-t border-border/80 bg-secondary/30 px-4 py-3">
-        <div className="flex items-center gap-3">
-          <div className="relative h-14 w-14 shrink-0 -my-1.5">
+      {/* Pied intégré : Compagnon Dragon 2D évolutif + micro-encouragement contextuel */}
+      <div className="border-t border-border/80 bg-secondary/30 px-4 py-3.5">
+        <div className="flex items-center gap-3.5">
+          <div className="relative h-[92px] w-[92px] shrink-0 -my-1.5">
             <DawJangDragonMascot
               level={level}
+              totalXp={totalXp}
+              xpProgress={evolution.stageProgressRatio}
               mood={dragonMood}
               prop={streakDays >= 5 ? "fireTorch" : "none"}
               isSpeaking={Boolean(liveQuip)}
-              size="sm"
-              className="h-14 w-14"
+              size="lg"
+              listenToLiveEvents
+              className="h-[92px] w-[92px]"
               interactive
               onQuip={(text) => {
                 setLiveQuip(text);
+                setEncouragementCursor((c) => c + 1);
                 if (quipTimerRef.current) clearTimeout(quipTimerRef.current);
-                quipTimerRef.current = setTimeout(() => setLiveQuip(null), 3200);
+                quipTimerRef.current = setTimeout(() => setLiveQuip(null), 3000);
               }}
             />
           </div>
@@ -356,44 +407,79 @@ export const MomentumCompanionCard: React.FC<MomentumCompanionCardProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-[12.5px] font-semibold text-foreground truncate">
+                <span className="text-[13px] font-semibold text-foreground truncate">
                   {dragonStage.shortName}
                 </span>
-                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums shrink-0">
-                  LV.{level}
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] text-muted-foreground/60"
+                >
+                  ·
+                </span>
+                <span
+                  style={{ color: dragonStage.badgeTextHex }}
+                  className="font-mono text-[10.5px] font-semibold tracking-tight shrink-0"
+                >
+                  Stade {dragonStage.romanNumeral}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] text-muted-foreground/60"
+                >
+                  ·
+                </span>
+                <span className="font-mono text-[10.5px] font-medium text-muted-foreground tabular-nums shrink-0">
+                  NV.{level}
                 </span>
               </div>
-              <ChevronRight
-                className="h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground shrink-0"
-                aria-hidden="true"
-              />
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-muted-foreground transition-colors group-hover:text-foreground shrink-0">
+                <span>Nid</span>
+                <ChevronRight
+                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </span>
             </div>
 
-            {liveQuip ? (
-              <p role="status" className="text-[11px] font-medium text-primary truncate">
-                {liveQuip}
-              </p>
-            ) : (
-              <div className="space-y-1">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/80">
-                  <motion.div
-                    initial={reduced ? false : { scaleX: 0 }}
-                    animate={{ scaleX: xpRatio }}
-                    transition={
-                      reduced ? { duration: 0 } : { duration: 0.7, ease: [0.22, 1, 0.36, 1] }
-                    }
-                    className="h-full w-full origin-left rounded-full bg-primary"
-                  />
-                </div>
-                <div className="flex items-center justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
-                  <span>
-                    {xpInCurrentLevel.toLocaleString("fr-FR")}/
-                    {xpRequiredForNextLevel.toLocaleString("fr-FR")} XP
-                  </span>
-                  <span className="truncate max-w-[115px]">{rankTitle}</span>
-                </div>
+            <p
+              role="status"
+              aria-live="polite"
+              className={cn(
+                "text-[11.5px] leading-snug line-clamp-2",
+                liveQuip
+                  ? "font-medium text-primary"
+                  : "text-muted-foreground"
+              )}
+            >
+              {liveQuip || contextualEncouragement}
+            </p>
+
+            <div className="space-y-1 pt-0.5">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/80">
+                <motion.div
+                  initial={reduced ? false : { scaleX: 0 }}
+                  animate={{ scaleX: xpRatio }}
+                  transition={
+                    reduced
+                      ? { duration: 0 }
+                      : { duration: 0.7, ease: [0.22, 1, 0.36, 1] }
+                  }
+                  style={{ backgroundColor: dragonStage.accentHex }}
+                  className="h-full w-full origin-left rounded-full"
+                />
               </div>
-            )}
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
+                <span>
+                  {xpInCurrentLevel.toLocaleString("fr-FR")}/
+                  {xpRequiredForNextLevel.toLocaleString("fr-FR")} XP
+                </span>
+                <span className="truncate max-w-[132px]">
+                  {evolution.nextManifest
+                    ? `→ ${evolution.nextManifest.shortName} (${evolution.xpRemainingToNextStage.toLocaleString("fr-FR")} XP)`
+                    : rankTitle}
+                </span>
+              </div>
+            </div>
           </button>
         </div>
       </div>

@@ -17,13 +17,14 @@ import {
   VolumeX,
 } from "lucide-react";
 import { CelebrationHalo } from "@/components/mascot/CelebrationHalo";
-import { DawJangDragonRive } from "@/components/mascot/DawJangDragonRive";
 import { BadgeMedallion } from "@/components/gamification/BadgeMedallion";
-import { DRAGON_EVOLUTION_STAGES } from "@/components/mascot/DawJangDragonMascot";
+import {
+  DRAGON_EVOLUTION_STAGES,
+  DawJangDragonMascot,
+} from "@/components/mascot/DawJangDragonMascot";
 import {
   MOTION_SPRINGS,
   RARITY_TOKENS,
-  resolveDragonAscension,
   type BadgeRarity,
   type HaloTone,
 } from "@/gamification/tokens";
@@ -239,12 +240,12 @@ export const CelebrationStage: React.FC<CelebrationStageProps> = ({
                   )}
                 </div>
 
-                {/* Scène centrale dotLottie + Médaillon éventuel */}
+                {/* Scène centrale 2D évolutive + Médaillon éventuel */}
                 <div className="relative my-3 flex items-center justify-center gap-2">
-                  <div className="h-[220px] w-[220px] drop-shadow-[0_24px_42px_rgba(0,0,0,0.45)] sm:h-[264px] sm:w-[264px]">
-                    <DawJangDragonRive
-                      stage={current.stage}
-                      ascension={resolveDragonAscension(current.level)}
+                  <div className="h-[232px] w-[232px] sm:h-[272px] sm:w-[272px]">
+                    <DawJangDragonMascot
+                      level={current.level}
+                      stageOverride={current.stage}
                       mood={current.mood}
                       prop={
                         current.prop ||
@@ -253,7 +254,9 @@ export const CelebrationStage: React.FC<CelebrationStageProps> = ({
                       isSpeaking
                       triggerType="fanfare"
                       burstNonce={safeStep + 2}
+                      size="xl"
                       interactive
+                      className="h-full w-full"
                     />
                   </div>
 

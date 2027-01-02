@@ -1,8 +1,9 @@
 // src/gamification/ui/pantheon/DragonSanctuaryAtelier.tsx
-// Le Sanctuaire du Dragon : atmosphère unifiée, Arbre d'évolution 100 % synchronisé,
-// équipement réactif avec onde de forge et viewport 3D WebGL / 2.5D parallaxe.
+// Sanctuaire du Dragon : mise en scène muséale épurée (zéro surcharge de pilules, zéro halo néon),
+// Arbre d'évolution 5 stades indexé sur le niveau & l'XP, équipements 3D activables en direct
+// et viewport 3D WebGL sculpté 360°.
 
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import NumberFlow from "@number-flow/react";
 import {
@@ -12,9 +13,7 @@ import {
   Gem,
   Infinity as InfinityIcon,
   Lock,
-  Rotate3d,
   Scroll,
-  Sparkles,
   Sun,
   Volume2,
   VolumeX,
@@ -23,14 +22,22 @@ import {
   DRAGON_EQUIPMENT_SLOTS,
   DRAGON_STAGE_MANIFEST,
   computeEvolutionTimelineFill,
+  formatCompactXpThreshold,
   getEquippedSlotsForLevel,
   getStageManifest,
+  resolveDragonStageEvolutionProgress,
   type DragonEquipmentSlotId,
 } from "@/gamification/mascot/dragonStageManifest";
+import {
+  DRAGON_AURA_FINISHES,
+  useDragonCustomization,
+} from "@/gamification/mascot/dragonCustomizationStore";
+import { pickPetQuip } from "@/gamification/mascot/dragonMicroEncouragements";
 import {
   Dragon3DViewport,
   type Dragon3DAction,
 } from "@/gamification/mascot/Dragon3DViewport";
+import { DragonVectorMascot } from "@/gamification/mascot/DragonVectorMascot";
 import {
   ASCENSION_START_LEVEL,
   ASCENSION_STEP_LEVELS,
@@ -59,9 +66,10 @@ const SLOT_ICONS: Record<
 
 const ACTION_CONTROLS: ReadonlyArray<{ id: Dragon3DAction; label: string }> = [
   { id: "idle", label: "Garde" },
-  { id: "roar", label: "Flamme" },
-  { id: "celebrate", label: "Victoire" },
   { id: "focus", label: "Focus" },
+  { id: "celebrate", label: "Succès" },
+  { id: "wrong", label: "Échec" },
+  { id: "roar", label: "Flamme" },
   { id: "sleep", label: "Repos" },
 ];
 
@@ -103,27 +111,68 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
   const [inspectedAscension, setInspectedAscension] = useState(false);
   const [soundOn, setSoundOn] = useState<boolean>(isDragonSoundEnabled);
   const [equipFlashNonce, setEquipFlashNonce] = useState(0);
-  const [viewportMode, setViewportMode] = useState<"3d" | "2.5d">("2.5d");
+  const [poseBurstNonce, setPoseBurstNonce] = useState(0);
+  const [validationPulseNonce, setValidationPulseNonce] = useState(0);
+  const [petQuip, setPetQuip] = useState<string | null>(null);
+  const petCountRef = useRef(0);
+  const petTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const {
+    customization,
+    activeEquippedSlots,
+    auraSpec,
+    toggleSlot,
+    setAuraFinish,
+  } = useDragonCustomization(level);
 
   useEffect(() => {
     const syncSound = () => setSoundOn(isDragonSoundEnabled());
     window.addEventListener(DRAGON_SOUND_CHANGED_EVENT, syncSound);
     return () => {
       window.removeEventListener(DRAGON_SOUND_CHANGED_EVENT, syncSound);
+      if (petTimerRef.current) clearTimeout(petTimerRef.current);
     };
   }, []);
 
   const manifest = getStageManifest(selectedStage);
   const isUnlocked = level >= manifest.minLevel;
 
-  const equippedSlots = useMemo<DragonEquipmentSlotId[]>(
+  const evolution = useMemo(
+    () =>
+      resolveDragonStageEvolutionProgress(level, totalXp, levelProgressPercent),
+    [level, totalXp, levelProgressPercent]
+  );
+
+  const stageAccentHex =
+    customization.auraFinish === "emerald"
+      ? manifest.rimLightHex
+      : auraSpec.rimHex;
+
+  const xpNeededForSelected = Math.max(
+    0,
+    manifest.minXp - Math.round(totalXp || 0)
+  );
+
+  const unlockedSlots = useMemo<DragonEquipmentSlotId[]>(
     () => getEquippedSlotsForLevel(level),
     [level]
   );
 
-  // N'illumine le dragon que lorsque la relique inspectée est réellement débloquée
+  // En aperçu d'un stade futur verrouillé, on montre l'équipement emblématique du stade
+  const displayedSlots = isUnlocked
+    ? activeEquippedSlots
+    : manifest.signatureSlots;
+
+  const displayedXpProgress =
+    selectedStage === currentStage
+      ? evolution.stageProgressRatio
+      : isUnlocked
+      ? 1
+      : 0;
+
+  // N'illumine le dragon que lorsque la relique inspectée est réellement équipée
   const activeHighlightSlot =
-    inspectedSlot && equippedSlots.includes(inspectedSlot)
+    inspectedSlot && activeEquippedSlots.includes(inspectedSlot)
       ? inspectedSlot
       : null;
 
@@ -143,13 +192,14 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
     playDragonSound("click");
   };
 
-  const handleInspectSlot = (
+  const handleToggleSlot = (
     slotId: DragonEquipmentSlotId,
     unlocked: boolean
   ) => {
     setInspectedAscension(false);
-    setInspectedSlot((prev) => (prev === slotId ? null : slotId));
+    setInspectedSlot(slotId);
     if (unlocked) {
+      toggleSlot(slotId);
       setEquipFlashNonce((n) => n + 1);
       playDragonSound("proud");
     } else {
@@ -157,52 +207,71 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
     }
   };
 
-  const loreMessage = inspectedAscension
-    ? `Au-delà du niveau ${ASCENSION_START_LEVEL}, ton dragon gagne un rang d'Ascension tous les ${ASCENSION_STEP_LEVELS} niveaux — chaque rang ajoute un cristal en orbite sans plafond.`
+  const handlePetDragon = () => {
+    const line = pickPetQuip(petCountRef.current);
+    petCountRef.current += 1;
+    setPetQuip(line);
+    playDragonSound("tap");
+    if (petTimerRef.current) clearTimeout(petTimerRef.current);
+    petTimerRef.current = setTimeout(() => setPetQuip(null), 2600);
+  };
+
+  const loreMessage = petQuip
+    ? petQuip
+    : inspectedAscension
+    ? `Au-delà du niveau ${ASCENSION_START_LEVEL}, ton dragon gagne un rang d'Ascension tous les ${ASCENSION_STEP_LEVELS} niveaux — chaque rang ajoute un cristal en orbite.`
     : inspectedSlot
     ? DRAGON_EQUIPMENT_SLOTS.find((s) => s.id === inspectedSlot)?.lore ?? null
     : null;
 
-  return (
-    <div className="relative overflow-hidden rounded-[24px] border border-white/10 bg-[#0B120F] text-white shadow-[0_30px_80px_-24px_rgba(0,0,0,0.75)]">
-      {/* Lueur atmosphérique globale réactive au stade sélectionné (unifie gauche et droite) */}
-      <motion.div
-        aria-hidden="true"
-        animate={reduced ? undefined : { opacity: [0.55, 0.8, 0.55] }}
-        transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
-        className="pointer-events-none absolute -left-24 -top-24 h-[440px] w-[440px] rounded-full opacity-60 blur-[110px]"
-        style={{ background: manifest.ambientGlowHex }}
-      />
+  const stageFillRatio =
+    selectedStage === currentStage
+      ? evolution.stageProgressRatio
+      : isUnlocked
+      ? 1
+      : Math.min(0.99, Math.max(0, totalXp) / Math.max(1, manifest.minXp));
 
-      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
+  return (
+    <div className="relative overflow-hidden rounded-[22px] border border-white/10 bg-[#0B100E] text-white shadow-[0_24px_64px_-24px_rgba(0,0,0,0.72)]">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.98fr)]">
         {/* ===============================================================
-            COLONNE GAUCHE : SANCTUAIRE 3D / 2.5D SANS CLIPPING
+            COLONNE GAUCHE : SCÈNE STUDIO 360° ÉPURÉE (ANCRE FOCALE UNIQUE)
            =============================================================== */}
-        <div className="relative flex flex-col justify-between border-b border-white/10 p-5 sm:p-6 lg:border-b-0 lg:border-r">
-          {/* En-tête net et complet (zéro texte tronqué) */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md bg-amber-400 px-2 py-0.5 font-mono text-[11px] font-extrabold tracking-wide text-amber-950 tabular-nums">
-                  NIV. {level}
+        <div
+          className="relative flex flex-col justify-between border-b border-white/10 p-5 sm:p-7 lg:border-b-0 lg:border-r"
+          style={{
+            background:
+              "radial-gradient(circle at 50% 44%, rgba(28, 46, 38, 0.48) 0%, rgba(11, 16, 14, 0) 68%)",
+          }}
+        >
+          {/* En-tête éditorial sobre (zéro empilement de pilules) */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-white/60 tabular-nums">
+                <span className="font-semibold text-amber-300">
+                  Niveau {level}
                 </span>
-                <span className="rounded-md border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono text-[10.5px] font-medium text-white/80 tabular-nums">
-                  Stade {selectedStage} / 5
+                <span aria-hidden="true">·</span>
+                <span style={{ color: stageAccentHex }} className="font-semibold">
+                  Stade {manifest.romanNumeral} sur 5
                 </span>
+                <span aria-hidden="true">·</span>
+                <span className="text-white/75">{rankTitle}</span>
                 {ascension > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/40 bg-amber-300/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-amber-200 tabular-nums">
-                    <InfinityIcon className="h-3 w-3" aria-hidden="true" />
-                    Ascension {ascension}
-                  </span>
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-amber-200">
+                      Ascension {ascension}
+                    </span>
+                  </>
                 )}
               </div>
-              <h3 className="font-serif text-[23px] font-normal leading-tight tracking-tight text-white sm:text-[26px]">
+
+              <h3 className="font-serif text-[26px] font-normal leading-tight tracking-[-0.015em] text-white sm:text-[30px] text-balance">
                 {manifest.name}
               </h3>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-white/65">
-                <span className="font-medium text-white/85">{rankTitle}</span>
-                <span>{manifest.tagline}</span>
-              </div>
+
+              <p className="text-[13px] text-white/60">{manifest.tagline}</p>
             </div>
 
             <button
@@ -215,7 +284,7 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
               }}
               aria-pressed={soundOn}
               aria-label={soundOn ? "Couper le son" : "Activer le son"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-white/85 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-white/[0.03] text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
             >
               {soundOn ? (
                 <Volume2
@@ -224,27 +293,26 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
                 />
               ) : (
                 <VolumeX
-                  className="h-4 w-4 text-white/50"
+                  className="h-4 w-4 text-white/45"
                   aria-hidden="true"
                 />
               )}
             </button>
           </div>
 
-          {/* Scène centrale */}
-          <div className="relative my-2 h-[300px] w-full sm:h-[330px]">
-            {/* Onde de forge lors de l'inspection d'un équipement débloqué */}
+          {/* Scène 3D centrale respirante et dégagée */}
+          <div className="relative my-3 h-[332px] w-full sm:h-[372px]">
             <AnimatePresence>
               {equipFlashNonce > 0 && !reduced && (
                 <motion.div
                   key={equipFlashNonce}
                   aria-hidden="true"
-                  initial={{ opacity: 0.85, scale: 0.55 }}
-                  animate={{ opacity: 0, scale: 1.55 }}
+                  initial={{ opacity: 0.7, scale: 0.6 }}
+                  animate={{ opacity: 0, scale: 1.45 }}
                   exit={{ opacity: 0 }}
-                  transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-                  className="pointer-events-none absolute left-1/2 top-1/2 -ml-28 -mt-28 h-56 w-56 rounded-full border-2"
-                  style={{ borderColor: manifest.rimLightHex }}
+                  transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                  className="pointer-events-none absolute left-1/2 top-1/2 -ml-28 -mt-28 h-56 w-56 rounded-full border"
+                  style={{ borderColor: stageAccentHex }}
                 />
               )}
             </AnimatePresence>
@@ -253,151 +321,177 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
               stage={selectedStage}
               ascension={selectedStage === currentStage ? ascension : 0}
               action={activeAction}
-              equippedSlots={equippedSlots}
+              equippedSlots={displayedSlots}
               highlightSlot={activeHighlightSlot}
+              auraFinish={customization.auraFinish}
               locked={!isUnlocked}
-              onModeChange={setViewportMode}
+              xpProgress={displayedXpProgress}
+              interactive
+              burstNonce={equipFlashNonce + poseBurstNonce}
+              validationNonce={equipFlashNonce + validationPulseNonce}
+              onTap={handlePetDragon}
             />
 
-            {/* Socle lumineux minimaliste */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute bottom-3 left-1/2 h-9 w-[72%] -translate-x-1/2 rounded-[100%] border border-white/15"
-              style={{
-                background: `radial-gradient(ellipse at center, ${manifest.ambientGlowHex}40 0%, transparent 72%)`,
-                boxShadow: `0 0 36px ${manifest.ambientGlowHex}33`,
-              }}
-            />
-
-            {/* Indicateur discret d'interaction */}
-            <div className="pointer-events-none absolute bottom-1 right-1 inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/40 px-2.5 py-1 font-mono text-[10px] text-white/65 backdrop-blur-md">
-              <Rotate3d className="h-3 w-3" aria-hidden="true" />
-              <span>
-                {viewportMode === "3d"
-                  ? "Glisser pour pivoter"
-                  : "Incliner au curseur"}
-              </span>
-            </div>
+            {/* Mention contextuelle discrète sans boîte lourde */}
+            {!isUnlocked && (
+              <div className="pointer-events-none absolute left-0 top-1 inline-flex items-center gap-1.5 font-mono text-[11px] text-amber-200/90 tabular-nums">
+                <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>
+                  Aperçu verrouillé · Niv. {manifest.minLevel} (
+                  {xpNeededForSelected > 0
+                    ? `encore ${xpNeededForSelected.toLocaleString("fr-FR")} XP`
+                    : formatCompactXpThreshold(manifest.minXp)}
+                  )
+                </span>
+              </div>
+            )}
+            {isUnlocked &&
+              selectedStage === currentStage &&
+              evolution.isEvolutionImminent &&
+              evolution.nextManifest && (
+                <div className="pointer-events-none absolute left-0 top-1 font-mono text-[11px] text-amber-200 tabular-nums">
+                  Métamorphose proche ·{" "}
+                  {evolution.xpRemainingToNextStage.toLocaleString("fr-FR")} XP
+                  → {evolution.nextManifest.shortName}
+                </div>
+              )}
           </div>
 
-          {/* Sélecteur de postures + barre d'XP GPU */}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {ACTION_CONTROLS.map((act) => {
-                const active = activeAction === act.id;
-                return (
-                  <button
-                    key={act.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveAction(act.id);
-                      playDragonSound("click");
-                    }}
-                    aria-pressed={active}
-                    className={cn(
-                      "relative rounded-full px-3 py-1 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300",
-                      active
-                        ? "text-[#09120E]"
-                        : "border border-white/10 bg-white/[0.04] text-white/70 hover:bg-white/10 hover:text-white"
-                    )}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId={reduced ? undefined : `${scopeId}-pose-pill`}
-                        transition={
-                          reduced ? { duration: 0 } : MOTION_SPRINGS.snappy
+          {/* Barre de commande studio unifiée (postures + indice 360°) */}
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+              <div
+                role="group"
+                aria-label="Posture du dragon"
+                className="inline-flex items-center gap-0.5 rounded-lg bg-white/[0.04] p-1"
+              >
+                {ACTION_CONTROLS.map((act) => {
+                  const active = activeAction === act.id;
+                  return (
+                    <button
+                      key={act.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveAction(act.id);
+                        setPoseBurstNonce((n) => n + 1);
+                        if (act.id === "celebrate" || act.id === "roar") {
+                          setValidationPulseNonce((n) => n + 1);
                         }
-                        className="absolute inset-0 rounded-full bg-white"
-                      />
-                    )}
-                    <span className="relative z-10">{act.label}</span>
-                  </button>
-                );
-              })}
+                        playDragonSound(
+                          act.id === "celebrate"
+                            ? "proud"
+                            : act.id === "wrong"
+                            ? "encourage"
+                            : "click"
+                        );
+                      }}
+                      aria-pressed={active}
+                      className={cn(
+                        "relative rounded-md px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300",
+                        active
+                          ? "text-[#0B100E]"
+                          : "text-white/65 hover:text-white"
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={
+                            reduced ? undefined : `${scopeId}-pose-pill`
+                          }
+                          transition={
+                            reduced ? { duration: 0 } : MOTION_SPRINGS.snappy
+                          }
+                          className="absolute inset-0 rounded-md bg-white"
+                        />
+                      )}
+                      <span className="relative z-10">{act.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="font-mono text-[10.5px] text-white/45">
+                Cliquer le dragon · Suivi du regard
+              </span>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between font-mono text-[11px] tabular-nums text-white/70">
-                <span>
-                  <NumberFlow locales="fr-FR" value={xpInCurrentLevel} /> /{" "}
-                  {xpRequiredForNextLevel.toLocaleString("fr-FR")} XP
-                </span>
-                <span className="font-semibold text-white">
-                  {levelProgressPercent}%
-                </span>
+            {/* Jauge XP du palier + registre chiffré à filets fins (zéro cartes imbriquées) */}
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between font-mono text-[11px] tabular-nums text-white/65">
+                  <span>
+                    <NumberFlow locales="fr-FR" value={xpInCurrentLevel} /> /{" "}
+                    {xpRequiredForNextLevel.toLocaleString("fr-FR")} XP ce
+                    niveau
+                  </span>
+                  <span className="font-semibold text-white">
+                    {levelProgressPercent}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <motion.div
+                    initial={reduced ? false : { scaleX: 0 }}
+                    animate={{
+                      scaleX: Math.max(0.03, levelProgressPercent / 100),
+                    }}
+                    transition={
+                      reduced ? { duration: 0 } : MOTION_SPRINGS.ceremonial
+                    }
+                    className="h-full w-full origin-left rounded-full"
+                    style={{ backgroundColor: stageAccentHex }}
+                  />
+                </div>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-                <motion.div
-                  initial={reduced ? false : { scaleX: 0 }}
-                  animate={{
-                    scaleX: Math.max(0.03, levelProgressPercent / 100),
-                  }}
-                  transition={
-                    reduced ? { duration: 0 } : MOTION_SPRINGS.ceremonial
-                  }
-                  className="h-full w-full origin-left rounded-full"
-                  style={{
-                    background: `linear-gradient(90deg, ${manifest.ambientGlowHex} 0%, #F5BD41 100%)`,
-                  }}
-                />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { label: "XP cumulé", value: totalXp, suffix: "" },
-                {
-                  label: "Série active",
-                  value: streakDays,
-                  suffix: " j",
-                  flame: true,
-                },
-                {
-                  label: ascension > 0 ? "Prochain rang" : "Prochain stade",
-                  value: nextMilestoneLevel,
-                  prefix: "NV.",
-                },
-              ].map((stat) => (
-                <div
-                  key={stat.label}
-                  className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-center"
-                >
-                  <p className="inline-flex items-center justify-center gap-1 font-mono text-[14px] font-bold tabular-nums text-white">
-                    {stat.flame && (
-                      <Flame
-                        className="h-3.5 w-3.5 text-amber-400"
-                        aria-hidden="true"
-                      />
-                    )}
-                    {stat.prefix}
-                    <NumberFlow locales="fr-FR" value={stat.value} />
-                    {stat.suffix}
+              <div className="grid grid-cols-3 divide-x divide-white/10 border-t border-white/10 pt-3">
+                <div className="pr-3">
+                  <p className="font-mono text-[15px] font-semibold tabular-nums text-white">
+                    <NumberFlow locales="fr-FR" value={totalXp} />
                   </p>
-                  <p className="mt-0.5 text-[10px] uppercase tracking-wider text-white/50">
-                    {stat.label}
+                  <p className="mt-0.5 text-[11px] text-white/50">XP cumulé</p>
+                </div>
+                <div className="px-3">
+                  <p className="inline-flex items-center gap-1 font-mono text-[15px] font-semibold tabular-nums text-white">
+                    <Flame
+                      className="h-3.5 w-3.5 text-amber-400"
+                      aria-hidden="true"
+                    />
+                    <NumberFlow locales="fr-FR" value={streakDays} /> j
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-white/50">
+                    Série active
                   </p>
                 </div>
-              ))}
+                <div className="pl-3">
+                  <p className="font-mono text-[15px] font-semibold tabular-nums text-white">
+                    NV.
+                    <NumberFlow locales="fr-FR" value={nextMilestoneLevel} />
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-white/50">
+                    {ascension > 0 ? "Prochain rang" : "Prochain stade"}
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
         {/* ===============================================================
-            COLONNE DROITE : ARBRE UNIFIÉ + ÉQUIPEMENT INTERACTIF
+            COLONNE DROITE : INSPECTEUR ARCHITECTURAL (FILETS FINS & AIR)
            =============================================================== */}
-        <div className="flex flex-col justify-between gap-6 bg-white/[0.02] p-5 sm:p-6">
-          {/* 1. Arbre d'évolution — portraits 100 % synchronisés avec le modèle de la scène */}
+        <div className="flex flex-col justify-between gap-6 p-5 sm:p-7">
+          {/* 1. Arbre d'évolution 5 stades + Ascension */}
           <div className="space-y-4">
             <div className="flex items-baseline justify-between gap-2">
               <div>
-                <h4 className="text-[14px] font-semibold text-white">
+                <h4 className="text-[14px] font-semibold tracking-[-0.01em] text-white">
                   Arbre d'évolution
                 </h4>
-                <p className="text-[11.5px] text-white/55">
-                  Clique un stade pour inspecter sa forme et ses attributs.
+                <p className="mt-0.5 text-[12px] text-white/50">
+                  Sélectionne un stade pour explorer son évolution.
                 </p>
               </div>
-              <span className="shrink-0 font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+              <span className="shrink-0 font-mono text-[11px] font-medium text-white/65 tabular-nums">
                 {ascension > 0
                   ? `Ascension ${ascension}`
                   : `Stade ${currentStage} / 5`}
@@ -405,10 +499,9 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
             </div>
 
             <div className="relative pt-1">
-              {/* Conduit lumineux continu */}
               <div
                 aria-hidden="true"
-                className="absolute left-[8%] right-[8%] top-[22px] h-[3px] rounded-full bg-white/10 min-[420px]:top-[26px] sm:top-[28px]"
+                className="absolute left-[8%] right-[8%] top-[22px] h-[2px] rounded-full bg-white/10 min-[420px]:top-[26px] sm:top-[28px]"
               />
               <motion.div
                 aria-hidden="true"
@@ -417,7 +510,7 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
                 transition={
                   reduced ? { duration: 0 } : MOTION_SPRINGS.ceremonial
                 }
-                className="absolute left-[8%] top-[22px] h-[3px] w-[84%] origin-left rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-400 min-[420px]:top-[26px] sm:top-[28px]"
+                className="absolute left-[8%] top-[22px] h-[2px] w-[84%] origin-left rounded-full bg-emerald-400 min-[420px]:top-[26px] sm:top-[28px]"
               />
 
               <div className="relative grid grid-cols-6 gap-1">
@@ -433,7 +526,7 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
                       aria-label={`${st.name}, niveau ${st.minLevel}${
                         unlocked ? ", débloqué" : ", verrouillé"
                       }`}
-                      className="group relative flex flex-col items-center gap-1.5 rounded-xl py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                      className="group relative flex flex-col items-center gap-1 rounded-xl py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                     >
                       {/* Anneau actif placé HORS du conteneur overflow-hidden afin de ne jamais être coupé */}
                       <span className="relative flex h-9 w-9 items-center justify-center min-[420px]:h-11 min-[420px]:w-11 sm:h-[48px] sm:w-[48px]">
@@ -445,42 +538,49 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
                             transition={
                               reduced ? { duration: 0 } : MOTION_SPRINGS.bouncy
                             }
-                            className="pointer-events-none absolute -inset-1 rounded-full border-2 border-amber-300/85 shadow-[0_0_16px_rgba(245,189,65,0.45)]"
+                            className="pointer-events-none absolute -inset-1 rounded-full border-2 border-amber-300"
                           />
                         )}
                         <span
-                          className={cn(
-                            "relative flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 bg-[#111B16] p-0.5 transition-transform duration-200 group-hover:scale-105 sm:p-1",
-                            selected
-                              ? "border-amber-300"
+                          style={{
+                            borderColor: selected
+                              ? st.rimLightHex
                               : unlocked
-                              ? "border-emerald-400/50"
-                              : "border-white/15 opacity-55"
+                              ? `${st.ambientGlowHex}88`
+                              : "rgba(255,255,255,0.14)",
+                          }}
+                          className={cn(
+                            "relative flex h-full w-full items-center justify-center overflow-hidden rounded-full border bg-[#121B17] p-0.5 transition-transform duration-200 group-hover:scale-105 sm:p-1",
+                            !unlocked && "opacity-75"
                           )}
                         >
-                          <img
-                            src={st.portraitUrl}
-                            alt={st.name}
-                            className={cn(
-                              "h-full w-full object-contain",
-                              !unlocked && "grayscale brightness-75"
-                            )}
+                          <DragonVectorMascot
+                            stage={st.stage}
+                            equippedSlots={st.signatureSlots}
+                            auraFinish={customization.auraFinish}
+                            locked={!unlocked}
+                            detail="badge"
+                            animated={false}
+                            className="h-full w-full"
                           />
                           {!unlocked && (
-                            <span className="absolute inset-0 flex items-center justify-center bg-black/45">
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/35">
                               <Lock
-                                className="h-3 w-3 text-white/80 sm:h-3.5 sm:w-3.5"
+                                className="h-3 w-3 text-white/85 sm:h-3.5 sm:w-3.5"
                                 aria-hidden="true"
                               />
                             </span>
                           )}
                         </span>
                       </span>
-                      <span className="w-full truncate text-center text-[10px] font-semibold text-white/90 sm:text-[10.5px]">
+                      <span className="w-full truncate text-center text-[10.5px] font-medium text-white/90">
                         {st.shortName}
                       </span>
-                      <span className="font-mono text-[9px] tabular-nums text-white/50 sm:text-[9.5px]">
+                      <span className="font-mono text-[9.5px] tabular-nums text-white/55">
                         NV.{st.minLevel}
+                      </span>
+                      <span className="font-mono text-[8.5px] tabular-nums text-white/35">
+                        {formatCompactXpThreshold(st.minXp)}
                       </span>
                     </button>
                   );
@@ -495,13 +595,13 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
                   }}
                   aria-pressed={inspectedAscension}
                   aria-label={`Ascension infinie : +1 rang tous les ${ASCENSION_STEP_LEVELS} niveaux après le niveau ${ASCENSION_START_LEVEL}`}
-                  className="group flex flex-col items-center gap-1.5 rounded-xl py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                  className="group flex flex-col items-center gap-1 rounded-xl py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                 >
                   <span
                     className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-full border-2 border-dashed transition-colors min-[420px]:h-11 min-[420px]:w-11 sm:h-[48px] sm:w-[48px]",
+                      "flex h-9 w-9 items-center justify-center rounded-full border border-dashed transition-colors min-[420px]:h-11 min-[420px]:w-11 sm:h-[48px] sm:w-[48px]",
                       inspectedAscension || ascension > 0
-                        ? "border-amber-300 bg-amber-300/15 text-amber-300"
+                        ? "border-amber-300 bg-amber-300/10 text-amber-300"
                         : "border-white/20 text-white/50 group-hover:border-amber-300/60 group-hover:text-amber-200"
                     )}
                   >
@@ -510,118 +610,202 @@ export const DragonSanctuaryAtelier: React.FC<DragonSanctuaryAtelierProps> = ({
                       aria-hidden="true"
                     />
                   </span>
-                  <span className="w-full truncate text-center text-[10px] font-semibold text-white/80 sm:text-[10.5px]">
+                  <span className="w-full truncate text-center text-[10.5px] font-medium text-white/80">
                     Ascension
                   </span>
-                  <span className="font-mono text-[9px] tabular-nums text-white/50 sm:text-[9.5px]">
+                  <span className="font-mono text-[9.5px] tabular-nums text-white/55">
                     +{ASCENSION_STEP_LEVELS} NV.
+                  </span>
+                  <span className="font-mono text-[8.5px] tabular-nums text-white/35">
+                    ∞ XP
                   </span>
                 </button>
               </div>
             </div>
+
+            {/* Description anatomique & progression XP du stade (sans boîte imbriquée) */}
+            <div className="space-y-2.5 border-t border-white/10 pt-3.5">
+              <p className="text-[12.5px] leading-relaxed text-white/75">
+                <span
+                  style={{ color: manifest.rimLightHex }}
+                  className="font-semibold"
+                >
+                  Stade {manifest.romanNumeral} ({manifest.shortName})
+                </span>{" "}
+                — {manifest.morphologySummary}
+              </p>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] tabular-nums text-white/55">
+                  <span>
+                    {selectedStage === currentStage && evolution.nextManifest
+                      ? `Vers ${evolution.nextManifest.shortName} · Niv. ${evolution.nextManifest.minLevel}`
+                      : isUnlocked
+                      ? `Stade débloqué · Seuil ${manifest.minXp.toLocaleString("fr-FR")} XP`
+                      : `Requis · Niv. ${manifest.minLevel} · ${manifest.minXp.toLocaleString("fr-FR")} XP`}
+                  </span>
+                  <span className="font-semibold text-white/85">
+                    {Math.round(stageFillRatio * 100)}%
+                  </span>
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full origin-left rounded-full transition-transform duration-300"
+                    style={{
+                      backgroundColor: manifest.rimLightHex,
+                      transform: `scaleX(${Math.max(0.03, stageFillRatio)})`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* 2. Arsenal / Équipement réactif avec inspection */}
+          {/* 2. Reliques du dragon activables en direct */}
           <div className="space-y-3 border-t border-white/10 pt-5">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-[14px] font-semibold text-white">
-                Équipement & Reliques
+            <div className="flex items-baseline justify-between gap-2">
+              <h4 className="text-[14px] font-semibold tracking-[-0.01em] text-white">
+                Reliques du dragon
               </h4>
-              <span className="font-mono text-[11px] text-white/55 tabular-nums">
-                {equippedSlots.length} / {DRAGON_EQUIPMENT_SLOTS.length} forgées
+              <span className="font-mono text-[11px] text-white/50 tabular-nums">
+                {activeEquippedSlots.length} / {unlockedSlots.length} actifs
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {DRAGON_EQUIPMENT_SLOTS.map((slot) => {
                 const unlocked = level >= slot.minLevel;
-                const active = inspectedSlot === slot.id;
+                const equipped =
+                  unlocked && activeEquippedSlots.includes(slot.id);
                 const Icon = SLOT_ICONS[slot.id];
 
                 return (
-                  <motion.button
+                  <button
                     key={slot.id}
                     type="button"
-                    whileHover={reduced ? undefined : { y: -2 }}
-                    whileTap={reduced ? undefined : { scale: 0.98 }}
-                    transition={
-                      reduced ? { duration: 0 } : MOTION_SPRINGS.snappy
-                    }
-                    onClick={() => handleInspectSlot(slot.id, unlocked)}
-                    aria-pressed={active}
+                    onClick={() => handleToggleSlot(slot.id, unlocked)}
+                    aria-pressed={equipped}
                     className={cn(
-                      "group relative flex items-center gap-3 overflow-hidden rounded-2xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300",
+                      "group flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300",
                       unlocked
-                        ? active
-                          ? "border-amber-300/80 bg-amber-400/15"
-                          : "border-white/15 bg-white/[0.06] hover:border-amber-300/45 hover:bg-white/[0.09]"
-                        : "border-dashed border-white/12 bg-white/[0.02] opacity-65 hover:opacity-85"
+                        ? equipped
+                          ? "border-amber-300/60 bg-white/[0.06]"
+                          : "border-white/10 bg-transparent hover:border-white/25 hover:bg-white/[0.03]"
+                        : "border-dashed border-white/10 bg-transparent opacity-60 hover:opacity-80"
                     )}
                   >
                     <span
-                      className={cn(
-                        "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105",
-                        unlocked
-                          ? "text-[#0A130F] shadow-md"
-                          : "bg-white/[0.06] text-white/40"
-                      )}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04]"
                       style={
-                        unlocked
+                        equipped
                           ? {
-                              background: `linear-gradient(135deg, ${slot.accentHex}, #FDE68A)`,
+                              borderColor: `${slot.accentHex}70`,
+                              color: slot.accentHex,
                             }
                           : undefined
                       }
                     >
                       {unlocked ? (
-                        <Icon className="h-5 w-5" aria-hidden="true" />
+                        <Icon className="h-4 w-4" aria-hidden="true" />
                       ) : (
-                        <Lock className="h-4 w-4" aria-hidden="true" />
+                        <Lock
+                          className="h-3.5 w-3.5 text-white/45"
+                          aria-hidden="true"
+                        />
                       )}
                     </span>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[12.5px] font-semibold text-white">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate text-[12.5px] font-medium text-white">
                           {slot.label}
                         </span>
-                        {unlocked && (
-                          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
-                            <Check className="h-2.5 w-2.5" aria-hidden="true" />
-                          </span>
+                        {equipped && (
+                          <Check
+                            className="h-3.5 w-3.5 shrink-0 text-amber-300"
+                            aria-hidden="true"
+                          />
                         )}
                       </div>
-                      <span className="mt-0.5 block font-mono text-[10.5px] text-white/60">
+                      <span className="mt-0.5 block font-mono text-[10px] text-white/50">
                         {unlocked
-                          ? "Équipé — Cliquer pour illuminer"
-                          : `Débloqué au NIV. ${slot.minLevel}`}
+                          ? equipped
+                            ? "Porté · Retirer"
+                            : "Disponible · Porter"
+                          : `Débloqué au Niv. ${slot.minLevel}`}
                       </span>
                     </div>
-                  </motion.button>
+                  </button>
                 );
               })}
             </div>
+          </div>
 
-            {/* Panneau lore contextuel accessible (aria-live) */}
-            <div aria-live="polite" className="min-h-[1px]">
+          {/* 3. Finition chromatique + commentaire contextuel */}
+          <div className="space-y-3 border-t border-white/10 pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[12.5px] font-medium text-white/75">
+                Teinte de l'aura
+              </span>
+              <div
+                role="group"
+                aria-label="Teinte de l'aura du dragon"
+                className="flex items-center gap-1"
+              >
+                {DRAGON_AURA_FINISHES.map((finish) => {
+                  const isSelected = customization.auraFinish === finish.id;
+                  return (
+                    <button
+                      key={finish.id}
+                      type="button"
+                      onClick={() => {
+                        setAuraFinish(finish.id);
+                        setEquipFlashNonce((n) => n + 1);
+                        playDragonSound("click");
+                      }}
+                      aria-pressed={isSelected}
+                      aria-label={finish.label}
+                      title={finish.label}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300",
+                        isSelected
+                          ? "border-white/40 bg-white/10 text-white"
+                          : "border-transparent text-white/55 hover:bg-white/[0.04] hover:text-white"
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: finish.swatchHex }}
+                      />
+                      <span className="hidden sm:inline">{finish.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div aria-live="polite" className="min-h-[20px]">
               <AnimatePresence mode="wait">
                 {loreMessage && (
-                  <motion.div
-                    key={inspectedAscension ? "ascension" : inspectedSlot}
-                    initial={reduced ? false : { opacity: 0, y: 6 }}
+                  <motion.p
+                    key={
+                      petQuip
+                        ? `pet-${petCountRef.current}`
+                        : inspectedAscension
+                        ? "ascension"
+                        : inspectedSlot
+                    }
+                    initial={reduced ? false : { opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={reduced ? undefined : { opacity: 0, y: -4 }}
+                    exit={reduced ? undefined : { opacity: 0, y: -3 }}
                     transition={
                       reduced ? { duration: 0 } : MOTION_SPRINGS.snappy
                     }
-                    className="flex items-start gap-2.5 rounded-xl border border-amber-300/25 bg-amber-300/[0.07] px-3.5 py-2.5 text-[12px] text-amber-100/90"
+                    className="text-[12px] leading-relaxed text-amber-200/90"
                   >
-                    <Sparkles
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300"
-                      aria-hidden="true"
-                    />
-                    <span>{loreMessage}</span>
-                  </motion.div>
+                    {loreMessage}
+                  </motion.p>
                 )}
               </AnimatePresence>
             </div>

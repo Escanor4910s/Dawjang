@@ -16,12 +16,16 @@ if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
-const EFFECTIVE_SUPABASE_URL =
-  import.meta.env.DEV &&
+const IS_LOCAL_LOOPBACK =
   typeof window !== "undefined" &&
-  window.location?.origin?.startsWith("http")
-    ? `${window.location.origin}/supabase-proxy`
-    : SUPABASE_URL;
+  (window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1");
+
+const USE_DEV_PROXY = Boolean(import.meta.env.DEV && IS_LOCAL_LOOPBACK);
+
+const EFFECTIVE_SUPABASE_URL = USE_DEV_PROXY
+  ? `${window.location.origin}/supabase-proxy`
+  : SUPABASE_URL;
 
 export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
@@ -34,7 +38,7 @@ export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_
     reconnectAfterMs: (tries: number) =>
       Math.min(30_000, [2000, 5000, 12_000, 25_000][tries - 1] ?? 30_000),
   },
-  ...(import.meta.env.DEV
+  ...(USE_DEV_PROXY
     ? {
         global: {
           fetch: (input: RequestInfo | URL, init?: RequestInit) =>
@@ -44,9 +48,9 @@ export const supabase = createClient<Database>(EFFECTIVE_SUPABASE_URL, SUPABASE_
     : {}),
 });
 
-// En dev local, WebSocket n'est pas soumis à CORS : connexion wss:// directe vers Supabase
+// En dev local loopback, WebSocket n'est pas soumis à CORS : connexion wss:// directe vers Supabase
 // pour éviter les échecs d'upgrade HTTP/1.1 -> WS via le proxy Vite dev.
-if (import.meta.env.DEV && typeof window !== "undefined") {
+if (USE_DEV_PROXY) {
   try {
     const directWs = new URL("/realtime/v1/websocket", SUPABASE_URL);
     directWs.protocol = directWs.protocol.replace(/^http/, "ws");

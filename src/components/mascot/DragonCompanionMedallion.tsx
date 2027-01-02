@@ -111,14 +111,17 @@ export const DragonCompanionMedallion: React.FC<DragonCompanionMedallionProps> =
           cy={center}
           r={radius}
           fill="none"
-          stroke="hsl(var(--primary))"
-          strokeWidth="2.4"
+          stroke={stage.accentHex}
+          strokeWidth="2.5"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={dashOffset}
           style={{
             transition: "stroke-dashoffset 450ms cubic-bezier(0.22,1,0.36,1)",
-            filter: absorbPulse ? "drop-shadow(0 0 4px hsl(var(--primary)))" : undefined,
+            filter:
+              absorbPulse || stage.stage >= 4
+                ? `drop-shadow(0 0 4px ${stage.accentHex})`
+                : undefined,
           }}
         />
       </svg>
@@ -127,10 +130,20 @@ export const DragonCompanionMedallion: React.FC<DragonCompanionMedallionProps> =
       <DawJangDragonMascot
         level={level}
         mood={resolvedMood}
+        listenToLiveEvents
         size="xs"
         renderMode="micro"
         className={size === "sm" ? "h-6 w-6" : "h-7 w-7"}
       />
+
+      {/* Blason discret du stade d'évolution (I..V) */}
+      <span
+        aria-hidden="true"
+        style={{ backgroundColor: stage.accentHex }}
+        className="pointer-events-none absolute -left-0.5 -top-0.5 inline-flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 font-mono text-[8px] font-extrabold leading-none text-white ring-1 ring-background"
+      >
+        {stage.romanNumeral}
+      </span>
 
       {/* Flamme de série discrète si active */}
       {streakDays > 0 && (
